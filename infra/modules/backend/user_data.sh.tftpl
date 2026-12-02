@@ -1,0 +1,49 @@
+#!/bin/bash
+# Arranque del servidor de la API (Amazon Linux 2023). Falla en voz alta:
+# cualquier error detiene el script y queda en la consola y en /var/log/user-data.log.
+set -euo pipefail
+exec > >(tee /var/log/user-data.log | logger -t user-data -s 2>/dev/console) 2>&1
+
+REGION="${region}"
+PREFIJO="${prefijo_ssm}"
+ARCHIVO_ENV=/etc/carsystem.env
+
+dnf install -y docker jq
+systemctl enable --now docker
+
+# Lee todos los parámetros de la aplicación (con descifrado) y arma el archivo
+# de entorno del contenedor. Nunca se imprimen los valores.
+umask 077
+install -m 600 /dev/null "$ARCHIVO_ENV"
+PARAMETROS=$(aws ssm get-parameters-by-path --region "$REGION" --path "$PREFIJO" \
+  --with-decryption --query 'Parameters[].[Name,Value]' --output json)
+
+# El parámetro imagen elige la etiqueta y no va al archivo.
+IMAGEN=$(jq -r --arg p "$PREFIJO" '.[] | select(.[0] == $p + "imagen") | .[1]' <<<"$PARAMETROS")
+if [ -z "$IMAGEN" ] || [ "$IMAGEN" = "pendiente" ]; then
+  echo "ERROR: el parámetro ${prefijo_ssm}imagen no tiene una etiqueta de imagen (la escribe el CI)." >&2
+  exit 1
+fi
+jq -r --arg p "$PREFIJO" '.[] | select(.[0] != $p + "imagen") | (.[0] | ltrimstr($p)) + "=" + .[1]' \
+  <<<"$PARAMETROS" >> "$ARCHIVO_ENV"
+unset PARAMETROS
+
+# Valores no secretos que define Terraform.
+cat >> "$ARCHIVO_ENV" <<'ENTORNO'
+%{ for clave, valor in entorno ~}
+${clave}=${valor}
+%{ endfor ~}
+ENTORNO
+chmod 600 "$ARCHIVO_ENV"
+
+aws ecr get-login-password --region "$REGION" \
+  | docker login --username AWS --password-stdin "${registro_ecr}"
+
+docker rm -f carsystem-api 2>/dev/null || true
+docker run -d --name carsystem-api --restart unless-stopped \
+  --env-file "$ARCHIVO_ENV" \
+  --log-driver awslogs \
+  --log-opt awslogs-region="$REGION" \
+  --log-opt awslogs-group="${grupo_logs}" \
+  -p 8000:8000 \
+  "${url_ecr}:$IMAGEN"

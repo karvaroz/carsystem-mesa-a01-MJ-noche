@@ -231,6 +231,7 @@ Las contraseñas de Supabase no viajan a RDS; los usuarios de la aplicación con
 | EBS gp3 8 GB | precio sin consultar | < 1 |
 | RDS db.t4g.micro, una zona | 0,016/h | 11,68 |
 | RDS gp3 20 GB | 0,115/GB-mes | 2,30 |
+| Secreto maestro de RDS en Secrets Manager (`manage_master_user_password`) | 0,40/secreto-mes | 0,40 |
 | S3, ECR, CloudFront, CloudWatch, SSM, SNS, Budgets | dentro de las cuotas gratuitas o con uso mínimo | ≈ 1 – 2 |
 | **Total opción A** | | **≈ 78 – 83** |
 | Opción B (agrega RDS en dos zonas y un segundo EC2) | | ≈ 102 |
