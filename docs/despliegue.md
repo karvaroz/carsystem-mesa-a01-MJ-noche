@@ -91,7 +91,7 @@ Requisitos: AWS CLI con sesión iniciada (`aws login`), Terraform 1.17.x, `gh` o
    | `BUCKET_FRONTEND` | `bucket_frontend` |
    | `CLOUDFRONT_ID` | `id_distribucion` |
    | `ASG_NOMBRE` | `nombre_asg` |
-7. **Primer despliegue.** En GitHub: Actions → *Desplegar* → Run workflow, sobre `main`. Sube la imagen a ECR, escribe la etiqueta en `/carsystem/prod/app/imagen`, sincroniza `frontend/out/` con el bucket, invalida CloudFront e intenta un *instance refresh* (con 0 servidores no hay nada que reemplazar).
+7. **Primer despliegue.** En GitHub: Actions → *Desplegar* → Run workflow, sobre `main`. Sube la imagen a ECR, escribe la etiqueta en `/carsystem/prod/app/imagen`, sincroniza `frontend/out/` con el bucket, invalida CloudFront e intenta un *instance refresh* (con 0 servidores no hay nada que reemplazar; si solo ese último paso queda en rojo, siga con el paso 8: la imagen y la interfaz ya se publicaron).
 8. **Encender los servidores.** En `terraform.tfvars` ponga `asg_min = 1` y `asg_deseado = 1` (o quite las dos líneas: son los valores por defecto), y ejecute `terraform plan -out plan.bin`, `terraform apply plan.bin` y `rm plan.bin`. La instancia lee SSM y levanta el contenedor `carsystem-api`; **hasta completar el paso 9 la API no arranca** (se niega a correr con una versión de esquema menor que 6, `app/main.py`), el destino del ALB queda no saludable y, pasado el periodo de gracia (300 s), el Auto Scaling group reemplazaría la instancia. Por eso, **en cuanto termine el `apply`** (antes de que pasen los 300 s), suspenda esas acciones con el comando del paso 9.1.
 9. **Base de datos.** **Atajo probado (2026-12-02):** con los procesos suspendidos (9.1), `bash infra/prod/migrar-base.sh [ruta/al/python]` abre el túnel, crea los roles con las claves que dejó `cargar-secretos.sh`, concede y retira `rds_superuser` y ejecuta `python -m app.db.cargar`. Corre todo en la máquina local con el Python del proyecto (`psycopg`): no use Docker para conectarse al túnel, porque en Docker Desktop `--network host` no ve los puertos de WSL. Después siga con 9.6. Los pasos de abajo detallan lo mismo a mano. Hace falta una instancia en marcha (paso 8) para el túnel. Nota de orden: el diseño (§8) la describe como un paso de Session Manager; aquí se hace después de encender el servidor porque el túnel necesita un destino.
    1. **Evite que el Auto Scaling group reemplace la instancia mientras trabaja** (cortaría el túnel y cambiaría el identificador). No ejecute `terraform apply` mientras esté suspendido (cómo trata el proveedor de AWS los procesos suspendidos: **sin verificar**):
@@ -145,7 +145,7 @@ Requisitos: AWS CLI con sesión iniciada (`aws login`), Terraform 1.17.x, `gh` o
       unset DATABASE_URL_ADMIN DATABASE_URL
       ```
       `scripts.respaldo` crea `respaldos/carsystem-AAAAMMDD-HHMMSS.json`. `--restaurar` se niega si la base destino ya tiene el esquema `carsystem`; crea v3 vacío, carga las filas del JSON en una sola transacción (si falla no queda nada a medias) y reaplica las migraciones. También usa `session_replication_role` (`scripts/respaldo.py`), por eso necesita el permiso temporal de 9.3. Después `cargar` completa los datos propios de la aplicación; sus conteos esperados pueden mostrar `ERR` porque los datos difieren de la exportación, y en ese caso `cargar` termina con código de salida distinto de cero: es esperado en este camino.
-   6. Quite el permiso temporal desde la sesión de `psql` del usuario maestro (9.3): `REVOKE rds_superuser FROM carsystem_owner;`. Cierre el túnel (Ctrl+C), reanude los procesos (`aws autoscaling resume-processes --auto-scaling-group-name <nombre_asg> --scaling-processes HealthCheck ReplaceUnhealthy`) y, si el contenedor no se recupera solo, reemplace el servidor con un *instance refresh* (`aws autoscaling start-instance-refresh --auto-scaling-group-name <nombre_asg> --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200}'`). Recuerde que la `<clave de la API>` creada en 9.3 es la que va en `DATABASE_URL` (paso 5).
+   6. Quite el permiso temporal desde la sesión de `psql` del usuario maestro (9.3): `REVOKE rds_superuser FROM carsystem_owner;`. Cierre el túnel (Ctrl+C), reanude los procesos (`aws autoscaling resume-processes --auto-scaling-group-name <nombre_asg> --scaling-processes HealthCheck ReplaceUnhealthy`) y, si el contenedor no se recupera solo, reemplace el servidor con un *instance refresh* (`aws autoscaling start-instance-refresh --auto-scaling-group-name <nombre_asg> --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200,"InstanceWarmup":420}'`). Recuerde que la `<clave de la API>` creada en 9.3 es la que va en `DATABASE_URL` (paso 5).
 10. **Usuarios del equipo (Session Manager).** La contraseña se pide de forma interactiva, por eso no se usa Run Command:
     ```
     aws ssm start-session --target <id-instancia>
@@ -172,21 +172,48 @@ Requisitos: AWS CLI con sesión iniciada (`aws login`), Terraform 1.17.x, `gh` o
 13. **Anote la URL** en este documento (marcador `<dominio>`) y avise al jurado.
 
 ## Despliegue de rutina
-Una persona lanza Actions → *Desplegar* → Run workflow sobre `main` con el CI en verde para ese commit: sube la imagen con el SHA, escribe `/carsystem/prod/app/imagen`, sincroniza la interfaz, invalida CloudFront y reemplaza los servidores (*instance refresh*). **Si el cambio trae una migración nueva**, antes del despliegue abra el túnel (paso 9.2) y, en esa terminal, exporte `DATABASE_URL_ADMIN` y `DATABASE_URL` con la URL del dueño por el túnel (paso 9.4; la verificación de `cargar` lee `DATABASE_URL`) y ejecute `python -m app.db.cargar`. No suspenda procesos del Auto Scaling group para esto: la API actual sigue sirviendo mientras la migración es aditiva. **Si el cambio agrega una página a la interfaz**, la ruta va en `PAGINAS` de `infra/modules/frontend/rutas.js` (el CI falla si falta) y hay que aplicar Terraform antes de publicar: si no, CloudFront responde 404 en esa página. Los cambios de infraestructura los aplica el dueño a mano con `terraform plan` y `terraform apply` (nunca desde CI); si guarda el plan (`-out plan.bin`), bórrelo después de aplicarlo (`rm plan.bin`).
+Una persona lanza Actions → *Desplegar* → Run workflow sobre `main` con el CI en verde para ese commit: sube la imagen con el SHA, escribe `/carsystem/prod/app/imagen`, sincroniza la interfaz, invalida CloudFront, reemplaza los servidores (*instance refresh*) y **espera hasta 30 minutos a que terminen**: solo queda en verde si los servidores nuevos funcionan. Si ya hay otro reemplazo en curso, se detiene antes de publicar nada. **Si el cambio trae una migración nueva**, antes del despliegue abra el túnel (paso 9.2) y, en esa terminal, exporte `DATABASE_URL_ADMIN` y `DATABASE_URL` con la URL del dueño por el túnel (paso 9.4; la verificación de `cargar` lee `DATABASE_URL`) y ejecute `python -m app.db.cargar`. No suspenda procesos del Auto Scaling group para esto: la API actual sigue sirviendo mientras la migración es aditiva. **Si el cambio agrega una página a la interfaz**, la ruta va en `PAGINAS` de `infra/modules/frontend/rutas.js` (el CI falla si falta) y hay que aplicar Terraform antes de publicar: si no, CloudFront responde 404 en esa página. Los cambios de infraestructura los aplica el dueño a mano con `terraform plan` y `terraform apply` (nunca desde CI); si guarda el plan (`-out plan.bin`), bórrelo después de aplicarlo (`rm plan.bin`).
+
+### Si *Desplegar* falla
+Mire en Actions qué paso falló (o en cuál se canceló):
+- **Antes de «Etiqueta de la imagen en SSM»** (CI, otro reemplazo en curso, construcción de la imagen): nada cambió para los usuarios. Corrija y vuelva a lanzarlo.
+- **En «Etiqueta de la imagen en SSM» o después:** la etiqueta ya puede ser la nueva, y la interfaz también. El servidor anterior debería seguir atendiendo, pero **no lo deje así**: si ese servidor se cae, AWS arranca uno con la imagen nueva. Siga estos pasos.
+
+1. **Mire el último reemplazo** y compruebe por la hora (UTC) que sea el de este despliegue:
+   ```bash
+   aws autoscaling describe-instance-refreshes --region us-east-2 --auto-scaling-group-name carsystem-api --max-records 1 --query 'InstanceRefreshes[0].[StartTime,Status,StatusReason]' --output text
+   ```
+   Si no hay uno de este despliegue (falló o se canceló antes de iniciarlo, o AWS lo rechazó porque había otro), espere a que termine el que esté en curso y vuelva a lanzar *Desplegar*.
+2. **Proteja el servicio si no va a corregirlo enseguida:** vuelva a la imagen anterior. `<SHA>` es el commit **completo, de 40 caracteres** (GitHub suele mostrar solo 7: ábralo y cópielo entero) de un despliegue cuyos servidores funcionaron. Un *Desplegar* en verde solo lo prueba si incluye el paso «Reemplazar los servidores y esperar»; los anteriores quedaban en verde sin comprobarlo.
+   Primero compruebe que la imagen existe (ECR guarda las 10 más recientes). Si responde `ImageNotFoundException`, no siga con ese SHA:
+   ```bash
+   aws ecr describe-images --region us-east-2 --repository-name carsystem-api --image-ids imageTag=<SHA> --query 'imageDetails[0].[imagePushedAt,imageTags]' --output text
+   ```
+   Después, escríbala:
+   ```bash
+   aws ssm put-parameter --region us-east-2 --name /carsystem/prod/app/imagen --type String --overwrite --value <SHA>
+   ```
+   Desde ese momento, los servidores que AWS arranque usan esa versión. La interfaz sigue siendo la nueva hasta el próximo despliegue.
+3. **Busque la causa** en los logs del servidor (`/carsystem/prod/api` en CloudWatch). «La base está en la versión…» significa que falta una migración: aplíquela.
+4. **Si el reemplazo sigue `InProgress`,** AWS reintenta hasta una hora, y *Desplegar* no arranca mientras tanto. Si solo faltaba la migración, espere: puede terminar bien. Si hay que publicar código nuevo, cancélelo y repita el paso 1 hasta ver `Cancelled`. Cancelar no devuelve los servidores que ya se reemplazaron:
+   ```bash
+   aws autoscaling cancel-instance-refresh --region us-east-2 --auto-scaling-group-name carsystem-api
+   ```
+5. **Con la causa corregida,** vuelva a lanzar *Desplegar* y espere a que quede en verde.
 
 ### Activar las fotos en un entorno ya desplegado (ADR-008)
 El orden importa: con la imagen nueva y la base en la versión 5, la API no arranca.
 1. **Respaldo** de la base: `python -m scripts.respaldo`.
 2. **Migración v6** con el dueño de las tablas (`python -m app.db.cargar`, por el túnel del paso 9 del runbook). La API anterior sigue funcionando con la versión 6.
-3. **Terraform:** `terraform plan -out plan.bin`; debe crear el bucket, su política y el permiso del rol, y cambiar la CSP de CloudFront y la plantilla de lanzamiento (dos variables y el límite de saltos de IMDS). No debe tocar RDS. Si no ha aplicado Terraform desde los cambios de gerencia (PR 17), también cambia la función de rutas de CloudFront (`carsystem-rutas`): es esperado. Luego `terraform apply plan.bin` y `rm plan.bin`: los servidores se reemplazan solos. **Espere a que termine ese reemplazo** antes de seguir; si está en curso, *Desplegar* no inicia otro y quedarían servidores con la API anterior. Repita hasta ver `Successful`. Si muestra `Failed`, `Cancelled` o un estado `Rollback…`, **no despliegue**: revise el motivo (sale junto al estado) y los logs del servidor, corrija y repita este paso:
+3. **Terraform:** `terraform plan -out plan.bin`; debe crear el bucket, su política y el permiso del rol, y cambiar la CSP de CloudFront y la plantilla de lanzamiento (dos variables y el límite de saltos de IMDS). No debe tocar RDS. Si no ha aplicado Terraform desde los cambios de gerencia (PR 17), también cambia la función de rutas de CloudFront (`carsystem-rutas`): es esperado. Luego `terraform apply plan.bin` y `rm plan.bin`: los servidores se reemplazan solos. **Espere a que termine ese reemplazo** antes de seguir; mientras esté en curso, *Desplegar* se detiene sin publicar nada. Repita hasta ver `Successful`. Si muestra `Failed`, `Cancelled` o un estado `Rollback…`, **no despliegue**: revise el motivo (sale junto al estado) y los logs del servidor, corrija y repita este paso:
    ```bash
    aws autoscaling describe-instance-refreshes --region us-east-2 --auto-scaling-group-name carsystem-api --max-records 1 --query 'InstanceRefreshes[0].[Status,StatusReason]' --output text
    ```
-   Si la causa no estaba en Terraform (por ejemplo, un valor de SSM), el nuevo `plan` no muestra cambios y nadie inicia otro reemplazo. Inícielo con estas preferencias, que conservan el servidor anterior hasta que el nuevo funcione, y vuelva a esperar `Successful`:
+   Si la causa no estaba en Terraform (por ejemplo, un valor de SSM), el nuevo `plan` no muestra cambios y nadie inicia otro reemplazo. Inícielo con estas preferencias, que conservan el servidor anterior hasta que el nuevo pase sus comprobaciones, y vuelva a esperar `Successful`:
    ```bash
-   aws autoscaling start-instance-refresh --region us-east-2 --auto-scaling-group-name carsystem-api --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200}'
+   aws autoscaling start-instance-refresh --region us-east-2 --auto-scaling-group-name carsystem-api --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200,"InstanceWarmup":420}'
    ```
-4. **Desplegar** la aplicación (Actions → *Desplegar*). La interfaz se publica antes que la API: hasta que termine el reemplazo, el catálogo se ve sin fotos. Si los servidores aún no tienen los cambios de gerencia (PR 17), tampoco funcionan durante ese rato *Cerradas*, la revisión del precio antes de enviar ni *Resultados*.
+4. **Desplegar** la aplicación (Actions → *Desplegar*) y esperar a que quede en verde. Si falla, vea «Si *Desplegar* falla». La interfaz se publica antes que la API: hasta que termine el reemplazo, el catálogo se ve sin fotos. Si los servidores aún no tienen los cambios de gerencia (PR 17), tampoco funcionan durante ese rato *Cerradas*, la revisión del precio antes de enviar ni *Resultados*.
 5. **Probar:** suba una foto en *Precios y reglas* → *Fotos*, véala en el catálogo sin sesión y elimínela.
 
 ## Retiro (después de la calificación)
