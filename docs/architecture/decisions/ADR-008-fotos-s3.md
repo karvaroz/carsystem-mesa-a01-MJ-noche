@@ -13,7 +13,9 @@
 3. **Subida:** la API firma un `PUT` de 5 minutos con tipo y tamaño fijos hacia `pendientes/`; el navegador sube a S3; la API comprueba tamaño, tipo y firma del archivo, y lo copia a `imagenes/`. La copia exige el mismo ETag que se comprobó, porque la URL de subida sigue viva unos minutos.
 4. **La interfaz reduce la foto** a 1600 px y la recodifica como JPG antes de subirla: las del celular suelen pasar de 5 MB y traen la ubicación (EXIF). Es una ayuda de la interfaz, no un control: quien llame a la API directamente puede subir una foto con EXIF.
 5. **Tabla `imagenes`** (migración v6, solo agrega), con auditoría por trigger y RLS. La aplicación exige la versión de esquema 6.
-6. **Sin `IMAGENES_BUCKET` la aplicación funciona sin fotos.**
+6. **Solicitudes cerradas:** no admiten fotos nuevas. Gerencia ve y elimina las que tengan en *Bandeja* → *Cerradas* → *Ver fotos*. No se borran solas: un plazo de conservación es decisión del dueño.
+7. **Subidas abandonadas:** cada petición de subida borra, después de responder, hasta 10 fotos que llevan más de 24 horas sin publicarse, con sus archivos.
+8. **Sin `IMAGENES_BUCKET` la aplicación funciona sin fotos.**
 
 ## Consecuencias
 - **`http_put_response_hop_limit` pasa de 1 a 2.** La API corre en un contenedor con red *bridge* y, con 1 salto, no recibe las credenciales del rol para firmar. Efecto: quien ejecute código en la API puede obtener las credenciales del rol de la instancia. IMDSv2 sigue obligatorio. Ese rol permite:

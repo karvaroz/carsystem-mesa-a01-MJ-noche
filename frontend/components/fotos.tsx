@@ -57,13 +57,14 @@ export function Portada({ fotos = [], nombre, ilustracion }: { fotos?: Foto[]; n
 }
 
 /** Miniaturas con subida y borrado, para el personal. El servidor verifica los permisos. */
-export function Fotos({ entidad, entidadId, nombre, fotos = [], puedeBorrar, alCambiar }: {
-  entidad: EntidadFoto; entidadId: string; nombre: string; fotos?: Foto[]; puedeBorrar: boolean; alCambiar: () => void
+export function Fotos({ entidad, entidadId, nombre, fotos = [], puedeBorrar, puedeSubir = true, alCambiar }: {
+  entidad: EntidadFoto; entidadId: string; nombre: string; fotos?: Foto[]; puedeBorrar: boolean; puedeSubir?: boolean; alCambiar: () => void
 }) {
   const avisos = useAvisos()
   const manejar = useManejarError()
   const { confirmar, dialogo } = useConfirmar()
   const entrada = useRef<HTMLInputElement>(null)
+  const grupo = useRef<HTMLDivElement>(null)
   const [subiendo, setSubiendo] = useState(false)
   const [fallida, setFallida] = useState("")
   const [abierto, setAbierto] = useState(false)
@@ -88,7 +89,7 @@ export function Fotos({ entidad, entidadId, nombre, fotos = [], puedeBorrar, alC
   })
 
   return (
-    <div className="flex flex-wrap items-start gap-2">
+    <div ref={grupo} role="group" aria-label={`Fotos de ${nombre}`} tabIndex={-1} className="flex flex-wrap items-start gap-2 outline-none">
       {fotos.map((f, i) => (
         <div key={f.id} className="grid gap-1">
           <button type="button" onClick={() => setAbierto(true)} aria-label={`Ver foto ${i + 1} de ${nombre}`}
@@ -103,31 +104,37 @@ export function Fotos({ entidad, entidadId, nombre, fotos = [], puedeBorrar, alC
         e.target.value = "" // permite elegir otra vez el mismo archivo
         if (archivo) void subir(archivo)
       }} />
-      {fotos.length < MAX_FOTOS
+      {puedeSubir && (fotos.length < MAX_FOTOS
         ? <Button size="sm" variant="outline" disabled={subiendo} onClick={() => entrada.current?.click()}>{subiendo ? "Subiendo…" : "Agregar foto"}</Button>
-        : <p className="text-xs text-[#6d7d8d]">Máximo {MAX_FOTOS} fotos.</p>}
+        : <p className="text-xs text-[#6d7d8d]">Máximo {MAX_FOTOS} fotos.</p>)}
+      {!puedeSubir && !fotos.length && <p className="text-sm text-muted-foreground">No tiene fotos.</p>}
       {/* Pide URL nuevas sin recargar la página: no se pierden borradores ni precios sin guardar. */}
-      {fotos.some((f) => f.url === fallida) && <Button size="sm" variant="outline" onClick={alCambiar}>Recargar fotos</Button>}
+      {fotos.some((f) => f.url === fallida) && <Button size="sm" variant="outline" onClick={() => {
+        grupo.current?.focus() // este botón desaparece al cargar: el foco del teclado se queda en las fotos
+        alCambiar()
+      }}>Recargar fotos</Button>}
       <Visor fotos={fotos} nombre={nombre} abierto={abierto} cerrar={() => setAbierto(false)} alFallar={setFallida} />
       {dialogo}
     </div>
   )
 }
 
-/** Fotos de un producto, para gerencia. */
-export function DialogoFotosProducto({ sku, producto, cerrar }: { sku: string; producto: string; cerrar: () => void }) {
-  const cargar = useCallback(() => api<Foto[]>("GET", `/api/imagenes?entidad=productos&entidad_id=${sku}`), [sku])
+/** Fotos de un producto o de una solicitud cerrada, para gerencia. */
+export function DialogoFotos({ entidad, entidadId, nombre, titulo, descripcion, puedeSubir, cerrar }: {
+  entidad: EntidadFoto; entidadId: string; nombre: string; titulo: string; descripcion: string; puedeSubir?: boolean; cerrar: () => void
+}) {
+  const cargar = useCallback(() => api<Foto[]>("GET", `/api/imagenes?entidad=${entidad}&entidad_id=${entidadId}`), [entidad, entidadId])
   const r = useRecurso(cargar)
   return (
     <Dialog open onOpenChange={(o) => { if (!o) cerrar() }}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Fotos de {sku}</DialogTitle>
-          <DialogDescription>{producto}. Los clientes las ven en el catálogo; la primera es la portada.</DialogDescription>
+          <DialogTitle>{titulo}</DialogTitle>
+          <DialogDescription>{descripcion}</DialogDescription>
         </DialogHeader>
         {r.estado === "error" && <EstadoError mensaje={r.mensaje} reintentar={r.recargar} />}
         {r.estado === "cargando" && !r.datos && <p className="text-sm text-muted-foreground">Cargando fotos…</p>}
-        {"datos" in r && r.datos && <Fotos entidad="productos" entidadId={sku} nombre={producto} fotos={r.datos} puedeBorrar alCambiar={r.recargar} />}
+        {"datos" in r && r.datos && <Fotos entidad={entidad} entidadId={entidadId} nombre={nombre} fotos={r.datos} puedeBorrar puedeSubir={puedeSubir} alCambiar={r.recargar} />}
       </DialogContent>
     </Dialog>
   )
