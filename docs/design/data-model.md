@@ -1,0 +1,69 @@
+# Modelo de datos — DESIGN-MVP-01
+
+**Estado:** PROPUESTO · **Motor:** SQLite, un archivo `carsystem.db` ([ADR-001](adr/ADR-001-stack-fastapi-sqlite.md)) · **Base:** propuesta §4.5, adaptada de PostgreSQL a SQLite.
+
+## Convenciones
+
+- Nombres en español y `snake_case`. Clave primaria `id INTEGER` autoincremental, salvo las claves naturales del expediente (`sku`, `cliente_id`, `campana_id`).
+- Fechas y horas en **UTC**, texto ISO 8601 (`2026-12-01T18:30:00Z`); se muestran en America/Bogotá.
+- Dinero en **pesos enteros** (`INTEGER`), IVA incluido como en `precio_cop`.
+- `PRAGMA foreign_keys = ON` en cada conexión; `PRAGMA journal_mode = WAL`.
+- Campos de auditoría en las tablas que se editan: `creado_en`, `actualizado_en`, `actualizado_por` (FK a `usuarios`). El historial completo va en `auditoria`.
+- Solo la API abre el archivo (R2-05). Todas las consultas son parametrizadas (SEC-03).
+- **Migración:** `schema.sql` se aplica en el primer arranque si la base no existe, y la carga de CSV corre una sola vez (tabla `meta` con `version_esquema` y `csv_cargados`). **Vuelta atrás:** restaurar el último respaldo (T-17); en el MVP no hay migraciones incrementales.
+- **Retención:** los datos son ficticios [H: PDF p. 4]. Tras la calificación se retira la publicación y se revocan las claves (SEC-14). El plazo de retención para datos reales queda como **[DD-08]**.
+
+## Tablas
+
+### Catálogo e inventario
+
+| Tabla | Columnas clave | Restricciones | Índices (motivo) | Acceso |
+|---|---|---|---|---|
+| `productos` | `sku` PK, `producto`, `categoria`, `precio_cop`, `marca`, `referencia_fabricante`, `especificacion`, `garantia_meses`, `proveedor`, auditoría | `precio_cop > 0` | PK | Lectura: todos. Escritura: gerencia |
+| `compatibilidades` | `id`, `sku` FK, `marca`, `linea`, `anio_desde`, `anio_hasta`, `motor`, `nota`, `requiere_asesor` (0/1) | `anio_desde <= anio_hasta` cuando ambos existen | (`marca`, `linea`) — búsqueda del catálogo | Lectura: todos. Escritura: gerencia |
+| `existencias` | `sku` PK/FK, `stock_minimo`, `tiempo_reposicion_dias`, `costo_promedio_cop`, `ubicacion` | `stock_minimo >= 0` | PK | Lectura: asesor, gerencia (el cliente solo ve disponible o no disponible). Escritura: gerencia |
+| `movimientos_stock` | `id`, `sku` FK, `tipo` (`saldo_inicial`, `entrada`, `salida_venta`, `ajuste`), `cantidad` (salidas negativas), `cierre_id` FK nulo, `usuario_id` FK nulo, `creado_en` | `tipo` en la lista; saldo resultante ≥ 0 (verificado en la transacción) | (`sku`) — cálculo del saldo | Lectura: asesor, gerencia. Escritura: sistema (venta), gerencia (ajuste) |
+| vista `saldo_actual` | `sku`, `SUM(cantidad)` | — | — | Igual que `movimientos_stock` |
+
+Carga inicial: un movimiento `saldo_inicial` por SKU con `stock_fisico` (K-5) → 127 unidades en total.
+
+### Clientes y solicitudes
+
+| Tabla | Columnas clave | Restricciones | Índices (motivo) | Acceso |
+|---|---|---|---|---|
+| `clientes` | `cliente_id` PK (C###; nuevos C1xx), `nombre`, `segmento` (Taller/Particular), `condicion_pago`, `correo` nulo, `autoriza_datos` (Sí/No registrado), `autoriza_datos_en`, auditoría | `segmento` en la lista | (`correo`) — reconocer al cliente que vuelve | Lectura: asesor, gerencia. Escritura: sistema, asesor. **Teléfono y contacto del CSV no se cargan** (SEC-05) [S] |
+| `solicitudes` | `id`, `cliente_id` FK, `canal`, `campana_id` FK nulo, `estado`, `urgencia` nulo, `borrador_ia` nulo, `mensaje_cliente`, `vehiculo_marca/linea/anio`, `valor_cotizado`, `vigencia_hasta`, `first_message_at`, `price_sent_at`, `envio_pendiente`, `autoriza_seguimiento`, `baja_seguimiento`, `version_ab` nulo, `idempotency_key` UNIQUE, auditoría | `estado` en (`nueva`, `en_bandeja`, `precio_enviado`, `ganada`, `perdida`); `canal` en (WhatsApp, Mostrador, Teléfono, Instagram, Correo, Web) | (`estado`, `first_message_at`) — bandeja; (`campana_id`) — ROAS | Crear: cliente (vía API). Leer y avanzar: asesor, gerencia. El cliente no puede leer solicitudes |
+| `solicitud_items` | `id`, `solicitud_id` FK, `sku` FK, `cantidad`, `precio_unitario` nulo, `es_venta_cruzada` (0/1) | `cantidad > 0` | (`solicitud_id`) | Como `solicitudes` |
+| `cierres` | `id`, `solicitud_id` FK UNIQUE, `resultado` (ganada/perdida), `motivo` nulo, `valor_cop` nulo, `usuario_id` FK, `creado_en` | perdida ⇒ `motivo` en la lista de BR-04; ganada ⇒ `valor_cop > 0` | UNIQUE (`solicitud_id`) — un cierre por solicitud | Escritura: asesor, gerencia. Lectura: asesor, gerencia |
+| `recordatorios` | `id`, `solicitud_id` FK, `numero` (1/2), `version_ab` (A/B), `programado_para`, `enviado_en` nulo, `recuperada` (0/1) | `numero` IN (1,2); UNIQUE (`solicitud_id`, `numero`) | (`programado_para`) — envío pendiente | Sistema; lectura: gerencia |
+
+### Negocio, IA y analítica
+
+| Tabla | Columnas clave | Restricciones | Acceso |
+|---|---|---|---|
+| `campanas` | `campana_id` PK (CMP-##), `nombre`, `canal`, `tipo`, fechas, `inversion_cop`, métricas del CSV | `inversion_cop >= 0` | Lectura: gerencia y `/api/kpi` (agregado). Escritura: solo por archivo versionado (`campanas.csv` más `data/campanas_propias.csv` con el código del lanzamiento, NEG-01), cargado al arrancar; sin endpoint de escritura |
+| `reglas_precio` | `id`, `tipo` (`segmento`, `oferta`, `margen_minimo`), `segmento` nulo, `porcentaje`, `vigente_desde`, `vigente_hasta`, auditoría | `porcentaje` entre 0 y 100 | Lectura: sistema y gerencia. Escritura: **solo gerencia** (SEC-02) |
+| `conocimiento` | `id`, `pregunta`, `respuesta`, `version`, `activo` | — | Lectura: sistema (Gemini). Escritura: solo por archivo versionado (`data/conocimiento.csv`, de Contenidos B-02) cargado al arrancar; sin endpoint de escritura |
+| `prompts` | `id`, `nombre`, `version`, `texto`, `activo` | UNIQUE (`nombre`, `version`) | Lectura: sistema. Escritura: solo por archivo versionado (`app/ia/prompts/*.md`) cargado al arrancar (NEG-06); sin endpoint de escritura |
+| `usuarios` | `id`, `usuario` UNIQUE, `hash_contrasena`, `rol` (asesor/gerencia), `activo`, `intentos_fallidos`, `bloqueado_hasta`, auditoría | `rol` en la lista | Solo gerencia. **El hash nunca sale por la API** |
+| `sesiones` | `id` (token aleatorio, guardado como hash), `usuario_id` FK, `creada_en`, `expira_en` | — | Solo el sistema |
+| `auditoria` | `id`, `usuario_id` nulo, `accion`, `tabla`, `registro_id`, `antes` JSON, `despues` JSON, `creado_en` | Solo `INSERT` (sin endpoints de edición ni borrado) | Lectura: gerencia |
+| `meta` | `clave` PK, `valor` | — | Sistema |
+
+### Histórico (solo lectura, para líneas base)
+
+`hist_cotizaciones`, `hist_ventas`, `hist_interacciones`, `hist_pqr`, `hist_publicaciones`: copia directa de los CSV, columnas idénticas, cargadas con `encoding="utf-8-sig"`. **Acceso:** solo lectura del sistema para `/api/kpi` y de gerencia. Los datos personales de `hist_*` (nombres de contacto, teléfonos) **no se cargan** [S].
+
+## Comprobación de carga (aceptación de T-04)
+
+| Tabla | Filas esperadas |
+|---|---|
+| `productos` | 12 |
+| `existencias` | 12 (saldo total 127) |
+| `clientes` | 12 |
+| `campanas` | 5 |
+| `hist_cotizaciones` | 96 |
+| `hist_ventas` | 44 |
+| `hist_interacciones` | 204 |
+| `hist_pqr` | 10 |
+| `hist_publicaciones` | 22 |

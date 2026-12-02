@@ -1,0 +1,114 @@
+"""Controles de seguridad verificables (threat-model SR-01…SR-15)."""
+from app.db.conexion import conectar
+from app.ia import gemini
+from tests.conftest import CONTRASENA, entrar, solicitud
+
+
+def test_sr01_hash_no_sale_por_api(cliente, cfg):
+    h = entrar(cliente, "gerente1")
+    r = cliente.get("/api/usuarios", headers=h).json()
+    assert all("hash_contrasena" not in u for u in r)
+    guardado = conectar(cfg).execute("SELECT hash_contrasena FROM usuarios WHERE usuario = 'asesor1'").fetchone()[0]
+    assert guardado.startswith("$2") and CONTRASENA not in guardado
+
+
+def test_sr02_bloqueo_tras_intentos_fallidos(cliente):
+    for _ in range(5):
+        assert cliente.post("/api/auth/login", json={"usuario": "asesor1", "contrasena": "mala-contrasena"}).status_code == 401
+    # Bloqueado: incluso la contraseña correcta falla, con el mismo mensaje
+    r = cliente.post("/api/auth/login", json={"usuario": "asesor1", "contrasena": CONTRASENA})
+    assert r.status_code == 401
+    assert r.json()["error"]["mensaje"] == "Usuario o contraseña incorrectos."
+
+
+def test_sr03_asesor_no_cambia_precios_ni_ve_rfm(cliente):
+    h = entrar(cliente, "asesor1")
+    assert cliente.put("/api/productos/FR-101/precio", json={"precio_cop": 1000}, headers=h).status_code == 403
+    assert cliente.get("/api/rfm").status_code == 403
+    assert cliente.get("/api/usuarios").status_code == 403
+
+
+def test_sr03_gerencia_cambia_precio_y_queda_auditado(cliente, cfg):
+    h = entrar(cliente, "gerente1")
+    assert cliente.put("/api/productos/FR-101/precio", json={"precio_cop": 130000}, headers=h).status_code == 200
+    fila = conectar(cfg).execute("SELECT * FROM auditoria WHERE accion = 'cambiar_precio'").fetchone()
+    assert fila["registro_id"] == "FR-101" and "128000" in fila["antes"] and "130000" in fila["despues"]
+
+
+def test_sin_sesion_401(cliente):
+    assert cliente.get("/api/bandeja").status_code == 401
+
+
+def test_sr04_inyeccion_sql_en_catalogo(cliente):
+    todo = cliente.get("/api/catalogo").json()
+    r = cliente.get("/api/catalogo", params={"marca": "' OR 1=1 --"})
+    assert r.status_code == 200
+    assert len(r.json()) < len(todo)  # solo EL-401 (aplica a cualquier marca), no todo el catálogo
+
+
+def test_sr05_borrador_con_precio_se_descarta():
+    assert gemini.validar_salida({"urgencia": "alta", "borrador": "Te lo dejo en $120.000", "datos_faltantes": []}) is None
+    assert gemini.validar_salida({"urgencia": "alta", "borrador": "Te damos 90% de descuento", "datos_faltantes": []}) is None
+    ok = gemini.validar_salida({"urgencia": "media", "borrador": "Hola, ¿nos confirmas el año?", "datos_faltantes": ["año"]})
+    assert ok and ok["urgencia"] == "media"
+
+
+def test_sr08_gemini_no_recibe_correo_ni_telefono():
+    entrada = gemini.construir_entrada("Escríbeme a ana@example.com o al 300 123 4567", {"marca": "Mazda"},
+                                       [{"sku": "FR-101", "producto": "Pastillas", "cantidad": 1, "motivo": "x"}], [])
+    assert "ana@example.com" not in entrada and "300 123 4567" not in entrada
+
+
+def test_sr07_kpi_sin_datos_personales(cliente):
+    cliente.post("/api/solicitudes", json=solicitud(nombre="Nombre Secreto", correo="secreto@example.com"))
+    for url in ("/api/kpi", "/api/kpi/solicitudes"):
+        texto = cliente.get(url).text
+        assert "secreto@example.com" not in texto and "Nombre Secreto" not in texto and "@" not in texto
+
+
+def test_sr09_auditoria_es_solo_insercion(cliente, cfg):
+    conn = conectar(cfg)
+    conn.execute("INSERT INTO auditoria (accion, tabla, creado_en) VALUES ('x', 'y', 'z')")
+    for sql in ("UPDATE auditoria SET accion = 'otra'", "DELETE FROM auditoria"):
+        try:
+            conn.execute(sql)
+            raise AssertionError("la auditoría no debe admitir " + sql)
+        except Exception as e:
+            assert "solo inserción" in str(e)
+
+
+def test_sr10_limite_de_solicitudes(cliente, cfg):
+    for i in range(cfg.limite_solicitudes_10min):
+        cliente.post("/api/solicitudes", json=solicitud(correo=f"c{i}@example.com"))
+    assert cliente.post("/api/solicitudes", json=solicitud(correo="extra@example.com")).status_code == 429
+
+
+def test_sr11_csrf_obligatorio(cliente):
+    entrar(cliente, "gerente1")
+    assert cliente.put("/api/productos/FR-101/precio", json={"precio_cop": 1000}).status_code == 403
+
+
+def test_sr12_encabezados_de_seguridad(cliente):
+    r = cliente.get("/")
+    assert "default-src 'self'" in r.headers["content-security-policy"]
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_errores_sin_trazas(cliente):
+    r = cliente.get("/api/catalogo/NO-EXISTE")
+    assert r.status_code == 404 and set(r.json()["error"]) == {"codigo", "mensaje"}
+
+
+def test_sr14_baja_cancela_recordatorios(cliente, cfg):
+    from app.auth.seguridad import firmar
+    s = cliente.post("/api/solicitudes", json=solicitud()).json()
+    conn = conectar(cfg)
+    assert conn.execute("SELECT COUNT(*) FROM recordatorios WHERE solicitud_id = ?", (s["id"],)).fetchone()[0] == 2
+    assert cliente.post("/api/seguimiento/baja", json={"token": "baja:1.falsa"}).status_code == 400
+    assert cliente.post("/api/seguimiento/baja", json={"token": firmar(cfg, f"baja:{s['id']}")}).status_code == 200
+    assert conn.execute("SELECT COUNT(*) FROM recordatorios WHERE solicitud_id = ? AND cancelado = 0", (s["id"],)).fetchone()[0] == 0
+
+
+def test_sin_autorizacion_no_hay_recordatorios(cliente, cfg):
+    s = cliente.post("/api/solicitudes", json=solicitud(autoriza_seguimiento=False)).json()
+    assert conectar(cfg).execute("SELECT COUNT(*) FROM recordatorios WHERE solicitud_id = ?", (s["id"],)).fetchone()[0] == 0

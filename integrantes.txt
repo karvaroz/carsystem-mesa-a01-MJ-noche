@@ -1,0 +1,7 @@
+Mesa: carsystem-mesa-TBD
+Integrantes:
+- (nombre) — (disciplina)
+URL del MVP: http://127.0.0.1:8000 (arranque local con iniciar.bat)
+URL de la API: http://127.0.0.1:8000/api/docs
+Repositorio: (URL de GitHub)
+Usuarios de prueba: se entregan por el formulario docente, nunca en este repositorio.

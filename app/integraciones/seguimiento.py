@@ -1,0 +1,92 @@
+"""Seguimiento (R4-02, SEC-11, BR-06): autorización aparte, baja, máximo 2 recordatorios, versión A/B (KPI-09).
+
+También reintenta las respuestas con precio que quedaron pendientes porque Make no respondió.
+"""
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone
+
+from app.auth.seguridad import firmar
+from app.db.conexion import ahora, conectar
+from app.integraciones import make
+
+log = logging.getLogger("carsystem.seguimiento")
+
+
+def _iso(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def programar(conn, cfg, solicitud_id: int) -> int:
+    """Programa los 2 recordatorios si el cliente autorizó el seguimiento. Devuelve cuántos programó."""
+    s = conn.execute(
+        "SELECT s.autoriza_seguimiento, s.baja_seguimiento, c.autoriza_datos FROM solicitudes s"
+        " JOIN clientes c ON c.cliente_id = s.cliente_id WHERE s.id = ?", (solicitud_id,)).fetchone()
+    if not s or not s["autoriza_seguimiento"] or s["baja_seguimiento"] or s["autoriza_datos"] != "Sí":
+        return 0
+    version = "A" if solicitud_id % 2 else "B"
+    base = datetime.now(timezone.utc)
+    for numero in (1, 2):
+        conn.execute(
+            "INSERT OR IGNORE INTO recordatorios (solicitud_id, numero, version_ab, programado_para) VALUES (?, ?, ?, ?)",
+            (solicitud_id, numero, version, _iso(base + timedelta(minutes=cfg.seguimiento_minutos * numero))),
+        )
+    return 2
+
+
+def enlace_baja(base_url: str, cfg, solicitud_id: int) -> str:
+    return f"{base_url.rstrip('/')}/baja?token={firmar(cfg, f'baja:{solicitud_id}')}"
+
+
+def datos_respuesta(conn, solicitud_id: int, borrador: str | None = None) -> dict:
+    s = conn.execute(
+        "SELECT s.id, s.valor_cotizado, s.vigencia_hasta, s.borrador_ia, c.nombre, c.correo FROM solicitudes s"
+        " JOIN clientes c ON c.cliente_id = s.cliente_id WHERE s.id = ?", (solicitud_id,)).fetchone()
+    items = conn.execute(
+        "SELECT i.sku, p.producto, i.cantidad, i.precio_unitario FROM solicitud_items i"
+        " JOIN productos p ON p.sku = i.sku WHERE i.solicitud_id = ? AND i.es_venta_cruzada = 0", (solicitud_id,)).fetchall()
+    return {
+        "solicitud_id": s["id"], "nombre": s["nombre"], "correo": s["correo"], "precio_total": s["valor_cotizado"],
+        "vigencia_hasta": s["vigencia_hasta"], "mensaje": borrador or s["borrador_ia"],
+        "items": [dict(i) for i in items],
+    }
+
+
+def ciclo(cfg, base_url: str) -> dict:
+    """Una pasada: envía recordatorios vencidos y reintenta respuestas pendientes."""
+    if not cfg.make_webhook_url:
+        return {"recordatorios": 0, "reintentos": 0}
+    conn = conectar(cfg)
+    enviados = reintentos = 0
+    try:
+        vencidos = conn.execute(
+            "SELECT r.id, r.solicitud_id, r.numero, r.version_ab, c.nombre, c.correo FROM recordatorios r"
+            " JOIN solicitudes s ON s.id = r.solicitud_id JOIN clientes c ON c.cliente_id = s.cliente_id"
+            " WHERE r.enviado_en IS NULL AND r.cancelado = 0 AND r.programado_para <= ?"
+            " AND s.estado = 'precio_enviado' AND s.baja_seguimiento = 0 AND s.envio_pendiente = 0", (ahora(),)).fetchall()
+        for r in vencidos:
+            ok = make.enviar(cfg, "recordatorio", {
+                "solicitud_id": r["solicitud_id"], "numero": r["numero"], "version_ab": r["version_ab"],
+                "nombre": r["nombre"], "correo": r["correo"], "enlace_baja": enlace_baja(base_url, cfg, r["solicitud_id"]),
+            })
+            if ok:
+                conn.execute("UPDATE recordatorios SET enviado_en = ? WHERE id = ? AND enviado_en IS NULL", (ahora(), r["id"]))
+                enviados += 1
+        pendientes = conn.execute(
+            "SELECT id FROM solicitudes WHERE estado = 'precio_enviado' AND envio_pendiente = 1").fetchall()
+        for p in pendientes:
+            if make.enviar(cfg, "respuesta", datos_respuesta(conn, p["id"])):
+                conn.execute("UPDATE solicitudes SET envio_pendiente = 0 WHERE id = ?", (p["id"],))
+                reintentos += 1
+    finally:
+        conn.close()
+    return {"recordatorios": enviados, "reintentos": reintentos}
+
+
+async def bucle(cfg, base_url: str, intervalo_s: int = 20) -> None:
+    while True:
+        try:
+            await asyncio.to_thread(ciclo, cfg, base_url)
+        except Exception:  # el bucle no debe morir por un error puntual; queda en el log
+            log.exception("Fallo en el ciclo de seguimiento")
+        await asyncio.sleep(intervalo_s)

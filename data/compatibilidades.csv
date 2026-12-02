@@ -1,0 +1,27 @@
+sku,marca,linea,anio_desde,anio_hasta,motor,nota,requiere_asesor
+FR-101,Mazda,3,2014,2019,,,0
+FR-101,Mazda,2,2015,2020,,,0
+FR-101,Mazda,CX-30,2020,2022,,,0
+FR-102,Renault,Logan,2013,2020,,,0
+FR-102,Renault,Sandero,2013,2020,,,0
+FR-102,Renault,Duster,2012,2019,,4x2,0
+MO-201,Chevrolet,Spark,,,,rosca 3/4-16 UNF,0
+MO-201,Chevrolet,Sail,,,,rosca 3/4-16 UNF,0
+MO-201,Chevrolet,Aveo,,,,rosca 3/4-16 UNF,0
+MO-201,Renault,,,,1.4/1.6,rosca 3/4-16 UNF; línea no especificada en la ficha,1
+MO-202,Chevrolet,Sail,2011,2019,1.4,,0
+MO-202,Chevrolet,Aveo,2008,2017,1.4/1.6,,0
+SU-301,Renault,Sandero,2012,2019,,delantero; aplica ambos lados,0
+SU-301,Renault,Logan,2012,2019,,delantero; aplica ambos lados,0
+SU-302,Chevrolet,Spark GT,2011,2021,,,0
+SU-302,Chevrolet,Beat,2011,2021,,,0
+EL-401,,,,,,Varios modelos; polaridad y borne según vehículo: confirmar con asesor,1
+EL-402,Chevrolet,Sail,2013,2019,1.4,conector de 3 pines,0
+RE-501,Chevrolet,Spark GT,2011,2020,,transmisión mecánica,0
+RE-501,Chevrolet,Beat,2011,2020,,transmisión mecánica,0
+RE-502,Renault,,,,K4M 1.6 16V,líneas no especificadas en la ficha,1
+FI-601,Renault,Logan,,,1.6,,0
+FI-601,Renault,Sandero,,,1.6,,0
+FI-601,Renault,Duster,,,1.6,,0
+FI-602,Chevrolet,Sail,,,,filtro en línea,0
+FI-602,Chevrolet,Aveo,,,,filtro en línea,0

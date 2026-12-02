@@ -1,0 +1,90 @@
+// Cliente de la API de FastAPI (mismo origen). El CSRF viaja en X-CSRF-Token (doble envío, SR-11).
+
+export class ApiError extends Error {
+  status: number
+  campos: Record<string, string>
+  constructor(mensaje: string, status: number, campos: Record<string, string> = {}) {
+    super(mensaje)
+    this.status = status
+    this.campos = campos
+  }
+}
+
+function cookie(nombre: string): string {
+  const fila = document.cookie.split("; ").find((c) => c.startsWith(nombre + "="))
+  return fila ? decodeURIComponent(fila.split("=")[1]) : ""
+}
+
+export async function api<T = unknown>(
+  metodo: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+  url: string,
+  cuerpo?: unknown,
+  extra: Record<string, string> = {}
+): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json", ...extra }
+  if (cuerpo !== undefined) headers["Content-Type"] = "application/json"
+  if (metodo !== "GET") headers["X-CSRF-Token"] = cookie("carsystem_csrf")
+  const r = await fetch(url, {
+    method: metodo,
+    headers,
+    credentials: "same-origin",
+    body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+  })
+  if (r.status === 204) return null as T
+  const datos = await r.json().catch(() => ({}))
+  if (!r.ok) {
+    throw new ApiError(datos?.error?.mensaje ?? "Ocurrió un error.", r.status, datos?.error?.campos ?? {})
+  }
+  return datos as T
+}
+
+export const pesos = (v: number | null | undefined) =>
+  v == null
+    ? "—"
+    : new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(v)
+
+export const fecha = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleString("es-CO", { dateStyle: "short", timeStyle: "short" }) : "—"
+
+export type Rol = "asesor" | "gerencia"
+export type Usuario = { usuario: string; rol: Rol }
+
+export type Producto = {
+  sku: string
+  producto: string
+  categoria: string
+  precio_cop: number
+  marca_repuesto: string | null
+  disponible: boolean
+  requiere_asesor: boolean | null
+  notas: string[]
+}
+
+export type ItemSolicitud = {
+  sku: string
+  producto: string
+  cantidad: number
+  precio_unitario: number | null
+  existencias?: number
+}
+
+export type SolicitudBandeja = {
+  id: number
+  estado: "en_bandeja" | "precio_enviado"
+  canal: string
+  urgencia: "alta" | "media" | "baja" | null
+  borrador_ia: string | null
+  datos_faltantes: string | null
+  motivo_bandeja: string | null
+  mensaje_cliente: string | null
+  vehiculo_marca: string | null
+  vehiculo_linea: string | null
+  vehiculo_anio: number | null
+  valor_cotizado: number | null
+  vigencia_hasta: string | null
+  first_message_at: string
+  envio_pendiente: number
+  cliente: string
+  segmento: string
+  items: ItemSolicitud[]
+}

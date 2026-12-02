@@ -1,0 +1,35 @@
+# Especificación de interfaz — DESIGN-MVP-01
+
+**Estado:** PROPUESTO · Páginas HTML servidas por la API, sin framework de frontend ([ADR-001](adr/ADR-001-stack-fastapi-sqlite.md)). El estilo visual y las plantillas los entrega Contenidos (B-02, NEG-08).
+
+## Recorridos
+
+1. **Cliente:** catálogo → filtra por marca, línea y año → ve disponibilidad → "Solicitar precio" → formulario → confirmación con precio y vigencia (rama con existencias) o "un asesor te responde" (rama sin existencias) → correo.
+2. **Asesor:** login → bandeja ordenada por urgencia y antigüedad → abre la solicitud → edita el borrador → confirma (sale el precio) → más tarde cierra con resultado y motivo.
+3. **Gerencia:** login → lo mismo que el asesor, más precios y reglas, RFM, usuarios y auditoría.
+
+## Pantallas
+
+| Pantalla | Ruta | Rol | Operaciones | Estados (carga · vacío · error · éxito) | Validación y mensajes |
+|---|---|---|---|---|---|
+| Catálogo | `/` | público | `GET /api/catalogo`, `GET /api/catalogo/{sku}` | "Buscando…" · "No encontramos esa combinación; pide ayuda a un asesor" · "No pudimos cargar el catálogo" · lista | Año numérico de 4 dígitos |
+| Solicitud | `/solicitud?sku=&c=` | público | `POST /api/solicitudes` | Botón deshabilitado al enviar · — · mensajes por campo · confirmación | Nombre, correo y casilla Ley 1581 obligatorios; autorización de seguimiento como casilla aparte, sin marcar por defecto; texto de la política de datos visible |
+| Confirmación | `/solicitud/{id}/ok` | público | (respuesta de `POST`) | — · — · — · precio y vigencia, o "Un asesor te responde pronto" | Sin datos de otros clientes |
+| Baja | `/baja?token=` | público | `POST /api/seguimiento/baja` | — · — · "Enlace inválido o vencido" · "Listo, no te escribiremos más" | — |
+| Login | `/login` | público | `POST /api/auth/login` | — · — · "Usuario o contraseña incorrectos" (mismo mensaje para ambos casos) · redirige a bandeja | Bloqueo tras intentos fallidos |
+| Bandeja | `/bandeja` | asesor, gerencia | `GET /api/bandeja`, `PATCH …/borrador`, `POST …/confirmar` | "Cargando" · "Sin solicitudes pendientes" · "Gemini no disponible: escribe la respuesta tú" · "Precio enviado" | El borrador no puede quedar vacío al confirmar |
+| Cierre | modal en bandeja | asesor, gerencia | `POST …/cierre` | — · — · "No hay existencias suficientes" (409) · "Cerrada" | Motivo obligatorio si es perdida (lista cerrada) |
+| Existencias | `/existencias` | asesor, gerencia | `GET /api/existencias` | … · — · … · tabla con reorden resaltado | — |
+| Precios y reglas | `/gerencia/precios` | gerencia | `PUT /api/productos/{sku}/precio`, `/api/reglas-precio` | … · … · … · "Guardado" | Precio > 0; porcentaje 0–100 |
+| RFM | `/gerencia/rfm` | gerencia | `GET /api/rfm` | … | — |
+| Usuarios | `/gerencia/usuarios` | gerencia | `/api/usuarios` | … | Contraseña con la política de [DD-07] |
+| Auditoría | `/gerencia/auditoria` | gerencia | `GET /api/auditoria` | … | — |
+
+Un asesor que abre una ruta de `/gerencia/*` recibe 403 de la API; la interfaz muestra "No tienes permiso".
+
+## Accesibilidad y diseño adaptable (UX-A11Y-001)
+
+- Etiquetas `<label>` en todos los campos; errores asociados con `aria-describedby`; foco visible.
+- Contraste AA; ningún estado se indica solo con color (la urgencia lleva texto: Alta, Media, Baja).
+- Formularios usables en celular (el 58 % de las cotizaciones entra por WhatsApp [H: 56/96]): una columna bajo 600 px, sin desplazamiento horizontal.
+- Navegable con teclado (bandeja y modal de cierre).

@@ -1,0 +1,5 @@
+# Los CSV oficiales se guardan byte a byte (UTF-8 con BOM y CRLF), como vienen del expediente.
+data/*.csv -text
+# Los .bat necesitan CRLF en Windows.
+*.bat text eol=crlf
+*.sh text eol=lf

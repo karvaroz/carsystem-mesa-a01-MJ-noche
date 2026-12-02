@@ -1,0 +1,145 @@
+"""Autenticación, sesiones, roles, CSRF y límites de peticiones (SR-01, SR-02, SR-03, SR-10, SR-11)."""
+import hashlib
+import hmac
+import secrets
+import time
+from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
+
+import bcrypt
+from fastapi import Depends, HTTPException, Request
+
+from app.db.conexion import ahora, auditar
+from app.deps import obtener_conn
+
+COOKIE_SESION = "carsystem_sesion"
+COOKIE_CSRF = "carsystem_csrf"
+MIN_LONGITUD_CONTRASENA = 10  # DD-07 (valor por defecto hasta que el dueño decida)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse(iso: str) -> datetime:
+    return datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def hash_contrasena(contrasena: str) -> str:
+    if len(contrasena) < MIN_LONGITUD_CONTRASENA:
+        raise ValueError(f"La contraseña debe tener al menos {MIN_LONGITUD_CONTRASENA} caracteres.")
+    return bcrypt.hashpw(contrasena.encode("utf-8"), bcrypt.gensalt()).decode("ascii")
+
+
+def verificar_contrasena(contrasena: str, hash_guardado: str) -> bool:
+    try:
+        return bcrypt.checkpw(contrasena.encode("utf-8"), hash_guardado.encode("ascii"))
+    except ValueError:
+        return False
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+# Hash ficticio para que un usuario inexistente tarde lo mismo que uno real (sin filtrar quién existe).
+_HASH_FICTICIO = bcrypt.hashpw(b"usuario-inexistente", bcrypt.gensalt()).decode("ascii")
+
+
+def iniciar_sesion(conn, cfg, usuario: str, contrasena: str) -> tuple[str, str] | None:
+    """Devuelve (token, csrf) o None. Bloquea tras cfg.intentos_login fallos (SR-02)."""
+    u = conn.execute("SELECT * FROM usuarios WHERE usuario = ? AND activo = 1", (usuario,)).fetchone()
+    if u is None:
+        verificar_contrasena(contrasena, _HASH_FICTICIO)
+        return None
+    ahora_dt = datetime.now(timezone.utc)
+    if u["bloqueado_hasta"] and _parse(u["bloqueado_hasta"]) > ahora_dt:
+        return None
+    if not verificar_contrasena(contrasena, u["hash_contrasena"]):
+        intentos = u["intentos_fallidos"] + 1
+        bloqueo = _iso(ahora_dt + timedelta(minutes=cfg.bloqueo_minutos)) if intentos >= cfg.intentos_login else None
+        conn.execute(
+            "UPDATE usuarios SET intentos_fallidos = ?, bloqueado_hasta = ? WHERE id = ?",
+            (0 if bloqueo else intentos, bloqueo, u["id"]),
+        )
+        if bloqueo:
+            auditar(conn, u["id"], "bloqueo_login", "usuarios", u["id"])
+        return None
+    conn.execute("UPDATE usuarios SET intentos_fallidos = 0, bloqueado_hasta = NULL WHERE id = ?", (u["id"],))
+    token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
+    conn.execute(
+        "INSERT INTO sesiones (token_hash, usuario_id, csrf, creada_en, expira_en) VALUES (?, ?, ?, ?, ?)",
+        (_hash_token(token), u["id"], csrf, ahora(), _iso(ahora_dt + timedelta(hours=cfg.sesion_horas))),
+    )
+    auditar(conn, u["id"], "login", "sesiones", u["id"])
+    return token, csrf
+
+
+def cerrar_sesion(conn, token: str) -> None:
+    conn.execute("DELETE FROM sesiones WHERE token_hash = ?", (_hash_token(token),))
+
+
+def usuario_de_sesion(conn, token: str | None) -> dict | None:
+    if not token:
+        return None
+    s = conn.execute(
+        "SELECT s.csrf, s.expira_en, u.id, u.usuario, u.rol FROM sesiones s JOIN usuarios u ON u.id = s.usuario_id"
+        " WHERE s.token_hash = ? AND u.activo = 1",
+        (_hash_token(token),),
+    ).fetchone()
+    if s is None or _parse(s["expira_en"]) <= datetime.now(timezone.utc):
+        return None
+    return dict(s)
+
+
+def usuario_actual(request: Request, conn=Depends(obtener_conn)) -> dict:
+    u = usuario_de_sesion(conn, request.cookies.get(COOKIE_SESION))
+    if u is None:
+        raise HTTPException(401, "Inicie sesión.")
+    # CSRF de doble envío: toda petición que cambia datos con sesión lleva el encabezado (SR-11).
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        enviado = request.headers.get("X-CSRF-Token", "")
+        if not hmac.compare_digest(enviado, u["csrf"]):
+            raise HTTPException(403, "Token CSRF inválido.")
+    return u
+
+
+def requiere_rol(*roles: str):
+    """El rol se verifica en el servidor; la interfaz solo oculta botones (SR-03)."""
+
+    def dependencia(u: dict = Depends(usuario_actual)) -> dict:
+        if u["rol"] not in roles:
+            raise HTTPException(403, "No tiene permiso para esta acción.")
+        return u
+
+    return dependencia
+
+
+class LimitadorIP:
+    """Ventana deslizante en memoria por IP (SR-10). Suficiente para un solo proceso."""
+
+    def __init__(self) -> None:
+        self._eventos: dict[str, deque] = defaultdict(deque)
+
+    def permitir(self, clave: str, maximo: int, ventana_s: int) -> bool:
+        t = time.monotonic()
+        cola = self._eventos[clave]
+        while cola and t - cola[0] > ventana_s:
+            cola.popleft()
+        if len(cola) >= maximo:
+            return False
+        cola.append(t)
+        return True
+
+
+def firmar(cfg, valor: str) -> str:
+    firma = hmac.new(cfg.secret_key.encode(), valor.encode(), hashlib.sha256).hexdigest()[:32]
+    return f"{valor}.{firma}"
+
+
+def verificar_firma(cfg, token: str) -> str | None:
+    valor, _, firma = token.rpartition(".")
+    if not valor:
+        return None
+    esperado = firmar(cfg, valor).rpartition(".")[2]
+    return valor if hmac.compare_digest(firma, esperado) else None

@@ -1,0 +1,66 @@
+# Modelo de amenazas y requisitos de seguridad — DESIGN-MVP-01
+
+**Estado:** PROPUESTO · **Método:** STRIDE sobre el diagrama de 2.md y los pasos 1–4 del diseño.
+
+## 1. Alcance
+
+- **Activos:** precios y reglas (integridad del negocio); existencias; datos de clientes (nombre, correo, autorización Ley 1581); credenciales del personal; claves de Gemini y Make; la base `carsystem.db`.
+- **Límites de confianza:** navegador ↔ API (internet o red local); API ↔ Gemini y Make (internet, salida); Power BI ↔ `/api/kpi`; archivo `.env` y base en el portátil o la VM.
+- **Datos:** ficticios [H: PDF p. 4], pero se tratan como reales porque el diseño debe servir con clientes reales (definición de MVP, 1.md).
+- **Nivel ASVS 5.0.0 propuesto: L1.** Motivo: datos personales básicos sin pagos ni datos sensibles, y un MVP de 6 horas. **Lo decide el dueño (DD-10)**, con nombre y fecha.
+- **Capítulos que no aplican:** V5 (no hay carga de archivos), V9 (no se usan tokens autocontenidos como JWT), V10 (sin OAuth/OIDC) y V17 (sin WebRTC).
+
+## 2. Amenazas (STRIDE)
+
+| ID | Categoría | Amenaza | Probabilidad / Impacto |
+|---|---|---|---|
+| TH-01 | Spoofing | Adivinar o reutilizar contraseñas del personal | Media / Alta |
+| TH-02 | Elevación | Un asesor (o el cliente) llama directo a `PUT /precio` o `/rfm` | Media / Alta |
+| TH-03 | Tampering | Inyección SQL en el catálogo o la solicitud | Media / Alta |
+| TH-04 | Tampering | Inyección de instrucciones en el mensaje del cliente para que Gemini prometa precios o descuentos | Alta / Media |
+| TH-05 | Info. disclosure | Clave de Gemini o Make en el repositorio, en el `.pbix` o en el navegador | Media / Alta |
+| TH-06 | Info. disclosure | `/api/kpi` o los errores exponen nombres, correos o SQL | Media / Media |
+| TH-07 | Info. disclosure | Datos personales enviados a Gemini (el plan gratuito puede usarlos para mejorar productos) | Alta / Media |
+| TH-08 | Repudiation | Cambio de precio o cierre sin rastro de quién lo hizo | Media / Media |
+| TH-09 | DoS | Inundar `POST /solicitudes` y consumir el cupo de Gemini y los créditos de Make | Media / Media |
+| TH-10 | Tampering | CSRF: un sitio externo hace que el navegador de gerencia cambie precios | Baja / Alta |
+| TH-11 | Tampering | XSS: el mensaje del cliente se muestra sin escapar en la bandeja | Media / Alta |
+| TH-12 | Info. disclosure / pérdida | Base expuesta o perdida sin respaldo | Baja / Alta |
+| TH-13 | Info. disclosure | Mensajes de seguimiento sin autorización, o sin baja (Ley 1581) | Media / Media |
+| TH-14 | Elevación | Usuarios de prueba con contraseña por defecto o publicados en el repositorio | Media / Alta |
+
+## 3. Requisitos de seguridad (`kind: security`)
+
+| ID | Propiedad que el sistema cumple | Mitiga | ASVS 5.0.0 (sección) | Elemento de diseño | Prueba |
+|---|---|---|---|---|---|
+| SR-01 | Las contraseñas se guardan con un hash lento y con sal (bcrypt o argon2) y nunca salen por la API | TH-01, TH-14 | 6.2, 11.4 | `usuarios.hash_contrasena` | Prueba: el hash no aparece en `GET /usuarios` |
+| SR-02 | El login bloquea temporalmente tras intentos fallidos y responde igual si falla el usuario o la contraseña | TH-01 | 6.3 | `usuarios.intentos_fallidos`, login | Prueba: el 6.º intento devuelve 429 o bloqueo |
+| SR-03 | Cada endpoint verifica el rol en el servidor; solo gerencia cambia precios, reglas y usuarios y ve RFM | TH-02 | 8.2, 8.3 | Columna Rol de api-contract | Pruebas: asesor → 403 en `PUT /precio` y `GET /rfm` (control verificable por el jurado) |
+| SR-04 | Todo acceso a la base usa consultas parametrizadas y las entradas se validan con esquemas estrictos | TH-03 | 1.2, 2.2 | Pydantic + `?` de sqlite3 | Prueba: `marca = "' OR 1=1 --"` no devuelve todo |
+| SR-05 | Gemini no recibe ni fija precios; su salida se valida contra un esquema y un asesor la confirma; los precios los calcula `reglas/precio` | TH-04 | 2.3, 15.3 | BR-01, `POST /confirmar` | Tres ataques de inyección resistidos (NEG-09) |
+| SR-06 | Los secretos viven solo en variables de entorno o `.env` ignorado por git; el `.pbix` no contiene claves | TH-05 | 13.3 | `.env.example`, DD-11 | Revisión: `git grep` sin claves; el `.pbix` se abre sin pedir clave |
+| SR-07 | `/api/kpi` y los errores no devuelven datos personales, trazas ni SQL | TH-06 | 13.4, 16.5, 14.2 | Forma de error común; esquema de `/kpi` | Prueba: la respuesta no contiene "@" ni nombres |
+| SR-08 | A Gemini solo se envía el texto mínimo, sin nombre, correo ni teléfono | TH-07 | 14.2 | BR-07, cliente Gemini | Prueba: el contenido enviado no tiene correo |
+| SR-09 | Cada cambio de precio, regla, usuario o cierre deja usuario, hora, antes y después en una auditoría que solo admite inserciones | TH-08 | 16.2, 16.3 | Tabla `auditoria` | Prueba: cambiar un precio crea una fila |
+| SR-10 | Límite de peticiones por IP en solicitudes y login; Gemini se llama solo para solicitudes que entran a la bandeja | TH-09 | 2.4 | Límites de api-contract | Prueba: la petición N+1 devuelve 429 |
+| SR-11 | Las sesiones usan cookie `HttpOnly`, `Secure` y `SameSite`, con token CSRF en las peticiones que cambian datos | TH-10 | 3.3, 7.2, 3.5 | Reglas comunes de api-contract | Prueba: un POST sin token devuelve 403 |
+| SR-12 | Todo texto del usuario se escapa al mostrarse, con CSP restrictiva | TH-11 | 1.1, 3.2, 3.4 | Plantillas con escape automático; CSP | Prueba: `<script>` en el mensaje se ve como texto |
+| SR-13 | La base no se publica; hay respaldo y restauración probados; HTTPS si es pública | TH-12 | 12.2, 14.2 | T-17, ADR-002 | Prueba de restauración (SEC-07) |
+| SR-14 | El seguimiento exige autorización aparte, permite baja con token firmado y envía como máximo 2 mensajes | TH-13 | 14.2 | BR-06, `recordatorios` | Prueba: sin autorización, 0 envíos; nunca un 3.º |
+| SR-15 | No existen contraseñas por defecto; los usuarios de prueba se crean al instalar con contraseñas que se entregan por el formulario docente | TH-14 | 6.2, 13.3 | Script de alta de usuarios | Revisión: el repositorio no tiene credenciales |
+
+## 4. Correspondencia con los 8 controles de la guía (3.md)
+
+| Control | Requisito de seguridad |
+|---|---|
+| SEC-01 Autenticación con hash | SR-01, SR-02 |
+| SEC-02 Rol verificado; solo gerencia cambia precios | SR-03 |
+| SEC-03 Validación y consultas parametrizadas | SR-04 |
+| SEC-04 Claves en variables de entorno | SR-06 |
+| SEC-05 Solo datos del caso | SR-07, SR-08 |
+| SEC-06 Usuario y hora de cada cambio | SR-09 |
+| SEC-07 Respaldo y restauración | SR-13 |
+| SEC-08 Clave de Gemini solo en la API; el asesor confirma | SR-05, SR-06 |
+| SEC-09…14 (publicación y gobierno de datos) | SR-13, SR-14, SR-15, ADR-002 |
+
+Se recomienda presentar al jurado **SR-03** (asesor → 403 al cambiar un precio) y **SR-04** (inyección SQL rechazada), porque se demuestran en segundos.

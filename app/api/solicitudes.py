@@ -1,0 +1,332 @@
+"""Solicitud, respuesta automática, bandeja del asesor y cierre (R1-06…R1-09, docs/design/domain-model.md §3)."""
+import re
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.api.catalogo import compatibilidades_que_aplican
+from app.auth.seguridad import requiere_rol, verificar_firma
+from app.db.conexion import ahora, auditar, filas, transaccion
+from app.deps import obtener_cfg, obtener_conn
+from app.ia import gemini
+from app.integraciones import make, seguimiento
+from app.reglas import campanas
+from app.reglas.precio import cotizar
+
+router = APIRouter(prefix="/api", tags=["solicitudes"])
+CORREO = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+SKU = r"^[A-Z]{2}-\d{3}$"
+MOTIVOS = ("Precio", "Compró a competidor", "Respuesta tardía", "Sin seguimiento", "Sin disponibilidad")
+ORIGENES = ("Cliente recurrente", "Publicación Instagram", "Pauta Instagram", "Publicación Facebook",
+            "Perfil de Google", "Referido", "Difusión WhatsApp talleres", "Otro")
+
+
+class Estricto(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Item(Estricto):
+    sku: str = Field(pattern=SKU)
+    cantidad: int = Field(ge=1, le=50)
+
+
+class Vehiculo(Estricto):
+    marca: str | None = Field(None, max_length=40)
+    linea: str | None = Field(None, max_length=40)
+    anio: int | None = Field(None, ge=1950, le=2030)
+
+
+class SolicitudIn(Estricto):
+    nombre: str = Field(min_length=2, max_length=80)
+    correo: str = Field(max_length=120)
+    tipo_cliente: Literal["Taller", "Particular"]
+    canal: Literal["WhatsApp", "Mostrador", "Teléfono", "Instagram", "Correo", "Web"] = "Web"
+    items: list[Item] = Field(min_length=1, max_length=5)
+    vehiculo: Vehiculo | None = None
+    mensaje: str | None = Field(None, max_length=1000)
+    origen: Literal[ORIGENES] | None = None  # type: ignore[valid-type]
+    campana: str | None = Field(None, pattern=r"^CMP-\d{2}$")
+    acepta_ley_1581: bool
+    autoriza_seguimiento: bool = False
+
+    @field_validator("correo")
+    @classmethod
+    def _correo(cls, v: str) -> str:
+        if not CORREO.match(v):
+            raise ValueError("Correo inválido.")
+        return v.lower()
+
+    @field_validator("acepta_ley_1581")
+    @classmethod
+    def _ley(cls, v: bool) -> bool:
+        if v is not True:
+            raise ValueError("Debe aceptar el tratamiento de datos (Ley 1581 de 2012).")
+        return v
+
+
+def _cliente(conn, datos: SolicitudIn) -> str:
+    t = ahora()
+    c = conn.execute("SELECT cliente_id FROM clientes WHERE correo = ?", (datos.correo,)).fetchone()
+    if c:
+        conn.execute("UPDATE clientes SET autoriza_datos = 'Sí', autoriza_datos_en = ?, actualizado_en = ? WHERE cliente_id = ?",
+                     (t, t, c["cliente_id"]))
+        return c["cliente_id"]
+    n = conn.execute("SELECT COUNT(*) FROM clientes WHERE cliente_id LIKE 'C1%' AND length(cliente_id) = 4").fetchone()[0]
+    nuevo = f"C{100 + n + 1}"
+    conn.execute(
+        "INSERT INTO clientes (cliente_id, nombre, segmento, correo, autoriza_datos, autoriza_datos_en, creado_en, actualizado_en)"
+        " VALUES (?, ?, ?, ?, 'Sí', ?, ?, ?)", (nuevo, datos.nombre, datos.tipo_cliente, datos.correo, t, t, t))
+    return nuevo
+
+
+def _motivo_bandeja(conn, datos: SolicitudIn) -> tuple[str | None, list[dict]]:
+    """BR-03: precio automático solo si todas las referencias tienen existencias y compatibilidad clara."""
+    motivos, detalle = [], []
+    v = datos.vehiculo or Vehiculo()
+    for it in datos.items:
+        p = conn.execute(
+            "SELECT p.producto, COALESCE(s.unidades, 0) AS unidades FROM productos p"
+            " LEFT JOIN saldo_actual s ON s.sku = p.sku WHERE p.sku = ?", (it.sku,)).fetchone()
+        if p is None:
+            raise HTTPException(422, f"Referencia {it.sku} no existe.")
+        motivo = None
+        if p["unidades"] < it.cantidad:
+            motivo = "sin existencias suficientes"
+        elif not (v.marca and v.linea and v.anio):
+            motivo = "faltan datos del vehículo"
+        else:
+            compat = compatibilidades_que_aplican(conn, v.marca, v.linea, v.anio, sku=it.sku)
+            if not compat or all(c["requiere_asesor"] for c in compat):
+                motivo = "compatibilidad por confirmar"
+        if motivo:
+            motivos.append(f"{it.sku}: {motivo}")
+        detalle.append({"sku": it.sku, "producto": p["producto"], "cantidad": it.cantidad, "motivo": motivo or "disponible"})
+    return ("; ".join(motivos) or None), detalle
+
+
+def _aplicar_precio(conn, cfg, solicitud_id: int, segmento: str) -> tuple[int, str]:
+    items = filas(conn.execute("SELECT id, sku, cantidad FROM solicitud_items WHERE solicitud_id = ? AND es_venta_cruzada = 0",
+                               (solicitud_id,)).fetchall())
+    lineas, total, vigencia = cotizar(conn, cfg, segmento, items)
+    for it, l in zip(items, lineas):
+        conn.execute("UPDATE solicitud_items SET precio_unitario = ? WHERE id = ?", (l.precio_unitario, it["id"]))
+    return total, vigencia
+
+
+@router.post("/solicitudes", status_code=201)
+def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg),
+                    idempotency_key: str | None = Header(None, max_length=64)):
+    ip = request.client.host if request.client else "?"
+    if not request.app.state.limitador.permitir(f"sol:{ip}", cfg.limite_solicitudes_10min, 600):
+        raise HTTPException(429, "Demasiadas solicitudes. Intente más tarde.")
+    if idempotency_key:
+        previa = conn.execute("SELECT id, estado, valor_cotizado, vigencia_hasta FROM solicitudes WHERE idempotency_key = ?",
+                              (idempotency_key,)).fetchone()
+        if previa:
+            return _respuesta_publica(conn, previa["id"])
+    t = ahora()
+    with transaccion(conn):
+        cliente_id = _cliente(conn, datos)
+        motivo, detalle = _motivo_bandeja(conn, datos)
+        campana = datos.campana if datos.campana and conn.execute(
+            "SELECT 1 FROM campanas WHERE campana_id = ?", (datos.campana,)).fetchone() else None
+        v = datos.vehiculo or Vehiculo()
+        cur = conn.execute(
+            "INSERT INTO solicitudes (cliente_id, canal, origen, campana_id, estado, motivo_bandeja, mensaje_cliente,"
+            " vehiculo_marca, vehiculo_linea, vehiculo_anio, first_message_at, autoriza_seguimiento, idempotency_key,"
+            " creado_en, actualizado_en) VALUES (?, ?, ?, ?, 'nueva', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (cliente_id, datos.canal, datos.origen, campana, motivo, datos.mensaje, v.marca, v.linea, v.anio, t,
+             int(datos.autoriza_seguimiento), idempotency_key, t, t))
+        sid = cur.lastrowid
+        conn.executemany("INSERT INTO solicitud_items (solicitud_id, sku, cantidad) VALUES (?, ?, ?)",
+                         [(sid, i.sku, i.cantidad) for i in datos.items])
+        if motivo is None:
+            total, vigencia = _aplicar_precio(conn, cfg, sid, datos.tipo_cliente)
+            conn.execute(
+                "UPDATE solicitudes SET estado = 'precio_enviado', automatica = 1, valor_cotizado = ?, vigencia_hasta = ?,"
+                " price_sent_at = ?, actualizado_en = ? WHERE id = ?", (total, vigencia, ahora(), ahora(), sid))
+            seguimiento.programar(conn, cfg, sid)
+        else:
+            conn.execute("UPDATE solicitudes SET estado = 'en_bandeja' WHERE id = ?", (sid,))
+    # Llamadas externas fuera de la transacción.
+    if motivo is None:
+        datos_envio = seguimiento.datos_respuesta(conn, sid)
+        if datos.autoriza_seguimiento:
+            datos_envio["enlace_baja"] = seguimiento.enlace_baja(str(request.base_url), cfg, sid)
+        if not make.enviar(cfg, "respuesta", datos_envio):
+            conn.execute("UPDATE solicitudes SET envio_pendiente = 1 WHERE id = ?", (sid,))
+    else:
+        conocimiento = filas(conn.execute("SELECT pregunta, respuesta FROM conocimiento WHERE activo = 1").fetchall())
+        sugerencia = gemini.sugerir(cfg, gemini.construir_entrada(datos.mensaje or "", v.model_dump(), detalle, conocimiento))
+        if sugerencia:
+            conn.execute("UPDATE solicitudes SET urgencia = ?, borrador_ia = ?, datos_faltantes = ? WHERE id = ?",
+                         (sugerencia["urgencia"], sugerencia["borrador"], "; ".join(sugerencia["datos_faltantes"]), sid))
+        make.enviar(cfg, "aviso_asesor", {"solicitud_id": sid, "urgencia": sugerencia["urgencia"] if sugerencia else None,
+                                          "motivo": motivo})
+    return _respuesta_publica(conn, sid)
+
+
+def _respuesta_publica(conn, sid: int) -> dict:
+    s = conn.execute("SELECT id, estado, valor_cotizado, vigencia_hasta FROM solicitudes WHERE id = ?", (sid,)).fetchone()
+    r = {"id": s["id"], "estado": s["estado"]}
+    if s["estado"] == "precio_enviado":
+        r.update(precio_total=s["valor_cotizado"], vigencia_hasta=s["vigencia_hasta"], items=filas(conn.execute(
+            "SELECT i.sku, p.producto, i.cantidad, i.precio_unitario FROM solicitud_items i JOIN productos p ON p.sku = i.sku"
+            " WHERE i.solicitud_id = ?", (sid,)).fetchall()))
+        r["mensaje"] = "Te enviamos la cotización a tu correo."
+    else:
+        r["mensaje"] = "Un asesor revisa tu solicitud y te responde pronto."
+    return r
+
+
+class Baja(Estricto):
+    token: str = Field(max_length=200)
+
+
+@router.post("/seguimiento/baja")
+def baja(datos: Baja, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
+    valor = verificar_firma(cfg, datos.token)
+    if not valor or not valor.startswith("baja:"):
+        raise HTTPException(400, "Enlace inválido o vencido.")
+    sid = int(valor.split(":", 1)[1])
+    with transaccion(conn):
+        conn.execute("UPDATE solicitudes SET baja_seguimiento = 1, actualizado_en = ? WHERE id = ?", (ahora(), sid))
+        conn.execute("UPDATE recordatorios SET cancelado = 1 WHERE solicitud_id = ? AND enviado_en IS NULL", (sid,))
+        auditar(conn, None, "baja_seguimiento", "solicitudes", sid)
+    return {"ok": True}
+
+
+# ---------- Bandeja del asesor ----------
+
+personal = requiere_rol("asesor", "gerencia")
+ORDEN_URGENCIA = "CASE urgencia WHEN 'alta' THEN 0 WHEN 'media' THEN 1 WHEN 'baja' THEN 2 ELSE 3 END"
+
+
+@router.get("/bandeja")
+def bandeja(estado: Literal["pendientes", "abiertas"] = "pendientes", conn=Depends(obtener_conn), u=Depends(personal)):
+    if estado == "pendientes":
+        # Una solicitud cerrada nunca vuelve a la bandeja, aunque su correo siga pendiente.
+        where = "s.estado = 'en_bandeja' OR (s.estado = 'precio_enviado' AND s.envio_pendiente = 1)"
+    else:
+        where = "s.estado = 'precio_enviado'"
+    sols = filas(conn.execute(
+        "SELECT s.id, s.estado, s.canal, s.urgencia, s.borrador_ia, s.datos_faltantes, s.motivo_bandeja, s.mensaje_cliente,"
+        " s.vehiculo_marca, s.vehiculo_linea, s.vehiculo_anio, s.valor_cotizado, s.vigencia_hasta, s.first_message_at,"
+        " s.price_sent_at, s.envio_pendiente, c.nombre AS cliente, c.segmento FROM solicitudes s"
+        f" JOIN clientes c ON c.cliente_id = s.cliente_id WHERE {where} ORDER BY {ORDEN_URGENCIA}, s.first_message_at LIMIT 100"
+    ).fetchall())
+    for s in sols:
+        s["items"] = filas(conn.execute(
+            "SELECT i.sku, p.producto, i.cantidad, i.precio_unitario, COALESCE(sa.unidades, 0) AS existencias"
+            " FROM solicitud_items i JOIN productos p ON p.sku = i.sku LEFT JOIN saldo_actual sa ON sa.sku = i.sku"
+            " WHERE i.solicitud_id = ?", (s["id"],)).fetchall())
+    return sols
+
+
+def _solicitud(conn, sid: int):
+    s = conn.execute("SELECT s.*, c.segmento FROM solicitudes s JOIN clientes c ON c.cliente_id = s.cliente_id WHERE s.id = ?",
+                     (sid,)).fetchone()
+    if s is None:
+        raise HTTPException(404, "Solicitud no encontrada.")
+    return s
+
+
+class Borrador(Estricto):
+    borrador: str = Field(min_length=1, max_length=2000)
+
+
+@router.patch("/solicitudes/{sid}/borrador")
+def editar_borrador(sid: int, datos: Borrador, conn=Depends(obtener_conn), u=Depends(personal)):
+    s = _solicitud(conn, sid)
+    if s["estado"] != "en_bandeja":
+        raise HTTPException(409, "Solo se edita el borrador de solicitudes en bandeja.")
+    with transaccion(conn):
+        conn.execute("UPDATE solicitudes SET borrador_ia = ?, actualizado_en = ?, actualizado_por = ? WHERE id = ?",
+                     (datos.borrador, ahora(), u["id"], sid))
+        auditar(conn, u["id"], "editar_borrador", "solicitudes", sid, {"borrador": s["borrador_ia"]}, {"borrador": datos.borrador})
+    return {"ok": True}
+
+
+class Confirmar(Estricto):
+    borrador: str | None = Field(None, min_length=1, max_length=2000)
+
+
+@router.post("/solicitudes/{sid}/confirmar")
+def confirmar(sid: int, request: Request, datos: Confirmar | None = None, conn=Depends(obtener_conn),
+              cfg=Depends(obtener_cfg), u=Depends(personal)):
+    s = _solicitud(conn, sid)
+    if s["estado"] != "en_bandeja":
+        raise HTTPException(409, "La solicitud no está en la bandeja.")
+    borrador = (datos.borrador if datos and datos.borrador else s["borrador_ia"] or "").strip()
+    if not borrador:
+        raise HTTPException(422, "Escriba la respuesta para el cliente antes de confirmar.")
+    with transaccion(conn):
+        total, vigencia = _aplicar_precio(conn, cfg, sid, s["segmento"])
+        t = ahora()
+        conn.execute(
+            "UPDATE solicitudes SET estado = 'precio_enviado', borrador_ia = ?, valor_cotizado = ?, vigencia_hasta = ?,"
+            " price_sent_at = ?, actualizado_en = ?, actualizado_por = ? WHERE id = ?",
+            (borrador, total, vigencia, t, t, u["id"], sid))
+        seguimiento.programar(conn, cfg, sid)
+        auditar(conn, u["id"], "confirmar_precio", "solicitudes", sid, None, {"valor_cotizado": total})
+    envio = seguimiento.datos_respuesta(conn, sid, borrador)
+    if s["autoriza_seguimiento"]:
+        envio["enlace_baja"] = seguimiento.enlace_baja(str(request.base_url), cfg, sid)
+    if not make.enviar(cfg, "respuesta", envio):
+        conn.execute("UPDATE solicitudes SET envio_pendiente = 1 WHERE id = ?", (sid,))
+    return {"precio_total": total, "vigencia_hasta": vigencia}
+
+
+class Cierre(Estricto):
+    resultado: Literal["ganada", "perdida"]
+    motivo: Literal[MOTIVOS] | None = None  # type: ignore[valid-type]
+    items_adicionales: list[Item] = Field(default_factory=list, max_length=5)
+
+
+@router.post("/solicitudes/{sid}/cierre", status_code=201)
+def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg), u=Depends(personal)):
+    if datos.resultado == "perdida" and not datos.motivo:
+        raise HTTPException(422, "Indique el motivo de la pérdida.")
+    reorden = []
+    with transaccion(conn, inmediata=True):
+        s = _solicitud(conn, sid)
+        if s["estado"] in ("ganada", "perdida"):
+            raise HTTPException(409, "La solicitud ya está cerrada.")
+        if datos.resultado == "ganada" and s["estado"] != "precio_enviado":
+            raise HTTPException(409, "Solo se gana una solicitud con precio enviado.")
+        t = ahora()
+        valor = None
+        if datos.resultado == "ganada":
+            if datos.items_adicionales:
+                adicionales = [i.model_dump() for i in datos.items_adicionales]
+                lineas, _, _ = cotizar(conn, cfg, s["segmento"], adicionales)
+                conn.executemany(
+                    "INSERT INTO solicitud_items (solicitud_id, sku, cantidad, precio_unitario, es_venta_cruzada) VALUES (?, ?, ?, ?, 1)",
+                    [(sid, l.sku, l.cantidad, l.precio_unitario) for l in lineas])
+            items = filas(conn.execute("SELECT sku, SUM(cantidad) AS cantidad, SUM(cantidad * precio_unitario) AS valor"
+                                       " FROM solicitud_items WHERE solicitud_id = ? GROUP BY sku", (sid,)).fetchall())
+            for it in items:
+                saldo = conn.execute("SELECT COALESCE(SUM(cantidad), 0) FROM movimientos_stock WHERE sku = ?",
+                                     (it["sku"],)).fetchone()[0]
+                if saldo < it["cantidad"]:
+                    raise HTTPException(409, f"No hay existencias suficientes de {it['sku']} (quedan {saldo}).")
+            valor = sum(it["valor"] for it in items)
+        cur = conn.execute("INSERT INTO cierres (solicitud_id, resultado, motivo, valor_cop, usuario_id, creado_en)"
+                           " VALUES (?, ?, ?, ?, ?, ?)", (sid, datos.resultado, datos.motivo, valor, u["id"], t))
+        if datos.resultado == "ganada":
+            for it in items:
+                conn.execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, cierre_id, usuario_id, creado_en)"
+                             " VALUES (?, 'salida_venta', ?, ?, ?, ?)", (it["sku"], -it["cantidad"], cur.lastrowid, u["id"], t))
+                r = conn.execute("SELECT s.unidades, e.stock_minimo FROM saldo_actual s JOIN existencias e ON e.sku = s.sku"
+                                 " WHERE s.sku = ?", (it["sku"],)).fetchone()
+                if r["unidades"] <= r["stock_minimo"]:
+                    reorden.append({"sku": it["sku"], "existencias": r["unidades"], "stock_minimo": r["stock_minimo"]})
+            conn.execute("UPDATE recordatorios SET recuperada = 1 WHERE solicitud_id = ? AND enviado_en IS NOT NULL", (sid,))
+        conn.execute("UPDATE recordatorios SET cancelado = 1 WHERE solicitud_id = ? AND enviado_en IS NULL", (sid,))
+        conn.execute("UPDATE solicitudes SET estado = ?, actualizado_en = ?, actualizado_por = ? WHERE id = ?",
+                     (datos.resultado, t, u["id"], sid))
+        auditar(conn, u["id"], f"cierre_{datos.resultado}", "solicitudes", sid, {"estado": s["estado"]},
+                {"estado": datos.resultado, "motivo": datos.motivo, "valor_cop": valor})
+    campanas.revisar_alertas(conn, cfg)
+    return {"resultado": datos.resultado, "valor_cop": valor, "reorden": reorden}

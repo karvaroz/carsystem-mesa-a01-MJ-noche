@@ -1,0 +1,100 @@
+"""Aplicación FastAPI: API + páginas en un solo proceso (ADR-001)."""
+import asyncio
+import contextlib
+import logging
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.api import auth, catalogo, gerencia, kpi, solicitudes
+from app.auth.seguridad import LimitadorIP
+from app.config import Config, cargar_config
+from app.db.cargar import cargar
+from app.integraciones import seguimiento
+
+FRONTEND = Path(os.environ.get("CARSYSTEM_FRONTEND", Path(__file__).resolve().parent.parent / "frontend" / "out"))
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+CODIGOS = {400: "SOLICITUD_INVALIDA", 401: "NO_AUTENTICADO", 403: "SIN_PERMISO", 404: "NO_ENCONTRADO",
+           409: "CONFLICTO", 422: "VALIDACION", 429: "DEMASIADAS_PETICIONES", 503: "NO_DISPONIBLE"}
+
+
+def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> FastAPI:
+    cfg = cfg or cargar_config()
+
+    @contextlib.asynccontextmanager
+    async def ciclo_de_vida(app: FastAPI):
+        cargar(cfg)
+        tarea = None
+        if seguimiento_activo:
+            tarea = asyncio.create_task(seguimiento.bucle(cfg, app.state.base_url))
+        yield
+        if tarea:
+            tarea.cancel()
+
+    app = FastAPI(title="Carsystem 360 · MVP", version="1.0.0", lifespan=ciclo_de_vida,
+                  docs_url="/api/docs", redoc_url=None, openapi_url="/openapi.json")
+    app.state.cfg = cfg
+    app.state.limitador = LimitadorIP()
+    app.state.base_url = "http://127.0.0.1:8000/"
+
+    @app.middleware("http")
+    async def encabezados(request: Request, call_next):
+        app.state.base_url = str(request.base_url)
+        respuesta = await call_next(request)
+        # Next.js exportado inserta scripts de arranque en línea: se permite 'unsafe-inline' solo para scripts y estilos;
+        # React escapa todo texto y no se usa dangerouslySetInnerHTML (ADR-004, SR-12).
+        csp = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+               "font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+        if request.url.path == "/api/docs":
+            csp = "default-src 'self' https://cdn.jsdelivr.net; img-src 'self' data: https://fastapi.tiangolo.com; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net"
+        respuesta.headers["Content-Security-Policy"] = csp
+        respuesta.headers["X-Content-Type-Options"] = "nosniff"
+        respuesta.headers["Referrer-Policy"] = "same-origin"
+        respuesta.headers["X-Frame-Options"] = "DENY"
+        if cfg.https:
+            respuesta.headers["Strict-Transport-Security"] = "max-age=31536000"
+        return respuesta
+
+    @app.exception_handler(StarletteHTTPException)
+    async def error_http(request: Request, exc: StarletteHTTPException):
+        return JSONResponse({"error": {"codigo": CODIGOS.get(exc.status_code, "ERROR"), "mensaje": exc.detail}},
+                            status_code=exc.status_code)
+
+    @app.exception_handler(RequestValidationError)
+    async def error_validacion(request: Request, exc: RequestValidationError):
+        campos = {}
+        for e in exc.errors():
+            nombre = ".".join(str(p) for p in e["loc"] if p not in ("body", "query", "path"))
+            campos[nombre or "solicitud"] = e["msg"].removeprefix("Value error, ")
+        return JSONResponse({"error": {"codigo": "VALIDACION", "mensaje": "Revise los datos enviados.", "campos": campos}},
+                            status_code=422)
+
+    @app.exception_handler(Exception)
+    async def error_interno(request: Request, exc: Exception):
+        logging.getLogger("carsystem").exception("Error no controlado")
+        return JSONResponse({"error": {"codigo": "ERROR_INTERNO", "mensaje": "Ocurrió un error. Intente de nuevo."}},
+                            status_code=500)
+
+    for r in (catalogo.router, solicitudes.router, gerencia.router, kpi.router, auth.router):
+        app.include_router(r)
+
+    @app.get("/api/salud")
+    def salud():
+        return {"ok": True}
+
+    # Interfaz Next.js exportada como archivos estáticos y servida por la API en el mismo origen (ADR-004).
+    if FRONTEND.is_dir():
+        app.mount("/", StaticFiles(directory=str(FRONTEND), html=True), name="interfaz")
+    else:
+        @app.get("/", include_in_schema=False)
+        def sin_interfaz():
+            return HTMLResponse("<p>Falta la interfaz: ejecute <code>npm run build</code> en <code>frontend/</code>.</p>", 503)
+    return app
+
+
+app = crear_app()

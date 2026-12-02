@@ -1,0 +1,10 @@
+kpi,nombre,meta,sentido,nota
+KPI-01,Tiempo de respuesta (mediana horas),4,menor,La guía pide 4 h → menor; la mesa puede fijar una meta más exigente
+KPI-02,Respuestas automáticas (%),,mayor,La mesa define la meta
+KPI-03,Tasa de cierre (%),45.8,mayor_o_igual,Igual o mayor que la línea base
+KPI-04,Cotizaciones con origen registrado (%),100,mayor_o_igual,Ver RD-12
+KPI-05,Recuperadas tras recordatorio (%),,mayor,La mesa define la meta (RD-09)
+KPI-06,Ventas con venta cruzada (%),,mayor,Meta de E-Commerce
+KPI-07,Conversión por segmento (%),,mayor,La mesa define la meta
+KPI-08,ROAS por campaña,,mayor,Umbral de alerta ROAS_UMBRAL (DD-05)
+KPI-09,Conversión por versión A/B,,mayor,Gana la que convierte mejor

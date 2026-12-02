@@ -1,0 +1,62 @@
+# Contrato de la API — DESIGN-MVP-01
+
+**Estado:** PROPUESTO · **Fuente única del contrato:** los modelos Pydantic de FastAPI; el esquema OpenAPI (`/openapi.json`) se genera a partir de ellos y es la referencia para la interfaz y Power BI (API-ENG-005). **Prefijo:** `/api` (sin versión en el MVP; `/api/v1` si llega a producción [S]).
+
+## Reglas comunes
+
+| Tema | Regla |
+|---|---|
+| Formato | JSON UTF-8. Fechas ISO 8601 en UTC. Dinero en pesos enteros |
+| Autenticación | Sesión con cookie `HttpOnly`, `Secure` (en HTTPS), `SameSite=Lax`. El token se guarda como hash en `sesiones`. Expira por inactividad [DD-07] |
+| CSRF | Las peticiones que cambian datos con sesión llevan el encabezado `X-CSRF-Token` (token doble enviado) |
+| Autorización | Se verifica **en la API**, por endpoint (columna Rol). La interfaz solo oculta botones |
+| Validación | Pydantic estricto: tipos, longitudes máximas, listas cerradas, correo válido. Campos desconocidos → 422 |
+| Errores | `{"error": {"codigo": "VALIDACION", "mensaje": "texto para el usuario", "campos": {...}}}`. Sin trazas ni SQL en la respuesta |
+| Códigos | 200, 201, 400, 401 (sin sesión), 403 (rol), 404, 409 (estado o existencias en conflicto), 422 (validación), 429 (límite), 503 (dependencia caída) |
+| Límites | `POST /solicitudes` y `POST /auth/login` limitados por IP (valor [DD-09]); 5 intentos fallidos bloquean el usuario un tiempo [DD-07] |
+| Idempotencia | `POST /solicitudes` acepta `Idempotency-Key`; la misma clave devuelve la misma solicitud |
+| Paginación | `?limite=50&desde=<id>` en listas (bandeja, auditoría) |
+| Seguridad de respuesta | Encabezados `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`; HSTS cuando hay HTTPS |
+
+## Endpoints
+
+| Método y ruta | Rol | Tablas | Entrada → Salida | Requisitos |
+|---|---|---|---|---|
+| `GET /api/catalogo?marca&linea&anio&q` | público | productos, compatibilidades, saldo_actual | Filtros → lista `{sku, producto, categoria, precio_cop, disponible: bool, requiere_asesor}` (sin cantidades exactas) | R1-05, R5-03 |
+| `GET /api/catalogo/{sku}` | público | productos, compatibilidades, saldo_actual | → ficha con compatibilidades | R1-05 |
+| `POST /api/solicitudes` | público | clientes, solicitudes, solicitud_items, campanas | `{nombre, correo, tipo_cliente, canal, items:[{sku,cantidad}], vehiculo{marca,linea,anio}, mensaje, acepta_ley_1581: true, autoriza_seguimiento, campana?}` → 201 `{id, estado, precio?, vigencia_hasta?}` | R1-06, R1-07, NEG-01, SEC-05 |
+| `POST /api/seguimiento/baja` | público (token firmado del correo) | solicitudes | `{token}` → 200 | SEC-11 |
+| `POST /api/auth/login` | público | usuarios, sesiones | `{usuario, contrasena}` → 200 + cookie | SEC-01 |
+| `POST /api/auth/logout` | asesor, gerencia | sesiones | → 204 | SEC-01 |
+| `GET /api/bandeja?estado` | asesor, gerencia | solicitudes, solicitud_items, clientes | → lista con urgencia, borrador y antigüedad | R1-08 |
+| `PATCH /api/solicitudes/{id}/borrador` | asesor, gerencia | solicitudes, auditoria | `{borrador}` → 200 | R1-08 |
+| `POST /api/solicitudes/{id}/confirmar` | asesor, gerencia | solicitudes, reglas_precio, auditoria | → 200 `{precio, vigencia_hasta}`; precio calculado por la API; llama a Make | R1-08, BR-01 |
+| `POST /api/solicitudes/{id}/cierre` | asesor, gerencia | cierres, movimientos_stock, solicitud_items, auditoria | `{resultado, motivo?, items_adicionales?}` → 201; 409 si no alcanzan las existencias | R1-09, NEG-14, KPI-06 |
+| `GET /api/existencias` | asesor, gerencia | existencias, saldo_actual | → saldo, mínimo y bandera de reorden | NEG-14 |
+| `PUT /api/productos/{sku}/precio` | **gerencia** | productos, auditoria | `{precio_cop}` → 200 | SEC-02 |
+| `GET/POST/PUT /api/reglas-precio` | **gerencia** | reglas_precio, auditoria | CRUD de reglas | NEG-11, NEG-12, SEC-02 |
+| `GET /api/rfm` | **gerencia** | hist_ventas, clientes | → segmentos RFM por cliente | NEG-11, SEC-13 |
+| `GET/POST/PATCH /api/usuarios` | **gerencia** | usuarios, auditoria | Alta, baja y cambio de rol (sin exponer el hash) | SEC-01, SEC-02 |
+| `GET /api/auditoria` | **gerencia** | auditoria | → lista paginada | SEC-06 |
+| `GET /api/kpi` | powerbi (lectura, [DD-11]) | solicitudes, cierres, recordatorios, campanas, hist_* | → `{indicadores:[{id, nombre, linea_base, meta, valor_actual}], por_canal, por_segmento, por_campana:[{roas, costo_por_venta, embudo}]}` **sin datos personales** | R2-11, KPI-01…09 |
+| `GET /api/kpi/solicitudes` | powerbi | solicitudes, cierres | → filas sin nombre ni correo: `{id, canal, segmento, campana, first_message_at, price_sent_at, estado}` | R1-10, H4 |
+| `GET /api/salud` | público | — | → `{ok: true}` (sin versión ni detalles) | R2-16 |
+
+## Integraciones salientes (solo desde la API)
+
+| Destino | Cuándo | Contenido | Fallo |
+|---|---|---|---|
+| **Make** · un solo webhook con router por `tipo` ([ADR-003](adr/ADR-003-integraciones-salientes.md)) | `tipo = respuesta` (precio enviado), `aviso_asesor` (nueva en bandeja), `recordatorio` (seguimiento), `alerta_roas` | `{tipo, solicitud_id, correo?, nombre?, precio?, vigencia?, version_ab?, campana?, roas?}`. El correo y el nombre del cliente solo van en `respuesta` y `recordatorio`, que son los que Make envía al cliente | Timeout de 5 s [S]; `envio_pendiente = true`; reintento con el mismo `solicitud_id` + `tipo` (Make debe ignorar duplicados) |
+| **Gemini** · API REST con clave del servidor | Solicitud que entra a la bandeja | Mensaje del cliente, vehículo, referencias candidatas y conocimiento activo. **Sin** nombre, correo ni teléfono. Salida JSON validada: `{urgencia: alta/media/baja, borrador, datos_faltantes[]}`. Un borrador que contenga cifras de precio se descarta | Timeout de 10 s [S]; la solicitud entra a la bandeja sin borrador |
+
+Los secretos (`GEMINI_API_KEY`, `MAKE_WEBHOOK_URL`, `SECRET_KEY` de sesión) se leen de variables de entorno o de `.env` (no versionado) (SEC-04).
+
+## Cambios durante la implementación (2026-12-01)
+
+| Método y ruta | Rol | Motivo |
+|---|---|---|
+| `GET /api/catalogo/vehiculos` | público | Selectores de marca, línea y año del buscador (rediseño UX) |
+| `GET /api/productos` | gerencia | Tabla de precios con costo promedio para la pantalla de precios |
+| `GET /api/auth/yo` | asesor, gerencia | La interfaz sabe qué enlaces mostrar (el rol se sigue verificando en cada endpoint) |
+
+Las páginas ya no son plantillas Jinja2: son la exportación estática de Next.js servida por FastAPI ([ADR-004](../architecture/decisions/ADR-004-interfaz-nextjs-exportada.md)).

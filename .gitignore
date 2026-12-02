@@ -1,0 +1,13 @@
+# Secretos y datos locales (SEC-04, R2-04)
+.env
+*.db
+*.db-wal
+*.db-shm
+respaldos/
+# Entorno
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Metadatos de descarga de Windows
+*Zone.Identifier
