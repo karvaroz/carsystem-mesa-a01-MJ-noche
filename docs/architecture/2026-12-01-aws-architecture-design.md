@@ -196,10 +196,12 @@ Las fotos de `usuarios`, `vendedores` y `clientes` son datos personales: nunca s
 - **Dependencia nueva (GOV-PRIN-005):** Terraform. Motivo: lo pidió el dueño y la SCP de la organización niega CloudFormation, así que CDK y SAM tampoco funcionan. Licencia: BSL 1.1 (uso gratuito para este caso). OpenTofu (MPL 2.0) es compatible y queda como alternativa de código abierto (GOV-PRIN-006).
 
 ## 7. Entrega continua
-Se extiende `.github/workflows/ci.yml`. Cuando las pruebas pasan en `main`:
-1. Construye la imagen del backend, la sube a ECR con la etiqueta del SHA y actualiza el parámetro `/carsystem/prod/imagen`.
-2. Inicia un *instance refresh* del Auto Scaling group (sin cortar el servicio con 1 servidor: mínimo saludable del 100 % y un servidor extra temporal).
-3. Construye `frontend/out/`, lo sincroniza con el bucket del frontend e invalida `/*` en CloudFront.
+- `.github/workflows/ci.yml` solo verifica: pruebas, interfaz, imágenes Docker y el trabajo `infra` (`terraform fmt -check`, `init -backend=false` + `validate` y `tflint`). No tiene credenciales de AWS y no despliega.
+- `.github/workflows/desplegar.yml` es **manual por diseño** (`workflow_dispatch`, GOV-AUTH-006): una persona lo lanza desde Actions. Se niega a correr fuera de `main`, exige que el CI haya terminado con éxito para ese mismo commit, usa el entorno de GitHub `produccion` (el dueño puede exigir aprobadores) y se omite con un aviso si la variable `AWS_ROLE_ARN` está vacía. Una sola ejecución a la vez (`concurrency`).
+- Pasos, con el rol OIDC (sin claves de larga duración) y las variables del repositorio `AWS_ROLE_ARN`, `ECR_URL`, `BUCKET_FRONTEND`, `CLOUDFRONT_ID` y `ASG_NOMBRE`:
+  1. Construye la imagen del backend y la sube a ECR con la etiqueta del SHA; escribe el SHA en el parámetro `/carsystem/prod/app/imagen`.
+  2. Sincroniza `frontend/out/` (versionado; el CI comprueba que está al día) con el bucket del frontend e invalida `/*` en CloudFront.
+  3. Inicia un *instance refresh* del Auto Scaling group, salvo que ya haya uno `Pending` o `InProgress` (sin cortar el servicio con 1 servidor: mínimo saludable del 100 % y un servidor extra temporal).
 
 **La infraestructura no se aplica desde CI:** `terraform apply` lo ejecuta el dueño a mano (GOV-AUTH-006).
 
