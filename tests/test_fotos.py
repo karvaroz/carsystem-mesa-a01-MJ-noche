@@ -140,7 +140,8 @@ def test_permisos_y_csrf(c, s3):
 
 
 @pytest.mark.parametrize("cambio", [{"tipo": "image/svg+xml"}, {"tipo": "text/html"}, {"n": 0}, {"n": 5 * 1024 * 1024 + 1},
-                                    {"entidad": "usuarios"}, {"entidad_id": "../x"}])
+                                    {"entidad": "usuarios"}, {"entidad_id": "../x"},
+                                    {"entidad": "solicitudes", "entidad_id": "2٣"}])  # int("2٣") == 23: sería otro cupo
 def test_subida_invalida(c, s3, cambio):
     assert pedir(c, entrar(c, "gerente1"), **cambio).status_code == 422
 
@@ -219,6 +220,28 @@ def test_eliminar_mientras_se_confirma_no_deja_archivos(c, s3, cfg):
     assert not [k for k in s3.objetos if k.startswith("imagenes/")]
 
 
+def test_eliminar_una_pendiente_borra_tambien_la_copia_publicada(c, s3, monkeypatch):
+    """La confirmación alcanzó a copiar el archivo, pero la base no guardó el cambio."""
+    h = entrar(c, "gerente1")
+    i = subir(c, s3, h)
+    real = s3.copy_object
+
+    def copiar_y_fallar(**k):
+        real(**k)
+        raise EndpointConnectionError(endpoint_url="https://s3.invalid")
+
+    monkeypatch.setattr(s3, "copy_object", copiar_y_fallar)
+    assert confirmar(c, h, i).status_code == 503
+    assert len(s3.objetos) == 2
+    assert c.delete(f"/api/imagenes/{i}", headers=h).status_code == 200
+    assert s3.objetos == {}
+
+
+def test_listar_con_identificador_invalido(c, s3):
+    entrar(c, "asesor1")
+    assert c.get("/api/imagenes?entidad=productos&entidad_id=a%00").status_code == 422
+
+
 def test_s3_caido_al_confirmar_se_puede_reintentar(c, s3):
     h = entrar(c, "gerente1")
     i = subir(c, s3, h)
@@ -237,6 +260,21 @@ def test_sin_credenciales_el_catalogo_sigue(c, s3, monkeypatch):
     r = c.get("/api/catalogo")
     assert r.status_code == 200 and all(p["fotos"] == [] for p in r.json())
     assert pedir(c, h).status_code == 503
+
+
+def test_las_credenciales_se_recuperan_sin_reiniciar(cfg, monkeypatch):
+    cfg = dataclasses.replace(cfg, imagenes_bucket=BUCKET)
+    for var in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", "/no-existe")
+    monkeypatch.setenv("AWS_CONFIG_FILE", "/no-existe")
+    fotos_s3.cliente.cache_clear()
+    with pytest.raises(fotos_s3.ErroresS3):
+        fotos_s3.url_lectura(cfg, "x")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "prueba")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "prueba")
+    assert "X-Amz-Signature" in fotos_s3.url_lectura(cfg, "x")
 
 
 def test_sin_bucket_la_aplicacion_funciona_sin_fotos(cliente):

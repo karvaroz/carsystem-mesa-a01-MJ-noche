@@ -7,7 +7,7 @@ import logging
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.seguridad import requiere_rol
@@ -21,7 +21,8 @@ personal = requiere_rol("asesor", "gerencia")
 gerencia = requiere_rol("gerencia")
 log = logging.getLogger("carsystem.fotos")
 Entidad = Literal["productos", "solicitudes"]
-ID_ENTIDAD = r"^([A-Z]{2}-\d{3}|[1-9]\d{0,17})$"  # SKU o número de solicitud
+# SKU o número de solicitud. [0-9] y no \d, que acepta dígitos de otros alfabetos: "2٣" sería otro cupo de la solicitud 23.
+ID_ENTIDAD = r"^([A-Z]{2}-[0-9]{3}|[1-9][0-9]{0,17})$"
 SIN_S3 = "El servicio de fotos no está disponible. Intente más tarde."
 
 
@@ -64,7 +65,8 @@ def _borrar_sin_fallar(cfg, llave: str) -> None:
 
 
 @router.get("")
-def listar(entidad: Entidad, entidad_id: str, conn=Depends(obtener_conn), cfg=Depends(con_bucket), u=Depends(personal)):
+def listar(entidad: Entidad, entidad_id: str = Query(pattern=ID_ENTIDAD), conn=Depends(obtener_conn), cfg=Depends(con_bucket),
+           u=Depends(personal)):
     return fotos_de(conn, cfg, entidad, [entidad_id]).get(entidad_id, [])
 
 
@@ -116,6 +118,10 @@ def confirmar(imagen_id: int, conn=Depends(obtener_conn), cfg=Depends(con_bucket
         raise HTTPException(503, SIN_S3) from None
 
 
+def _llave_publicada(f) -> str:
+    return f"imagenes/{f['entidad']}/{f['entidad_id']}/{f['llave_s3'].removeprefix('pendientes/')}"
+
+
 def _publicar(conn, cfg, f, u) -> str:
     temporal = f["llave_s3"]
     inicio, tamano, tipo, etag = fotos_s3.inspeccionar(cfg, temporal)
@@ -124,7 +130,7 @@ def _publicar(conn, cfg, f, u) -> str:
             conn.execute("UPDATE imagenes SET estado = 'rechazada' WHERE imagen_id = ? AND estado = 'pendiente'", (f["imagen_id"],))
         _borrar_sin_fallar(cfg, temporal)
         raise HTTPException(422, "El archivo no es una foto JPG, PNG o WebP válida.")
-    destino = f"imagenes/{f['entidad']}/{f['entidad_id']}/{temporal.removeprefix('pendientes/')}"
+    destino = _llave_publicada(f)
     fotos_s3.publicar(cfg, temporal, destino, f["tipo_contenido"], etag)
     with transaccion(conn, usuario_id=u["id"]):
         _bloquear_entidad(conn, f["entidad"], f["entidad_id"])
@@ -149,6 +155,8 @@ def eliminar(imagen_id: int, conn=Depends(obtener_conn), cfg=Depends(con_bucket)
         # Primero el archivo: si S3 falla, la fila queda y se puede reintentar. La auditoría la escribe el trigger.
         try:
             fotos_s3.borrar(cfg, f["llave_s3"])
+            if f["estado"] == "pendiente":  # una confirmación interrumpida pudo dejar ya la copia publicada
+                fotos_s3.borrar(cfg, _llave_publicada(f))
         except fotos_s3.ErroresS3 as e:
             log.error("S3 falló al borrar la foto %s: %s", imagen_id, type(e).__name__)
             raise HTTPException(503, SIN_S3) from None

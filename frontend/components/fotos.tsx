@@ -12,6 +12,13 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { api } from "@/lib/api"
 import { ErrorFoto, MAX_FOTOS, subirFoto, type EntidadFoto, type Foto } from "@/lib/fotos"
 
+/** Foto que avisa si no carga: la URL vence a los 15 minutos. Con una URL nueva vuelve a intentarlo. */
+function Imagen({ url, alt, className }: { url: string; alt: string; className: string }) {
+  const [fallida, setFallida] = useState("")
+  if (fallida === url) return <span className="grid size-full place-items-center p-1 text-center text-[10px] text-[#5b6b7b]">No se pudo cargar. Actualice la página.</span>
+  return <Image src={url} alt={alt} fill className={className} onError={() => setFallida(url)} />
+}
+
 /** Fotos en grande. */
 function Visor({ fotos, nombre, abierto, cerrar }: { fotos: Foto[]; nombre: string; abierto: boolean; cerrar: () => void }) {
   return (
@@ -23,7 +30,7 @@ function Visor({ fotos, nombre, abierto, cerrar }: { fotos: Foto[]; nombre: stri
         </DialogHeader>
         {fotos.map((f, i) => (
           <div key={f.id} className="relative h-[60vh] rounded-lg bg-muted/50">
-            <Image src={f.url} alt={`${nombre}, foto ${i + 1}`} fill className="object-contain" />
+            <Imagen url={f.url} alt={`${nombre}, foto ${i + 1}`} className="object-contain" />
           </div>
         ))}
       </DialogContent>
@@ -32,7 +39,7 @@ function Visor({ fotos, nombre, abierto, cerrar }: { fotos: Foto[]; nombre: stri
 }
 
 /** Portada del catálogo. Sin fotos, o si la URL de 15 minutos venció, muestra la ilustración. */
-export function Portada({ fotos, nombre, ilustracion }: { fotos: Foto[]; nombre: string; ilustracion: React.ReactNode }) {
+export function Portada({ fotos = [], nombre, ilustracion }: { fotos?: Foto[]; nombre: string; ilustracion: React.ReactNode }) {
   const [abierto, setAbierto] = useState(false)
   const [fallida, setFallida] = useState("")
   const primera = fotos[0]
@@ -48,8 +55,8 @@ export function Portada({ fotos, nombre, ilustracion }: { fotos: Foto[]; nombre:
 }
 
 /** Miniaturas con subida y borrado, para el personal. El servidor verifica los permisos. */
-export function Fotos({ entidad, entidadId, nombre, fotos, puedeBorrar, alCambiar }: {
-  entidad: EntidadFoto; entidadId: string; nombre: string; fotos: Foto[]; puedeBorrar: boolean; alCambiar: () => void
+export function Fotos({ entidad, entidadId, nombre, fotos = [], puedeBorrar, alCambiar }: {
+  entidad: EntidadFoto; entidadId: string; nombre: string; fotos?: Foto[]; puedeBorrar: boolean; alCambiar: () => void
 }) {
   const avisos = useAvisos()
   const manejar = useManejarError()
@@ -83,7 +90,7 @@ export function Fotos({ entidad, entidadId, nombre, fotos, puedeBorrar, alCambia
         <div key={f.id} className="grid gap-1">
           <button type="button" onClick={() => setAbierto(true)} aria-label={`Ver foto ${i + 1} de ${nombre}`}
             className="relative size-20 overflow-hidden rounded-lg border border-line bg-muted/50">
-            <Image src={f.url} alt="" fill className="object-cover" />
+            <Imagen url={f.url} alt="" className="object-cover" />
           </button>
           {puedeBorrar && <Button size="sm" variant="ghost" aria-label={`Eliminar foto ${i + 1} de ${nombre}`} onClick={() => borrar(f, i + 1)}>Eliminar</Button>}
         </div>

@@ -6,7 +6,7 @@ from functools import lru_cache
 
 import boto3
 from botocore.config import Config as ConfigBoto
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
 
 SUBIDA_S = 300
 LECTURA_S = 900
@@ -25,7 +25,12 @@ def origen(cfg) -> str:
 def cliente(region: str):
     # Un cliente por proceso (es seguro entre hilos). Extremo regional y estilo virtual: la URL firmada queda en el
     # mismo origen que permite la CSP. Sin suma de comprobación automática: el navegador tendría que calcularla.
-    return boto3.client("s3", region_name=region, endpoint_url=f"https://s3.{region}.amazonaws.com", config=ConfigBoto(
+    # boto3 busca las credenciales una sola vez por cliente: sin ellas se lanza el error, que lru_cache no guarda, y la
+    # siguiente petición vuelve a intentarlo. Si no, un fallo pasajero dejaría el servidor sin fotos hasta reiniciarlo.
+    sesion = boto3.Session()
+    if sesion.get_credentials() is None:
+        raise NoCredentialsError
+    return sesion.client("s3", region_name=region, endpoint_url=f"https://s3.{region}.amazonaws.com", config=ConfigBoto(
         signature_version="s3v4", s3={"addressing_style": "virtual"}, request_checksum_calculation="when_required",
         connect_timeout=3, read_timeout=10, retries={"total_max_attempts": 2, "mode": "standard"}))
 

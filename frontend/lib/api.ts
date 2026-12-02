@@ -60,7 +60,7 @@ export type Producto = {
   disponible: boolean
   requiere_asesor: boolean | null
   notas: string[]
-  fotos: Foto[]
+  fotos?: Foto[] // falta mientras responde una API anterior a ADR-008 (despliegue en curso)
 }
 
 export type ItemSolicitud = {
@@ -90,5 +90,5 @@ export type SolicitudBandeja = {
   cliente: string
   segmento: string
   items: ItemSolicitud[]
-  fotos: Foto[]
+  fotos?: Foto[]
 }

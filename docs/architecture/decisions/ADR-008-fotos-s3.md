@@ -16,7 +16,11 @@
 6. **Sin `IMAGENES_BUCKET` la aplicación funciona sin fotos.**
 
 ## Consecuencias
-- **`http_put_response_hop_limit` pasa de 1 a 2.** La API corre en un contenedor con red *bridge* y, con 1 salto, no recibe las credenciales del rol para firmar. Efecto: el proceso de la API puede obtener las credenciales del rol de la instancia. IMDSv2 sigue obligatorio. El rol da además lectura de `/carsystem/prod/app/*` (valores que el contenedor ya tiene como variables), la imagen de ECR, los logs y lo que concede `AmazonSSMManagedInstanceCore`.
+- **`http_put_response_hop_limit` pasa de 1 a 2.** La API corre en un contenedor con red *bridge* y, con 1 salto, no recibe las credenciales del rol para firmar. Efecto: quien ejecute código en la API puede obtener las credenciales del rol de la instancia. IMDSv2 sigue obligatorio. Ese rol permite:
+  - leer `/carsystem/prod/app/*` (valores que el contenedor ya tiene como variables), la imagen de ECR y escribir logs;
+  - por `AmazonSSMManagedInstanceCore`, **leer cualquier otro parámetro de SSM de la cuenta en esa región** (`ssm:GetParameter` y `ssm:GetParameters` sobre `*`), también los de otros proyectos, y usar los canales del agente de SSM. Los cifrados con una clave KMS propia siguen protegidos por esa clave.
+
+  Lo que sigue fuera de alcance es `/carsystem/prod/admin*` (clave del dueño de la base), por la negación explícita `NegarAdmin`. Pendiente de evaluar: extender esa negación a todo lo que no sea `/carsystem/prod/app/*`, después de comprobar que el agente de SSM no necesita otros parámetros.
 - El rol recibe también `s3:ListBucket` sobre este bucket: sin él, S3 responde 403 en lugar de 404 cuando el archivo aún no se subió.
 - La CSP de la API y la de CloudFront incluyen el origen del bucket (`tests/test_infra.py` las compara).
 - El respaldo (`scripts/respaldo.py`) guarda las filas de `imagenes`, no los archivos de S3.
