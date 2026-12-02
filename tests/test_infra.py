@@ -24,3 +24,11 @@ def test_csp_de_cloudfront_igual_a_la_constante():
     # Sin base de datos: detecta la deriva entre Terraform y app.main.CSP_APP.
     from app.main import CSP_APP
     assert _csp_de_cloudfront() == CSP_APP.format(fotos=" ${var.origen_imagenes}")
+
+
+def test_todo_reemplazo_de_servidores_conserva_el_anterior():
+    """Sin preferencias, AWS termina el servidor mientras arranca el nuevo: con uno solo, la API queda caída."""
+    preferencias = '''--preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200}\''''
+    for ruta in (".github/workflows/desplegar.yml", "docs/despliegue.md"):
+        lineas = [x for x in (RAIZ / ruta).read_text(encoding="utf-8").splitlines() if "autoscaling start-instance-refresh" in x]
+        assert lineas and all(x.count("autoscaling start-instance-refresh") == x.count(preferencias) for x in lineas), ruta
