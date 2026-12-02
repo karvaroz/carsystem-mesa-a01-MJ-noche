@@ -10,7 +10,7 @@ import { CargandoTarjetas } from "@/components/estados"
 import { Portada } from "@/components/fotos"
 import { useGuia } from "@/components/guia"
 import { api, ApiError, pesos, type Producto } from "@/lib/api"
-import { agregar } from "@/lib/cotizacion"
+import { agregar, recordarCampana } from "@/lib/cotizacion"
 import { cn } from "@/lib/utils"
 
 type Vehiculos = { marca: string; lineas: { linea: string; anio_desde: number | null; anio_hasta: number | null }[] }[]
@@ -54,6 +54,7 @@ function CatalogoContenido() {
   const avisos = useAvisos()
   const mostrar = avisos.info
   const campana = useSearchParams().get("c")
+  useEffect(() => { if (campana) recordarCampana(campana) }, [campana])
   const iniciarGuia = useGuia(PASOS, "carsystem_guia_catalogo")
 
   const [vehiculos, setVehiculos] = useState<Vehiculos>([])

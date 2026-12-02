@@ -1,7 +1,10 @@
 """Líneas base verificadas contra los CSV (T-14) y cálculo de indicadores."""
 from datetime import datetime, timezone
 
+import pytest
+
 from app.api.kpi import horas_habiles
+from app.db.conexion import conectar
 from app.reglas import campanas
 from tests.conftest import entrar, solicitud
 
@@ -32,6 +35,48 @@ def test_kpi_actual_se_mueve_tras_cotizar(cliente):
     assert k1["n"] == 1 and k1["valor_actual"] is not None and k1["valor_actual"] < 0.1
     assert _ind(cliente, "KPI-02")["valor_actual"] == 100.0
     assert _ind(cliente, "KPI-04")["valor_actual"] == 100.0
+
+
+def _campana(cliente, campana_id):
+    return next(c for c in _ind(cliente, "KPI-08")["por_campana"] if c["campana_id"] == campana_id)
+
+
+@pytest.mark.parametrize("codigo, esperado", [("WA-CMP01", "CMP-01"), ("CMP-01", "CMP-01"), ("wa-cmp-06", "CMP-06"),
+                                              ("CMP-99", None), ("otro-enlace", None), ("x" * 500, None)])
+def test_enlace_de_campana_nunca_bloquea_la_solicitud(cliente, codigo, esperado):
+    """El enlace de la guía (?c=WA-CMP01) se atribuye a CMP-01; uno desconocido se ignora, no impide cotizar."""
+    r = cliente.post("/api/solicitudes", json=solicitud(campana=codigo))
+    assert r.status_code == 201, r.text
+    assert cliente.get("/api/kpi/solicitudes").json()[-1]["campana_id"] == esperado
+
+
+def test_embudo_por_campana_historico(cliente):
+    c = _campana(cliente, "CMP-03")  # reactivar compras de talleres
+    assert c["embudo"] == {"contactos": 6, "cotizaciones": 6, "ventas": 4}
+    assert c["talleres"] == 3 and c["conversion_pct"] == 66.7 and c["ventas_recuperadas"] == 4
+    assert c["costo_por_venta_cop"] is None  # sin inversión
+    assert _campana(cliente, "CMP-02")["costo_por_venta_cop"] == 425000
+    assert _campana(cliente, "CMP-04")["ventas_recuperadas"] == 0
+
+
+def test_embudo_por_campana_suma_el_sistema(cliente, cfg):
+    vacia = _campana(cliente, "CMP-06")
+    assert vacia["conversion_pct"] is None and vacia["talleres"] == 0 and vacia["ventas_recuperadas"] == 0
+    h = entrar(cliente, "asesor1")
+
+    def vender():
+        s = cliente.post("/api/solicitudes", json=solicitud(tipo_cliente="Taller", campana="WA-CMP06")).json()
+        assert cliente.post(f"/api/solicitudes/{s['id']}/cierre", headers=h, json={"resultado": "ganada"}).status_code == 201
+        return s["id"]
+
+    primera = vender()
+    c = _campana(cliente, "CMP-06")
+    assert c["talleres"] == 1 and c["conversion_pct"] == 100.0 and c["ventas_recuperadas"] == 0  # primera compra
+    conn = conectar(cfg, cfg.database_url_admin)
+    conn.execute("UPDATE cierres SET creado_en = creado_en - interval '400 days' WHERE solicitud_id = ?", (primera,))
+    vender()
+    c = _campana(cliente, "CMP-06")
+    assert c["talleres"] == 1 and c["embudo"]["ventas"] == 2 and c["ventas_recuperadas"] == 1
 
 
 def test_venta_cruzada(cliente):

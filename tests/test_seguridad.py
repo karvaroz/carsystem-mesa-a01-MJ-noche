@@ -1,4 +1,6 @@
 """Controles de seguridad verificables (threat-model SR-01…SR-15)."""
+import pytest
+
 from app.db.conexion import conectar
 from app.ia import gemini
 from tests.conftest import CONTRASENA, entrar, solicitud
@@ -51,6 +53,28 @@ def test_sr05_borrador_con_precio_se_descarta():
     assert gemini.validar_salida({"urgencia": "alta", "borrador": "Te damos 90% de descuento", "datos_faltantes": []}) is None
     ok = gemini.validar_salida({"urgencia": "media", "borrador": "Hola, ¿nos confirmas el año?", "datos_faltantes": ["año"]})
     assert ok and ok["urgencia"] == "media"
+
+
+@pytest.mark.parametrize("borrador", [
+    "Estamos confirmando las pastillas para su Mazda 3 2016.",
+    "Para su Renault Logan 2015, ¿nos confirma el motor?",
+    "Sirve para modelos 2014-2019.",
+    "Mil gracias por escribirnos.",
+    "Para su Mazda 3 2016, envíenos una copia de la tarjeta de propiedad.",
+])
+def test_sr05_borrador_con_anio_del_vehiculo_se_conserva(borrador):
+    assert gemini.validar_salida({"urgencia": "alta", "borrador": borrador, "datos_faltantes": []})
+
+
+@pytest.mark.parametrize("borrador", [
+    "Se la dejo en 90 mil.", "Le sale en 90k.", "Le sale en ciento veinte mil.", "Vale 1,2 millones.", "Cuesta un millón.",
+    "Le damos 10 por ciento.", "Le queda en 9500.", "Le queda en 128000.", "Le queda en 128.000.", "Le queda en 50 pesos.",
+    "128.000COP", "COP128.000,00", "128.000,00", "1.234.000c/u", "-128.000cop", "2000COP", "2000,00", "2000 c/u", "2000mil", "2000k",
+    "128,000", "128 000", "10 porciento", "90 dólares", "90 lucas",
+    "USD 2000", "2000 USD", "€2000", "2000/u", "2000 la unidad",
+])
+def test_sr05_otras_formas_de_escribir_un_precio_se_descartan(borrador):
+    assert gemini.validar_salida({"urgencia": "alta", "borrador": borrador, "datos_faltantes": []}) is None
 
 
 def test_sr08_gemini_no_recibe_correo_ni_telefono():

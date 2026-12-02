@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
-import { Suspense, useCallback, useMemo, useState } from "react"
+import { useEffect, Suspense, useCallback, useMemo, useState } from "react"
 import type { DriveStep } from "driver.js"
 
 import { BotonGuia } from "@/components/boton-guia"
@@ -17,7 +17,7 @@ import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
 import { api, ApiError, fecha, pesos, type ItemSolicitud, type Producto } from "@/lib/api"
-import { agregar, cambiarCantidad, MAX_ITEMS, quitar, useCesta, vaciar } from "@/lib/cotizacion"
+import { campanaRecordada, agregar, cambiarCantidad, MAX_ITEMS, quitar, recordarCampana, useCesta, vaciar } from "@/lib/cotizacion"
 
 const ORIGENES = ["Cliente recurrente", "Publicación Instagram", "Pauta Instagram", "Publicación Facebook",
   "Perfil de Google", "Referido", "Difusión WhatsApp talleres", "Otro"]
@@ -45,6 +45,7 @@ const Req = () => <span className="text-destructive" aria-hidden> *</span>
 function Formulario() {
   const params = useSearchParams()
   const campana = params.get("c")
+  useEffect(() => { if (campana) recordarCampana(campana) }, [campana])
   const clave = useMemo(() => crypto.randomUUID(), [])
   const cesta = useCesta()
   const productos = useRecurso(cargarProductos)
@@ -82,7 +83,7 @@ function Formulario() {
     const anio = f.anio ? Number(f.anio) : null
     try {
       const r = await api<Respuesta>("POST", "/api/solicitudes", {
-        nombre: f.nombre, correo: f.correo, tipo_cliente: f.tipo_cliente, canal: "Web", origen: f.origen || null, campana,
+        nombre: f.nombre, correo: f.correo, tipo_cliente: f.tipo_cliente, canal: "Web", origen: f.origen || null, campana: campana || campanaRecordada(),
         items: cesta.map((i) => ({ sku: i.sku, cantidad: i.cantidad })),
         vehiculo: f.marca || f.linea || anio ? { marca: f.marca || null, linea: f.linea || null, anio } : null,
         mensaje: f.mensaje || null, acepta_ley_1581: ley, autoriza_seguimiento: seguimiento,

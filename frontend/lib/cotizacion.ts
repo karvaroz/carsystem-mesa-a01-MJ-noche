@@ -60,6 +60,28 @@ export function vaciar() {
   guardar(VACIA)
 }
 
+// Código del enlace de campaña (?c=…): se recuerda durante la visita, porque el cliente puede llegar al
+// formulario por el encabezado u otra página sin el código en la dirección.
+const CLAVE_CAMPANA = "carsystem_campana"
+let campanaEnMemoria: string | null = null
+
+export function recordarCampana(codigo: string) {
+  campanaEnMemoria = codigo
+  try {
+    sessionStorage.setItem(CLAVE_CAMPANA, codigo)
+  } catch {
+    // sin almacenamiento: queda en memoria
+  }
+}
+
+export function campanaRecordada(): string | null {
+  try {
+    return campanaEnMemoria ?? sessionStorage.getItem(CLAVE_CAMPANA)
+  } catch {
+    return campanaEnMemoria
+  }
+}
+
 export function useCesta(): ItemCesta[] {
   return useSyncExternalStore(
     (o) => {
