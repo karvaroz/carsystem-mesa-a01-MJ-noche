@@ -23,9 +23,9 @@ from app.config import Config
 
 RAIZ_DB = Path(__file__).resolve().parent.parent.parent / "db"
 V3 = [RAIZ_DB / "v3" / "schema.sql", RAIZ_DB / "v3" / "datos.sql", RAIZ_DB / "v3" / "permisos.sql"]
-MIGRACIONES = [(4, RAIZ_DB / "migraciones" / "v4.sql")]
+MIGRACIONES = [(4, RAIZ_DB / "migraciones" / "v4.sql"), (5, RAIZ_DB / "migraciones" / "v5.sql")]
 ESQUEMA = "carsystem"  # los archivos de v3 nombran el esquema explícitamente
-VERSION = 4
+VERSION = 5
 # Clave del bloqueo de escritura global (equivale a BEGIN IMMEDIATE de SQLite).
 _BLOQUEO_ESCRITURA = 360_001
 _HOSTS_LOCALES = {"", "localhost", "127.0.0.1", "::1"}
@@ -193,7 +193,7 @@ def preparar_base(conn: Conexion, con_datos: bool = True) -> bool:
     """Deja la base en el modelo v3 + migraciones. La ejecuta el dueño de las tablas, nunca la API al arrancar.
 
     - Base vacía: crea el rol carsystem_api (sin LOGIN) si falta, el esquema v3, sus datos y sus permisos.
-    - Siempre: aplica las migraciones (v4…), que son aditivas e idempotentes.
+    - Siempre: aplica las migraciones (v4, v5…), que son aditivas e idempotentes.
     con_datos=False crea v3 vacío (para restaurar un respaldo). Devuelve True si creó v3 desde cero."""
     verificar_esquema_compatible(conn, ESQUEMA)
     version = version_esquema(conn)

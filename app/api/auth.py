@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth import restablecer
-from app.auth.seguridad import COOKIE_CSRF, COOKIE_SESION, cerrar_sesion, iniciar_sesion, usuario_actual
+from app.auth.seguridad import COOKIE_CSRF, COOKIE_SESION, cerrar_sesion, iniciar_sesion, ip_cliente, usuario_actual
 from app.db.conexion import transaccion
 from app.deps import obtener_cfg, obtener_conn
 from app.integraciones import make
@@ -19,7 +19,7 @@ class Login(BaseModel):
 
 @router.post("/login")
 def login(datos: Login, request: Request, response: Response, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
-    ip = request.client.host if request.client else "?"
+    ip = ip_cliente(request, cfg)
     if not request.app.state.limitador.permitir(f"login:{ip}", 10, 60):
         raise HTTPException(429, "Demasiados intentos. Espere un minuto.")
     resultado = iniciar_sesion(conn, cfg, datos.usuario.strip().lower(), datos.contrasena)
@@ -57,7 +57,7 @@ RESPUESTA_OLVIDO = {"mensaje": "Si la cuenta existe y tiene correo, le enviamos 
 @router.post("/olvide")
 def olvide(datos: Olvido, request: Request, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
     """Siempre responde lo mismo: no revela si el usuario o el correo existen (SR-16)."""
-    ip = request.client.host if request.client else "?"
+    ip = ip_cliente(request, cfg)
     if not request.app.state.limitador.permitir(f"olvide:{ip}", 5, 600):
         raise HTTPException(429, "Demasiadas solicitudes. Espere unos minutos.")
     valor = datos.usuario_o_correo.strip().lower()
@@ -79,7 +79,7 @@ class NuevaContrasena(BaseModel):
 
 @router.post("/restablecer")
 def restablecer_contrasena(datos: NuevaContrasena, request: Request, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
-    ip = request.client.host if request.client else "?"
+    ip = ip_cliente(request, cfg)
     if not request.app.state.limitador.permitir(f"restablecer:{ip}", 10, 600):
         raise HTTPException(429, "Demasiados intentos. Espere unos minutos.")
     with transaccion(conn, inmediata=True):

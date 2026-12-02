@@ -17,3 +17,6 @@ infra/**/.terraform/
 *.tfstate*
 infra/prod/terraform.tfvars
 infra/prod/backend.hcl
+# Planes guardados: pueden contener valores de recursos
+*.tfplan
+plan.bin

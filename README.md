@@ -13,7 +13,7 @@ Base de datos PostgreSQL ([ADR-005](docs/architecture/decisions/ADR-005-postgres
 La primera vez el script crea `.env` desde `.env.example` y pide las contraseñas de los usuarios `gerencia` y `asesor`.
 Luego abra **http://127.0.0.1:8000** (equipo: `/login/`, documentación de la API: `/api/docs`).
 
-Alternativa con Docker: ver [docs/despliegue.md](docs/despliegue.md).
+Alternativa con Docker y despliegue en AWS (guía y retiro): ver [docs/despliegue.md](docs/despliegue.md).
 
 ## Cómo probarlo (jurado)
 1. **Rama con existencias (H2):** en el catálogo elija Mazda · 3 · 2016 → "Solicitar precio" en FR-101 → complete el formulario → el precio aparece en segundos y Make envía el correo.

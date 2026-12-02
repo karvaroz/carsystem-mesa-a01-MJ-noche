@@ -1,4 +1,5 @@
 """Configuración leída de variables de entorno o de un archivo .env (nunca versionado)."""
+import ipaddress
 import os
 import re
 from dataclasses import dataclass
@@ -36,6 +37,20 @@ def _float_o_none(nombre: str) -> float | None:
     return float(valor) if valor else None
 
 
+def _redes(nombre: str) -> tuple[str, ...]:
+    """CIDR separados por coma. Se validan al arrancar: un valor inválido impide iniciar la aplicación."""
+    redes = []
+    for trozo in os.environ.get(nombre, "").split(","):
+        trozo = trozo.strip()
+        if not trozo:
+            continue
+        try:
+            redes.append(str(ipaddress.ip_network(trozo)))
+        except ValueError:
+            raise ValueError(f"{nombre} inválido: {trozo!r} (use redes CIDR separadas por coma; p. ej. 10.20.10.0/24,10.20.11.0/24)") from None
+    return tuple(redes)
+
+
 @dataclass(frozen=True)
 class Config:
     database_url: str
@@ -60,6 +75,8 @@ class Config:
     agente_key: str = ""
     whatsapp_numero: str = ""
     vendedores: tuple = ()
+    # Redes de los saltos de confianza (ALB). Vacío = no se confía en ninguna cabecera de cliente.
+    redes_proxy: tuple[str, ...] = ()
 
 
 def cargar_config() -> Config:
@@ -99,6 +116,7 @@ def cargar_config() -> Config:
         # Agente de WhatsApp (automatizacion_ia_make.md): clave que Make envía en X-Agente-Key; sin ella, apagado.
         agente_key=os.environ.get("AGENTE_KEY", "").strip(),
         whatsapp_numero="".join(ch for ch in os.environ.get("WHATSAPP_NUMERO", "") if ch.isdigit()),
+        redes_proxy=_redes("REDES_PROXY"),
         # Vendedores desde .env (personas del equipo, nunca en el repositorio): VENDEDOR_1_NOMBRE, VENDEDOR_1_CORREO, ...
         vendedores=tuple(
             (os.environ[f"VENDEDOR_{n}_NOMBRE"].strip(), os.environ.get(f"VENDEDOR_{n}_CORREO", "").strip().lower())

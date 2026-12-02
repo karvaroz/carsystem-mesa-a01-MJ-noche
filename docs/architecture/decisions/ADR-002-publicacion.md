@@ -1,6 +1,6 @@
 # ADR-002 · Dónde se publica el MVP
 
-**Estado:** PROPUESTO, pendiente del dueño (K-4) · **Contexto:** DESIGN-MVP-01
+**Estado:** REEMPLAZADO por [ADR-006](ADR-006-aws-terraform.md) (publicación en AWS, 2026-12-01); lo anterior fue: PROPUESTO, pendiente del dueño (K-4) · **Contexto:** DESIGN-MVP-01
 
 ## Contexto
 El jurado debe poder usar el MVP hasta el 12/12/2026, por URL pública con HTTPS o con arranque local de un comando (R2-13). Ningún pago es obligatorio (R2-14). La base es un archivo SQLite que debe persistir (R2-05, R2-08). Comparación detallada en la sección "Referencias técnicas" de REQUIREMENTS.md (consultada el 2026-12-01).

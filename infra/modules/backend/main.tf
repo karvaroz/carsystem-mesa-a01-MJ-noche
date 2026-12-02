@@ -1,7 +1,9 @@
 # Backend de Carsystem 360 (diseño §5.5, 5.8, 5.9): imagen en ECR, servidores
 # EC2 en un Auto Scaling group detrás de un ALB interno. Ningún secreto vive
 # aquí: los parámetros de SSM se crean con "pendiente" y se llenan fuera de
-# Terraform.
+# Terraform. Se escriben con argumentos de solo escritura (value_wo, Terraform
+# >= 1.11): Terraform no lee el valor al refrescar, así que el valor real nunca
+# llega al estado ni a un plan guardado.
 
 data "aws_caller_identity" "actual" {}
 
@@ -50,36 +52,33 @@ locals {
 resource "aws_ssm_parameter" "secreto" {
   for_each = local.parametros_secretos
 
-  name  = "${local.prefijo_ssm}${each.key}"
-  type  = "SecureString"
-  value = "pendiente"
-
-  lifecycle {
-    ignore_changes = [value]
-  }
+  name = "${local.prefijo_ssm}${each.key}"
+  type = "SecureString"
+  # Solo escritura: si se sube value_wo_version, Terraform vuelve a escribir
+  # "pendiente" y borra el valor cargado a mano. No lo cambie.
+  value_wo         = "pendiente"
+  value_wo_version = 1
 }
 
 # Etiqueta de la imagen a ejecutar; la escribe el CI al desplegar.
 resource "aws_ssm_parameter" "imagen" {
-  name  = "${local.prefijo_ssm}imagen"
-  type  = "String"
-  value = "pendiente"
-
-  lifecycle {
-    ignore_changes = [value]
-  }
+  name = "${local.prefijo_ssm}imagen"
+  type = "String"
+  # Solo escritura: si se sube value_wo_version, Terraform vuelve a escribir
+  # "pendiente" y borra el valor cargado a mano. No lo cambie.
+  value_wo         = "pendiente"
+  value_wo_version = 1
 }
 
 # Clave del usuario carsystem_owner (migraciones). El rol de las instancias NO
 # puede leerla: está fuera de /carsystem/prod/app/.
 resource "aws_ssm_parameter" "clave_owner" {
-  name  = "/carsystem/prod/admin/CARSYSTEM_OWNER_CLAVE"
-  type  = "SecureString"
-  value = "pendiente"
-
-  lifecycle {
-    ignore_changes = [value]
-  }
+  name = "/carsystem/prod/admin/CARSYSTEM_OWNER_CLAVE"
+  type = "SecureString"
+  # Solo escritura: si se sube value_wo_version, Terraform vuelve a escribir
+  # "pendiente" y borra el valor cargado a mano. No lo cambie.
+  value_wo         = "pendiente"
+  value_wo_version = 1
 }
 
 # --- ECR y logs ---

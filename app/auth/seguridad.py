@@ -1,20 +1,38 @@
 """Autenticación, sesiones, roles, CSRF y límites de peticiones (SR-01, SR-02, SR-03, SR-10, SR-11)."""
 import hashlib
 import hmac
+import ipaddress
 import secrets
-import time
-from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
 from fastapi import Depends, HTTPException, Request
 
-from app.db.conexion import ahora, auditar
+from app.db.conexion import ahora, auditar, conectar, transaccion
 from app.deps import obtener_conn
 
 COOKIE_SESION = "carsystem_sesion"
 COOKIE_CSRF = "carsystem_csrf"
 MIN_LONGITUD_CONTRASENA = 10  # DD-07 (valor por defecto hasta que el dueño decida)
+
+
+def ip_cliente(request: Request, cfg) -> str:
+    """IP real del visitante. CloudFront-Viewer-Address ("ip:puerto", IPv6 sin corchetes) solo se acepta
+    si la conexión llega desde una red de cfg.redes_proxy (el ALB); en otro caso un cliente podría falsificarla."""
+    if not request.client:
+        return "?"
+    origen = request.client.host
+    try:
+        confiable = any(ipaddress.ip_address(origen) in ipaddress.ip_network(r) for r in cfg.redes_proxy)
+    except ValueError:
+        return origen
+    valor = request.headers.get("cloudfront-viewer-address", "")
+    if confiable and valor:
+        try:
+            return str(ipaddress.ip_address(valor.rsplit(":", 1)[0]))
+        except ValueError:
+            pass
+    return origen
 
 
 def _iso(dt: datetime) -> str:
@@ -115,21 +133,28 @@ def requiere_rol(*roles: str):
     return dependencia
 
 
-class LimitadorIP:
-    """Ventana deslizante en memoria por IP (SR-10). Suficiente para un solo proceso."""
+class LimitadorPG:
+    """Ventana deslizante por clave (SR-10) guardada en PostgreSQL: todos los servidores comparten los conteos.
 
-    def __init__(self) -> None:
-        self._eventos: dict[str, deque] = defaultdict(deque)
+    Usa el rol de la API (carsystem_api) y el reloj de la base, así los servidores nunca discrepan. Un bloqueo
+    consultivo por clave, dentro de la transacción, evita que dos peticiones simultáneas rebasen el máximo."""
+
+    def __init__(self, cfg) -> None:
+        self._cfg = cfg
 
     def permitir(self, clave: str, maximo: int, ventana_s: int) -> bool:
-        t = time.monotonic()
-        cola = self._eventos[clave]
-        while cola and t - cola[0] > ventana_s:
-            cola.popleft()
-        if len(cola) >= maximo:
-            return False
-        cola.append(t)
-        return True
+        conn = conectar(self._cfg)
+        try:
+            with transaccion(conn):
+                conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("limite:" + clave,))
+                conn.execute("DELETE FROM eventos_limite WHERE clave = ? AND creado_en < now() - make_interval(secs => ?)",
+                             (clave, ventana_s))
+                if conn.execute("SELECT count(*) FROM eventos_limite WHERE clave = ?", (clave,)).fetchone()[0] >= maximo:
+                    return False
+                conn.execute("INSERT INTO eventos_limite (clave) VALUES (?)", (clave,))
+                return True
+        finally:
+            conn.close()
 
 
 def firmar(cfg, valor: str) -> str:

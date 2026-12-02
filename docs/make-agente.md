@@ -10,6 +10,12 @@ Implementa la parte de API de `automatizacion_ia_make.md`. Lo que se configura f
 | `WHATSAPP_NUMERO` | Número del agente (solo dígitos). La API arma `whatsapp_url` = `https://wa.me/<número>?text=Hola, quiero continuar con mi cotización COT-XXXXX`. |
 | `VENDEDOR_n_NOMBRE`, `VENDEDOR_n_CORREO` | Se cargan al arrancar **solo si la tabla `vendedores` está vacía**. Después, gerencia los activa o desactiva con la API (`/api/vendedores`). |
 
+## URL base
+- **AWS (publicado):** `https://<dominio CloudFront>/api/agente/` (`terraform output dominio_cloudfront`; ver [despliegue.md](despliegue.md)). El comportamiento `/api/*` de CloudFront espera hasta 60 s la respuesta de la API (llamadas a Gemini).
+- **Local:** `http://127.0.0.1:8000/api/agente/` (o un túnel público hacia ese puerto).
+
+La clave `AGENTE_KEY` se guarda en AWS en el parámetro `/carsystem/prod/app/AGENTE_KEY` (SSM), no en un `.env`.
+
 ## Endpoints (todos con `X-Agente-Key`)
 
 Fije el **código de la cotización en la URL desde la salida de `entrada`**, nunca desde la IA: así el agente no puede consultar otra cotización. Además, la API solo responde por cotizaciones vinculadas a un número de WhatsApp.
