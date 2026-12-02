@@ -8,6 +8,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY scripts ./scripts
 COPY data ./data
+COPY certs ./certs
 RUN useradd --system --uid 10001 carsystem
 USER carsystem
 EXPOSE 8000

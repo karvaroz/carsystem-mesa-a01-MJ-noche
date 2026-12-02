@@ -22,6 +22,12 @@ from app.reglas import precio
 
 FRONTEND = Path(os.environ.get("CARSYSTEM_FRONTEND", Path(__file__).resolve().parent.parent / "frontend" / "out"))
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+# Política de contenido de la API y de CloudFront (infra/modules/frontend/main.tf, locals.csp_app): deben ser idénticas
+# (tests/test_infra.py). Next.js exportado inserta scripts de arranque en línea: se permite 'unsafe-inline' solo para
+# scripts y estilos; React escapa todo texto y no se usa dangerouslySetInnerHTML (ADR-004, SR-12).
+CSP_APP: str = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                "font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+
 CODIGOS = {400: "SOLICITUD_INVALIDA", 401: "NO_AUTENTICADO", 403: "SIN_PERMISO", 404: "NO_ENCONTRADO",
            409: "CONFLICTO", 422: "VALIDACION", 429: "DEMASIADAS_PETICIONES", 503: "NO_DISPONIBLE"}
 
@@ -60,10 +66,7 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
     @app.middleware("http")
     async def encabezados(request: Request, call_next):
         respuesta = await call_next(request)
-        # Next.js exportado inserta scripts de arranque en línea: se permite 'unsafe-inline' solo para scripts y estilos;
-        # React escapa todo texto y no se usa dangerouslySetInnerHTML (ADR-004, SR-12).
-        csp = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-               "font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+        csp = CSP_APP
         if request.url.path == "/api/docs":
             csp = "default-src 'self' https://cdn.jsdelivr.net; img-src 'self' data: https://fastapi.tiangolo.com; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net"
         respuesta.headers["Content-Security-Policy"] = csp

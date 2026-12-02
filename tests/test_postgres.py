@@ -1,4 +1,6 @@
 """Garantías propias de la versión PostgreSQL (ADR-005, ADR-007)."""
+from pathlib import Path
+
 import pytest
 import threading
 import time
@@ -218,3 +220,45 @@ def test_respaldo_anterior_a_v4_se_restaura(cliente, cfg, tmp_path, base_vacia):
     destino = conectar(cfg, base_vacia)
     assert destino.execute("SELECT DISTINCT origen FROM solicitud_items").fetchall() == [{"origen": "web"}]
     assert destino.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "5"
+
+
+RAIZ_REPO = Path(__file__).resolve().parents[1]
+
+
+def test_bundle_rds_presente():
+    # El contenedor verifica el certificado de RDS (sslmode=verify-full) con este bundle de CA públicas.
+    bundle = RAIZ_REPO / "certs" / "rds-global-bundle.pem"
+    assert bundle.is_file()
+    assert "-----BEGIN CERTIFICATE-----" in bundle.read_text(encoding="ascii")
+
+
+def _capturar_connect(monkeypatch, cfg, url):
+    """Reemplaza psycopg.connect por un falso que guarda los kwargs; corta antes de usar la conexión."""
+    capturado = {}
+
+    class _Corte(Exception):
+        pass
+
+    def falso(conninfo, **kwargs):
+        capturado.update(kwargs)
+        raise _Corte
+
+    # psycopg.connect es el mismo objeto para toda la prueba: se restituye al salir para no romper la limpieza de cfg.
+    with monkeypatch.context() as m:
+        m.setattr("app.db.conexion.psycopg.connect", falso)
+        m.delenv("PGSSLMODE", raising=False)
+        with pytest.raises(_Corte):
+            conectar(cfg, url)
+    return capturado
+
+
+def test_conectar_respeta_sslmode_de_la_url(monkeypatch, cfg):
+    url = ("postgresql://carsystem_api:x@bd.ejemplo.us-east-2.rds.amazonaws.com:5432/carsystem"
+           "?sslmode=verify-full&sslrootcert=/app/certs/rds-global-bundle.pem")
+    assert "sslmode" not in _capturar_connect(monkeypatch, cfg, url)  # manda la URL: no se inyecta nada
+
+
+def test_conectar_exige_tls_fuera_de_local_si_la_url_no_dice(monkeypatch, cfg):
+    # Comportamiento actual, documentado: sin sslmode en la URL y con host remoto se inyecta "require".
+    url = "postgresql://carsystem_api:x@bd.ejemplo.us-east-2.rds.amazonaws.com:5432/carsystem"
+    assert _capturar_connect(monkeypatch, cfg, url)["sslmode"] == "require"
