@@ -19,7 +19,7 @@ jobs:
   desplegar:
     name: Desplegar a AWS (us-east-2)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45 # hasta 25 son la espera del reemplazo de servidores
     # No se pide el entorno fuera de main ni antes de configurar la variable.
     if: github.ref == 'refs/heads/main' && vars.AWS_ROLE_ARN != ''
     environment: produccion
@@ -73,6 +73,10 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: us-east-2
 
+      - name: Exigir que no haya otro reemplazo en curso
+        if: steps.previo.outputs.listo == 'true'
+        run: bash .github/scripts/reemplazar-servidores.sh comprobar
+
       # El rol solo puede subir a ECR (sin lectura), así que no se usa caché desde ECR.
       - name: Imagen del backend a ECR
         if: steps.previo.outputs.listo == 'true'
@@ -95,17 +99,7 @@ jobs:
           aws s3 sync frontend/out/ "s3://${BUCKET_FRONTEND}" --delete
           aws cloudfront create-invalidation --distribution-id "$CLOUDFRONT_ID" --paths '/*'
 
-      - name: Instance refresh del Auto Scaling group
+      # Espera el resultado: el flujo solo queda en verde si los servidores nuevos funcionan.
+      - name: Reemplazar los servidores y esperar
         if: steps.previo.outputs.listo == 'true'
-        run: |
-          en_curso=$(aws autoscaling describe-instance-refreshes \
-            --auto-scaling-group-name "$ASG_NOMBRE" \
-            --query "length(InstanceRefreshes[?Status=='Pending' || Status=='InProgress'])" \
-            --output text)
-          if [ "$en_curso" != "0" ]; then
-            echo "::notice::Ya hay un instance refresh en curso; no se inicia otro."
-          else
-            # Primero arranca el servidor nuevo y solo después se quita el anterior (igual que en Terraform). Sin esto,
-            # AWS usa 90 % y, con un solo servidor, lo termina antes de que el nuevo funcione.
-            aws autoscaling start-instance-refresh --auto-scaling-group-name "$ASG_NOMBRE" --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200}'
-          fi
+        run: bash .github/scripts/reemplazar-servidores.sh reemplazar

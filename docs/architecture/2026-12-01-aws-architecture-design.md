@@ -203,7 +203,7 @@ Las fotos de `usuarios`, `vendedores` y `clientes` son datos personales: nunca s
 - Pasos, con el rol OIDC (sin claves de larga duración) y las variables del repositorio `AWS_ROLE_ARN`, `ECR_URL`, `BUCKET_FRONTEND`, `CLOUDFRONT_ID` y `ASG_NOMBRE`:
   1. Construye la imagen del backend y la sube a ECR con la etiqueta del SHA; escribe el SHA en el parámetro `/carsystem/prod/app/imagen`.
   2. Sincroniza `frontend/out/` (versionado; el CI comprueba que está al día) con el bucket del frontend e invalida `/*` en CloudFront.
-  3. Inicia un *instance refresh* del Auto Scaling group, salvo que ya haya uno `Pending` o `InProgress` (sin cortar el servicio con 1 servidor: mínimo saludable del 100 % y un servidor extra temporal).
+  3. Inicia un *instance refresh* del Auto Scaling group (sin cortar el servicio con 1 servidor: mínimo saludable del 100 % y un servidor extra temporal) y espera el resultado hasta 25 minutos: si no termina en `Successful`, el flujo falla. Si ya había otro en curso, se detiene antes del paso 1 (`.github/scripts/reemplazar-servidores.sh`).
 
 **La infraestructura no se aplica desde CI:** `terraform apply` lo ejecuta el dueño a mano (GOV-AUTH-006).
 
