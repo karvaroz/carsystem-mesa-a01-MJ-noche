@@ -6,6 +6,7 @@ filas accesibles por nombre o por posición, `executemany`, y transacciones expl
 """
 import json
 import os
+import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -112,7 +113,36 @@ def transaccion(conn: Conexion, inmediata: bool = False):
         yield conn
 
 
+class EsquemaIncompatible(RuntimeError):
+    """El esquema destino pertenece a otro modelo de datos (p. ej. el v3 de Supabase): la app no lo toca."""
+
+
+# Columnas que delatan el modelo v3 de Supabase en tablas que la app también usa.
+_FIRMAS_AJENAS = [("solicitudes", "solicitud_id"), ("productos", "nombre"), ("compatibilidades", "marca_vehiculo")]
+
+
+def verificar_esquema_compatible(conn: Conexion, esquema: str) -> None:
+    """Se niega a crear o migrar si el esquema tiene tablas que la app no define o columnas de otro modelo.
+
+    Protege la base `carsystem` v3 de Supabase (35 tablas, PK *_id, triggers propios): sin esto, el arranque
+    ejecutaría CREATE TABLE / ALTER TABLE sobre ella y mezclaría dos modelos en el mismo esquema."""
+    propias = set(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA.read_text(encoding="utf-8")))
+    existentes = {r[0] for r in conn.execute(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = ? AND table_type = 'BASE TABLE'",
+        (esquema,)).fetchall()}
+    ajenas = sorted(existentes - propias)
+    firmas = [f"{t}.{c}" for t, c in _FIRMAS_AJENAS if conn.execute(
+        "SELECT 1 FROM information_schema.columns WHERE table_schema = ? AND table_name = ? AND column_name = ?",
+        (esquema, t, c)).fetchone()]
+    if ajenas or firmas:
+        detalle = ", ".join(ajenas[:8] + firmas) + (" …" if len(ajenas) > 8 else "")
+        raise EsquemaIncompatible(
+            f"El esquema '{esquema}' tiene otro modelo de datos ({detalle}). La aplicación no lo modifica. "
+            "Use otro DB_SCHEMA (p. ej. DB_SCHEMA=carsystem_app) o espere la versión adaptada a ese modelo.")
+
+
 def crear_esquema(conn: Conexion, esquema: str) -> None:
+    verificar_esquema_compatible(conn, esquema)  # antes de cualquier DDL
     conn.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(esquema)))
     conn.executescript(SCHEMA.read_text(encoding="utf-8"))
     migrar(conn)
