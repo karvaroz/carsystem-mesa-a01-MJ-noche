@@ -44,3 +44,9 @@ variable "repo_github" {
   type        = string
   default     = "karvaroz/carsystem-mesa-tbd"
 }
+
+variable "rds_dias_respaldo" {
+  description = "Días de respaldos automáticos de RDS (1 en el plan gratuito de AWS; 7 con plan pagado)."
+  type        = number
+  default     = 1
+}

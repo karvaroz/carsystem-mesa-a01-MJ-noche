@@ -53,7 +53,7 @@ resource "aws_db_instance" "this" {
   multi_az               = var.multi_az
   availability_zone      = var.multi_az ? null : var.zona
 
-  backup_retention_period    = 7
+  backup_retention_period    = var.dias_respaldo
   copy_tags_to_snapshot      = true
   auto_minor_version_upgrade = true
 
