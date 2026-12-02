@@ -1,0 +1,2 @@
+# Copia a backend.hcl y reemplaza <ID_CUENTA> por el ID de la cuenta de AWS.
+bucket = "carsystem-tfstate-<ID_CUENTA>"

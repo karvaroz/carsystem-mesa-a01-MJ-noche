@@ -1,0 +1,2 @@
+# Copia a terraform.tfvars (no versionado) y completa el valor.
+correo_alertas = "correo@example.com"

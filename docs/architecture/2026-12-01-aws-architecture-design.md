@@ -102,7 +102,7 @@ flowchart LR
 - `frontend/out/` (Next.js exportado, `trailingSlash: true`) se sube a un **bucket S3 privado** (`carsystem-frontend-<sufijo>`), con bloqueo de acceso público y cifrado SSE-S3.
 - **CloudFront** lo sirve con **Origin Access Control**; solo la distribución puede leer el bucket.
 - **CloudFront Function** en `viewer-request`: si la ruta termina en `/`, agrega `index.html` (p. ej. `/login/` → `/login/index.html`). Sin esto, las rutas del export no cargan desde S3.
-- Página de error 404 → `/404.html`.
+- No hay página de error personalizada: CloudFront la aplica a toda la distribución y ocultaría los errores JSON de la API; las páginas estáticas inexistentes reciben el 404 de S3.
 - El contenedor nginx de `docker-compose.yml` sigue para el uso local; en AWS lo reemplazan S3 + CloudFront.
 
 ### 5.3 Mismo origen para la API
@@ -183,7 +183,7 @@ Las fotos de `usuarios`, `vendedores` y `clientes` son datos personales: nunca s
 
 ### 5.10 IAM
 - **Rol de los servidores** (perfil de instancia): `AmazonSSMManagedInstanceCore`, lectura de ECR, escritura en el grupo de logs, lectura de `/carsystem/prod/*` en SSM con su KMS, y los permisos del bucket de imágenes (5.7).
-- **Rol de despliegue para GitHub Actions** con **OIDC**, limitado al repositorio `karvaroz/carsystem-mesa-tbd` y a la rama `main`: subir a ECR, `s3 sync` al bucket del frontend, invalidar CloudFront, iniciar el *instance refresh*. Sin claves de acceso de larga duración.
+- **Rol de despliegue para GitHub Actions** con **OIDC**, limitado al repositorio `karvaroz/carsystem-mesa-tbd` y ligado a su entorno de GitHub `produccion` (el dueño restringe sus ramas de despliegue a `main`): subir a ECR, `s3 sync` al bucket del frontend, invalidar CloudFront, iniciar el *instance refresh*. Sin claves de acceso de larga duración.
 - Terraform lo ejecuta el dueño con sus credenciales de `aws login`, que son temporales.
 - Verificación en dos pasos en la cuenta (SEC-10), a cargo del dueño.
 
@@ -196,10 +196,12 @@ Las fotos de `usuarios`, `vendedores` y `clientes` son datos personales: nunca s
 - **Dependencia nueva (GOV-PRIN-005):** Terraform. Motivo: lo pidió el dueño y la SCP de la organización niega CloudFormation, así que CDK y SAM tampoco funcionan. Licencia: BSL 1.1 (uso gratuito para este caso). OpenTofu (MPL 2.0) es compatible y queda como alternativa de código abierto (GOV-PRIN-006).
 
 ## 7. Entrega continua
-Se extiende `.github/workflows/ci.yml`. Cuando las pruebas pasan en `main`:
-1. Construye la imagen del backend, la sube a ECR con la etiqueta del SHA y actualiza el parámetro `/carsystem/prod/imagen`.
-2. Inicia un *instance refresh* del Auto Scaling group (sin cortar el servicio con 1 servidor: mínimo saludable del 100 % y un servidor extra temporal).
-3. Construye `frontend/out/`, lo sincroniza con el bucket del frontend e invalida `/*` en CloudFront.
+- `.github/workflows/ci.yml` solo verifica: pruebas, interfaz, imágenes Docker y el trabajo `infra` (`terraform fmt -check`, `init -backend=false` + `validate` y `tflint`). No tiene credenciales de AWS y no despliega.
+- `.github/workflows/desplegar.yml` es **manual por diseño** (`workflow_dispatch`, GOV-AUTH-006): una persona lo lanza desde Actions. Se niega a correr fuera de `main`, exige que el CI haya terminado con éxito para ese mismo commit, usa el entorno de GitHub `produccion` (el dueño puede exigir aprobadores) y se omite con un aviso si la variable `AWS_ROLE_ARN` está vacía. Una sola ejecución a la vez (`concurrency`).
+- Pasos, con el rol OIDC (sin claves de larga duración) y las variables del repositorio `AWS_ROLE_ARN`, `ECR_URL`, `BUCKET_FRONTEND`, `CLOUDFRONT_ID` y `ASG_NOMBRE`:
+  1. Construye la imagen del backend y la sube a ECR con la etiqueta del SHA; escribe el SHA en el parámetro `/carsystem/prod/app/imagen`.
+  2. Sincroniza `frontend/out/` (versionado; el CI comprueba que está al día) con el bucket del frontend e invalida `/*` en CloudFront.
+  3. Inicia un *instance refresh* del Auto Scaling group, salvo que ya haya uno `Pending` o `InProgress` (sin cortar el servicio con 1 servidor: mínimo saludable del 100 % y un servidor extra temporal).
 
 **La infraestructura no se aplica desde CI:** `terraform apply` lo ejecuta el dueño a mano (GOV-AUTH-006).
 
@@ -231,6 +233,7 @@ Las contraseñas de Supabase no viajan a RDS; los usuarios de la aplicación con
 | EBS gp3 8 GB | precio sin consultar | < 1 |
 | RDS db.t4g.micro, una zona | 0,016/h | 11,68 |
 | RDS gp3 20 GB | 0,115/GB-mes | 2,30 |
+| Secreto maestro de RDS en Secrets Manager (`manage_master_user_password`) | 0,40/secreto-mes | 0,40 |
 | S3, ECR, CloudFront, CloudWatch, SSM, SNS, Budgets | dentro de las cuotas gratuitas o con uso mínimo | ≈ 1 – 2 |
 | **Total opción A** | | **≈ 78 – 83** |
 | Opción B (agrega RDS en dos zonas y un segundo EC2) | | ≈ 102 |

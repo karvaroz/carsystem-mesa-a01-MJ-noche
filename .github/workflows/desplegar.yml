@@ -1,0 +1,109 @@
+# Despliegue a producción (AWS). MANUAL POR DISEÑO: solo `workflow_dispatch`.
+# GOV-AUTH-006: ningún despliegue a producción ocurre automáticamente desde CI;
+# una persona lo dispara desde la pestaña Actions, sobre `main`, con el CI en verde
+# para ese mismo commit. El entorno `produccion` permite exigir aprobadores en
+# Settings > Environments.
+# No aplica Terraform: `terraform apply` lo ejecuta el dueño a mano.
+name: Desplegar
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: desplegar
+  cancel-in-progress: false
+
+jobs:
+  desplegar:
+    name: Desplegar a AWS (us-east-2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # No se pide el entorno fuera de main ni antes de configurar la variable.
+    if: github.ref == 'refs/heads/main' && vars.AWS_ROLE_ARN != ''
+    environment: produccion
+    permissions:
+      id-token: write # OIDC hacia AWS, sin claves de larga duración
+      contents: read
+      actions: read # consultar el resultado del CI de este commit
+    env:
+      AWS_REGION: us-east-2
+      AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+      ECR_URL: ${{ vars.ECR_URL }}
+      BUCKET_FRONTEND: ${{ vars.BUCKET_FRONTEND }}
+      CLOUDFRONT_ID: ${{ vars.CLOUDFRONT_ID }}
+      ASG_NOMBRE: ${{ vars.ASG_NOMBRE }}
+    steps:
+      - name: Comprobar rama y configuración
+        id: previo
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Solo se despliega desde main (ref actual: $GITHUB_REF)."
+            exit 1
+          fi
+          if [ -z "$AWS_ROLE_ARN" ]; then
+            echo "::notice::La variable AWS_ROLE_ARN está vacía: no hay nada que desplegar todavía."
+            echo "listo=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "listo=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Exigir CI en verde para este commit
+        if: steps.previo.outputs.listo == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          exitosos=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
+            --commit "$GITHUB_SHA" --json conclusion \
+            --jq '[.[] | select(.conclusion == "success")] | length')
+          if [ "${exitosos:-0}" -lt 1 ]; then
+            echo "::error::El CI no terminó con éxito para el commit $GITHUB_SHA."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.previo.outputs.listo == 'true'
+        with:
+          persist-credentials: false
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        if: steps.previo.outputs.listo == 'true'
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-east-2
+
+      # El rol solo puede subir a ECR (sin lectura), así que no se usa caché desde ECR.
+      - name: Imagen del backend a ECR
+        if: steps.previo.outputs.listo == 'true'
+        run: |
+          aws ecr get-login-password --region "$AWS_REGION" \
+            | docker login --username AWS --password-stdin "${ECR_URL%%/*}"
+          docker build -t "${ECR_URL}:${GITHUB_SHA}" .
+          docker push "${ECR_URL}:${GITHUB_SHA}"
+
+      - name: Etiqueta de la imagen en SSM
+        if: steps.previo.outputs.listo == 'true'
+        run: |
+          aws ssm put-parameter --name /carsystem/prod/app/imagen \
+            --type String --overwrite --value "$GITHUB_SHA"
+
+      # frontend/out/ va versionado; el CI ya comprobó que corresponde al código.
+      - name: Interfaz a S3 e invalidar CloudFront
+        if: steps.previo.outputs.listo == 'true'
+        run: |
+          aws s3 sync frontend/out/ "s3://${BUCKET_FRONTEND}" --delete
+          aws cloudfront create-invalidation --distribution-id "$CLOUDFRONT_ID" --paths '/*'
+
+      - name: Instance refresh del Auto Scaling group
+        if: steps.previo.outputs.listo == 'true'
+        run: |
+          en_curso=$(aws autoscaling describe-instance-refreshes \
+            --auto-scaling-group-name "$ASG_NOMBRE" \
+            --query "length(InstanceRefreshes[?Status=='Pending' || Status=='InProgress'])" \
+            --output text)
+          if [ "$en_curso" != "0" ]; then
+            echo "::notice::Ya hay un instance refresh en curso; no se inicia otro."
+          else
+            aws autoscaling start-instance-refresh --auto-scaling-group-name "$ASG_NOMBRE"
+          fi

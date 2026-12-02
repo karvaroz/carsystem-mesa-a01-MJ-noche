@@ -1,0 +1,46 @@
+variable "region" {
+  description = "Región de AWS. La SCP de la organización solo permite us-east-2."
+  type        = string
+  default     = "us-east-2"
+}
+
+variable "proteccion_borrado" {
+  description = "Protección contra borrado de RDS (deletion_protection)."
+  type        = bool
+  default     = true
+}
+
+variable "asg_min" {
+  description = "Mínimo de servidores del Auto Scaling group."
+  type        = number
+  default     = 1
+}
+
+variable "asg_deseado" {
+  description = "Servidores deseados del Auto Scaling group."
+  type        = number
+  default     = 1
+}
+
+variable "asg_max" {
+  description = "Máximo de servidores del Auto Scaling group."
+  type        = number
+  default     = 2
+}
+
+variable "rds_multi_az" {
+  description = "Activa RDS en dos zonas (alta disponibilidad, diseño §9)."
+  type        = bool
+  default     = false
+}
+
+variable "correo_alertas" {
+  description = "Correo que recibe las alertas. Se define solo en terraform.tfvars (no versionado)."
+  type        = string
+}
+
+variable "repo_github" {
+  description = "Repositorio de GitHub autorizado por OIDC para desplegar."
+  type        = string
+  default     = "karvaroz/carsystem-mesa-tbd"
+}
