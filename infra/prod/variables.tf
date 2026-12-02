@@ -40,9 +40,9 @@ variable "correo_alertas" {
 }
 
 variable "repo_github" {
-  description = "Repositorio de GitHub autorizado por OIDC para desplegar."
+  description = "Repositorio de GitHub autorizado por OIDC, tal como aparece en el sub del token. El repositorio usa sujetos inmutables (owner@id/repo@id: GET repos/<repo>/actions/oidc/customization/sub), que no cambian si se renombra el dueño o el repositorio."
   type        = string
-  default     = "karvaroz/carsystem-mesa-tbd"
+  default     = "karvaroz@72476418/carsystem-mesa-tbd@1480078606"
 }
 
 variable "rds_dias_respaldo" {

@@ -1,5 +1,5 @@
 variable "repo_github" {
-  description = "Repositorio de GitHub (owner/nombre) autorizado a asumir el rol."
+  description = "Repositorio de GitHub autorizado a asumir el rol, como aparece en el sub del token OIDC (owner@id/repo@id con sujetos inmutables)."
   type        = string
 }
 
