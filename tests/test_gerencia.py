@@ -267,6 +267,13 @@ def test_auditoria_muestra_contrasena_y_borrador_cambiados_por_fuera(cliente, cf
     assert _visibles(cliente, h, ultimo) == [("UPDATE", "solicitudes"), ("UPDATE", "usuarios")]
 
 
+def test_auditoria_muestra_un_rol_cambiado_junto_con_el_contador(cliente, cfg):
+    h = entrar(cliente, "gerente1")
+    ultimo = cliente.get("/api/auditoria?detalle=true", headers=h).json()[0]["id"]
+    conectar(cfg).execute("UPDATE usuarios SET rol = 'gerencia', intentos_fallidos = intentos_fallidos + 1 WHERE usuario = 'asesor1'")
+    assert _visibles(cliente, h, ultimo) == [("UPDATE", "usuarios")]
+
+
 def test_un_evento_no_esconde_cambios_de_otro_registro(cliente, cfg):
     h = entrar(cliente, "gerente1")
     ultimo = cliente.get("/api/auditoria?detalle=true", headers=h).json()[0]["id"]
@@ -346,6 +353,37 @@ def test_correo_ya_escrito_a_mano_y_cotizacion_vencida_no_se_reenvian(cliente, c
     monkeypatch.setattr(make, "enviar", lambda _cfg, tipo, d: salidas.append((tipo, d["solicitud_id"])) or True)
     seguimiento.ciclo(dataclasses.replace(cfg, make_webhook_url="https://example.com/hook"))
     assert [i for t, i in salidas if t == "respuesta"] == [c]
+
+
+def test_tras_escribir_a_mano_los_recordatorios_se_cuentan_desde_ahora(cliente, cfg, monkeypatch):
+    h = entrar(cliente, "asesor1")
+    monkeypatch.setattr(make, "enviar", lambda *a: False)
+    a, b = (cliente.post("/api/solicitudes", json=solicitud(correo=f"{n}@example.com")).json()["id"] for n in "ab")
+    conn = conectar(cfg)
+    conn.execute("UPDATE recordatorios SET programado_para = now() - interval '1 day'")
+    assert cliente.post(f"/api/solicitudes/{a}/correo-manual", headers=h).status_code == 200
+    salidas = []
+    monkeypatch.setattr(make, "enviar", lambda _cfg, tipo, d: salidas.append((tipo, d["solicitud_id"])) or True)
+    con_make = dataclasses.replace(cfg, make_webhook_url="https://example.com/hook")
+    seguimiento.ciclo(con_make)
+    seguimiento.ciclo(con_make)  # b salió en la pasada anterior: sus recordatorios tampoco están vencidos
+    assert salidas == [("respuesta", b)]
+
+
+def test_el_reenvio_vuelve_a_mirar_antes_de_cada_correo(cliente, cfg, monkeypatch):
+    h = entrar(cliente, "asesor1")
+    monkeypatch.setattr(make, "enviar", lambda *a: False)
+    ids = [cliente.post("/api/solicitudes", json=solicitud(correo=f"{n}@example.com")).json()["id"] for n in "ab"]
+    salidas = []
+
+    def enviar(_cfg, tipo, d):
+        salidas.append(d["solicitud_id"])
+        otra = next(i for i in ids if i != d["solicitud_id"])
+        cliente.post(f"/api/solicitudes/{otra}/correo-manual", headers=h)  # el asesor responde la otra en ese momento
+        return True
+    monkeypatch.setattr(make, "enviar", enviar)
+    seguimiento.ciclo(dataclasses.replace(cfg, make_webhook_url="https://example.com/hook"))
+    assert len(salidas) == 1
 
 
 def test_las_cerradas_no_muestran_el_contacto(cliente):

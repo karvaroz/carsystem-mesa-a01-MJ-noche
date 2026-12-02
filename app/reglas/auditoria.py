@@ -11,19 +11,26 @@ CAMPOS_INTERNOS = ["actualizado_en", "actualizado_por", "intentos_fallidos", "bl
 # evento de negocio Y sobre el mismo registro (o su cierre, conteo o usuario) es el detalle de esa acción. Un cambio en
 # otro registro se muestra aunque comparta transacción.
 # usuarios: el trigger quita hash_contrasena, así que una contraseña cambiada por fuera de la aplicación se ve como un
-# UPDATE sin diferencias. Por eso en esa tabla solo se ocultan los intentos fallidos de acceso (el contador sube).
+# UPDATE sin diferencias. En esa tabla solo se oculta el intento fallido de acceso: sube el contador y nada más cambia.
 # borrador_ia: la IA lo escribe una vez, sobre vacío; reemplazar un texto existente sí es un cambio.
+# Las comparaciones van con IN sobre subconsultas independientes: PostgreSQL las resuelve con una tabla hash, sin recorrer
+# la auditoría una vez por fila. COALESCE evita que un registro_id nulo vuelva nula (y oculte) la condición.
+_EVENTOS = f"SELECT creado_en, tabla, COALESCE(registro_id, '') FROM auditoria WHERE accion NOT IN {TECNICAS}"
 _VISIBLE = f"""(a.accion NOT IN {TECNICAS} OR (
-  NOT EXISTS (SELECT 1 FROM auditoria e WHERE e.creado_en = a.creado_en AND e.accion NOT IN {TECNICAS} AND (
-    (e.registro_id = a.registro_id AND (e.tabla = a.tabla OR (e.tabla = 'sesiones' AND a.tabla = 'usuarios')))
-    OR (e.tabla = 'solicitudes' AND a.tabla = 'cierres' AND a.despues ->> 'solicitud_id' = e.registro_id)
-    OR (e.tabla = 'existencias' AND a.tabla = 'conteos_inventario' AND a.despues ->> 'sku' = e.registro_id)))
+  (a.creado_en,
+   CASE a.tabla WHEN 'cierres' THEN 'solicitudes' WHEN 'conteos_inventario' THEN 'existencias' ELSE a.tabla END,
+   COALESCE(CASE a.tabla WHEN 'cierres' THEN a.despues ->> 'solicitud_id' WHEN 'conteos_inventario' THEN a.despues ->> 'sku'
+            ELSE a.registro_id END, ''))
+  NOT IN ({_EVENTOS} UNION ALL
+          SELECT creado_en, 'usuarios', COALESCE(registro_id, '') FROM auditoria WHERE accion = 'login' AND tabla = 'sesiones')
   AND (a.accion <> 'UPDATE' OR (
-    CASE WHEN a.tabla = 'usuarios' THEN NOT COALESCE((a.despues ->> 'intentos_fallidos')::int > (a.antes ->> 'intentos_fallidos')::int, false)
+    CASE WHEN a.tabla = 'usuarios' THEN NOT COALESCE(
+      (a.despues ->> 'intentos_fallidos')::int > (a.antes ->> 'intentos_fallidos')::int
+      AND a.despues - 'intentos_fallidos' = a.antes - 'intentos_fallidos', false)
     ELSE EXISTS (SELECT 1 FROM jsonb_each(a.despues) d WHERE d.value IS DISTINCT FROM a.antes -> d.key
       AND (d.key <> ALL(?::text[]) OR (d.key = 'borrador_ia' AND a.antes ->> 'borrador_ia' IS NOT NULL))) END
-    AND NOT EXISTS (SELECT 1 FROM auditoria n WHERE n.creado_en = a.creado_en AND n.accion = 'INSERT'
-                    AND n.tabla = a.tabla AND n.registro_id = a.registro_id)))))"""
+    AND (a.creado_en, a.tabla, COALESCE(a.registro_id, '')) NOT IN (
+      SELECT creado_en, tabla, COALESCE(registro_id, '') FROM auditoria WHERE accion = 'INSERT')))))"""
 
 
 def consultar(conn, limite: int, desde_id: int | None = None, accion: str | None = None, usuario: str | None = None,

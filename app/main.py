@@ -114,7 +114,8 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
     @app.exception_handler(psycopg.DataError)
     async def dato_imposible(request: Request, exc: psycopg.DataError):
         # Valores que pasan la forma pero la base no puede guardar (carácter nulo, número fuera de rango).
-        logging.getLogger("carsystem").warning("Dato rechazado por la base: %s", type(exc).__name__)
+        # Con ruta y traza: también llega aquí un error de una consulta propia (división por cero, conversión).
+        logging.getLogger("carsystem").error("Dato rechazado por la base en %s %s", request.method, request.url.path, exc_info=exc)
         return JSONResponse({"error": {"codigo": "VALIDACION", "mensaje": "Revise los datos enviados."}}, status_code=422)
 
     @app.exception_handler(Exception)

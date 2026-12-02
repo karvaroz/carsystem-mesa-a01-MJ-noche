@@ -35,6 +35,12 @@ def programar(conn, cfg, solicitud_id: int) -> int:
     return 2
 
 
+def reprogramar(conn, cfg, solicitud_id: int) -> None:
+    """El correo salió más tarde de lo previsto: los recordatorios se cuentan desde ahora, no todos juntos."""
+    conn.execute("UPDATE recordatorios SET programado_para = now() + make_interval(mins => ? * numero)"
+                 " WHERE solicitud_id = ? AND enviado_en IS NULL AND NOT cancelado", (cfg.seguimiento_minutos, solicitud_id))
+
+
 def enlace_baja(cfg, solicitud_id: int) -> str:
     return f"{cfg.app_url}/baja/?token={firmar(cfg, f'baja:{solicitud_id}')}"
 
@@ -90,8 +96,13 @@ def ciclo(cfg) -> dict:
             "SELECT solicitud_id AS id FROM solicitudes WHERE estado = 'precio_enviado' AND envio_pendiente"
             " AND vigencia_hasta > ?", (ahora(),)).fetchall()
         for p in pendientes:
+            # Pudo cerrarse o responderse a mano mientras se enviaban los anteriores.
+            if not conn.execute("SELECT 1 FROM solicitudes WHERE solicitud_id = ? AND estado = 'precio_enviado' AND envio_pendiente",
+                                (p["id"],)).fetchone():
+                continue
             if make.enviar(cfg, "respuesta", datos_respuesta(conn, p["id"], cfg=cfg)):
                 conn.execute("UPDATE solicitudes SET envio_pendiente = false WHERE solicitud_id = ?", (p["id"],))
+                reprogramar(conn, cfg, p["id"])
                 reintentos += 1
     finally:
         try:

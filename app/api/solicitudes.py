@@ -354,7 +354,7 @@ def confirmar(sid: int, request: Request, datos: Confirmar | None = None, conn=D
 
 
 @router.post("/solicitudes/{sid}/correo-manual")
-def correo_manual(sid: int, conn=Depends(obtener_conn), u=Depends(personal)):
+def correo_manual(sid: int, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg), u=Depends(personal)):
     """El asesor ya le escribió al cliente: el sistema no debe volver a enviarle la misma cotización."""
     with transaccion(conn, inmediata=True, usuario_id=u["id"]):
         s = _solicitud(conn, sid)
@@ -362,6 +362,7 @@ def correo_manual(sid: int, conn=Depends(obtener_conn), u=Depends(personal)):
             raise HTTPException(409, "Esta solicitud no tiene un correo pendiente.")
         conn.execute("UPDATE solicitudes SET envio_pendiente = false, actualizado_en = ?, actualizado_por = ? WHERE solicitud_id = ?",
                      (ahora(), u["id"], sid))
+        seguimiento.reprogramar(conn, cfg, sid)
         auditar(conn, u["id"], "correo_manual", "solicitudes", sid)
     return {"ok": True}
 

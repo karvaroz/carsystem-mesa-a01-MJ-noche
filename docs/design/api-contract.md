@@ -101,7 +101,7 @@ Rutas que cambian:
 | `POST /api/solicitudes/{id}/confirmar` | Acepta `total_esperado`: 409 si el precio cambió desde que el asesor lo vio. Devuelve `correo_enviado` |
 | `POST/PUT /api/reglas-precio` | 422 si el SKU no existe, falta el segmento o una oferta activa no tiene `vigente_hasta` |
 | `GET /api/rfm` | La recencia se cuenta hasta hoy (Bogotá). `correo` solo si el cliente autorizó seguimiento y no se dio de baja (Ley 1581) |
-| `GET /api/auditoria` | Filtros `accion`, `usuario`, `dia_desde`, `dia_hasta`. Por defecto, una fila por acción; `detalle=true` devuelve todas las filas. Un cambio hecho fuera de la aplicación siempre se muestra, también el de una contraseña |
+| `GET /api/auditoria` | Filtros `accion`, `usuario`, `dia_desde`, `dia_hasta`. Por defecto, una fila por acción; `detalle=true` devuelve todas las filas. Los cambios hechos fuera de la aplicación se muestran, también el de una contraseña. Excepción: uno disfrazado de intento fallido de acceso (sube solo el contador) se ve únicamente con `detalle=true` |
 | Contraseñas nuevas | Máximo 72 bytes (límite de bcrypt): más largas dan 422 en vez de 500 |
 | `correo` en `POST /api/solicitudes` | Ya no acepta separadores de URL ni de destinatarios (`? & % , ;`…) |
 | Reenvío automático y recordatorios | Una cotización vencida no se envía sola |
