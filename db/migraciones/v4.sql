@@ -114,7 +114,7 @@ CREATE OR REPLACE FUNCTION registrar_evento(p_usuario_id bigint, p_accion text, 
                                             p_antes jsonb, p_despues jsonb) RETURNS void
   LANGUAGE plpgsql SECURITY DEFINER SET search_path TO carsystem, pg_temp AS $$
 BEGIN
-  IF p_accion IS NULL OR upper(p_accion) IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE') OR char_length(p_accion) > 60 THEN
+  IF p_accion IS NULL OR upper(btrim(p_accion)) IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE') OR char_length(p_accion) > 60 THEN
     RAISE EXCEPTION 'acción de auditoría no permitida: %', p_accion USING ERRCODE = 'invalid_parameter_value';
   END IF;
   INSERT INTO auditoria (usuario_id, accion, tabla, registro_id, antes, despues)

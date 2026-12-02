@@ -291,3 +291,32 @@ def test_numero_de_whatsapp_no_queda_en_la_auditoria(api, cfg_agente):
     conn = conectar(cfg_agente)
     filas = conn.execute("SELECT coalesce(antes::text, '') || coalesce(despues::text, '') FROM auditoria").fetchall()
     assert filas and not any(WA_1 in f[0] for f in filas)
+
+
+def test_dos_numeros_a_la_vez_no_se_quitan_la_cotizacion(api, cfg_agente):
+    """Revisión R1: mientras el primero vincula su número, el segundo espera el bloqueo y luego ve el vínculo."""
+    import threading
+
+    from app.agente import servicio
+
+    cot = cotizacion(api)
+    a = conectar(cfg_agente)
+    a.execute("BEGIN")
+    a.execute("SELECT 1 FROM solicitudes WHERE codigo = ? FOR UPDATE", (cot["codigo"],))
+    a.execute("INSERT INTO conversaciones_whatsapp (solicitud_id, wa_id) VALUES (?, ?)", (cot["id"], WA_1))
+    resultado = {}
+    b = conectar(cfg_agente)
+    hilo = threading.Thread(target=lambda: resultado.update(servicio.entrada(b, cfg_agente, WA_2, "Beto", "wamid.r1", f"Hola {cot['codigo']}")))
+    hilo.start()
+    hilo.join(1)
+    assert hilo.is_alive()  # esperando el bloqueo
+    a.execute("COMMIT")
+    hilo.join(10)
+    assert resultado["modo"] == "respuesta_fija" and "otro número" in resultado["texto_fijo"]
+    assert conectar(cfg_agente).execute("SELECT wa_id FROM conversaciones_whatsapp WHERE solicitud_id = ?", (cot["id"],)).fetchone()[0] == WA_1
+
+
+def test_regla_con_vigencia_ya_terminada_es_422(api):
+    h = entrar(api, "gerente1")
+    r = api.post("/api/reglas-precio", headers=h, json={"tipo": "oferta", "sku": "FR-101", "porcentaje": 5, "vigente_hasta": "2020-01-01"})
+    assert r.status_code == 422

@@ -139,3 +139,13 @@ Cambios de esquema y de contrato de datos: requieren aprobación explícita (GOV
   - el consecutivo de clientes nuevos ya no se repite después de 99 (C101–C999).
 
 **Sin verificar:** si `session_replication_role` funciona en Supabase y RDS. Solo se usa al crear v3 en una base vacía y al restaurar.
+
+**Segunda revisión:**
+- **R1:** en el agente, el bloqueo de la cotización y la lectura del estado de la conversación van en sentencias separadas.
+  - Así, quien esperó el bloqueo lee el estado ya confirmado.
+  - El primer vínculo de un número es condicional (`WHERE wa_id IS NULL`).
+  - La prueba `test_dos_numeros_a_la_vez_no_se_quitan_la_cotizacion` lo cubre.
+- **R2:** v4 se corrigió en su lugar porque ninguna base ha aplicado la primera versión: ni Supabase (T-V3-08 sin hacer) ni RDS. Las bases locales de prueba que la aplicaron se eliminaron. Desde aquí, cualquier cambio va en una migración v5.
+- **N3:** los mensajes de los triggers se reconocen por su inicio exacto y solo si no hay `constraint_name`.
+- **N4:** una vigencia final anterior a la inicial, o ya terminada, responde 422.
+- **N6:** `registrar_evento` compara con `upper(btrim(...))`.

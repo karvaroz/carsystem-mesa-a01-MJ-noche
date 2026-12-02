@@ -96,12 +96,13 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
     async def regla_de_la_base(request: Request, exc: psycopg.errors.CheckViolation):
         # Reglas que v3 hace cumplir en la base (precio mínimo, saldo, reloj, autorización de seguimiento).
         # Los mensajes de sus triggers están escritos para personas; los de restricciones CHECK no, y no se exponen.
-        texto = (exc.diag.message_primary or "").lower()
-        if "precio" in texto:
+        # Solo los RAISE de los triggers (sin constraint_name) se reconocen, por el inicio exacto de su mensaje.
+        texto = "" if exc.diag.constraint_name else (exc.diag.message_primary or "")
+        if texto.startswith("precio de "):  # fn_precio_no_bajo_costo
             mensaje = "El precio queda por debajo del mínimo permitido."
-        elif "saldo" in texto:
+        elif texto.startswith("saldo insuficiente"):  # fn_saldo_no_negativo
             mensaje = "No hay existencias suficientes."
-        elif "seguimiento" in texto:
+        elif "no autorizó el seguimiento" in texto or "se dio de baja del seguimiento" in texto:  # fn_recordatorio_autorizado
             mensaje = "El cliente no autorizó el seguimiento o se dio de baja."
         else:
             mensaje = "Los datos no cumplen una regla del negocio."

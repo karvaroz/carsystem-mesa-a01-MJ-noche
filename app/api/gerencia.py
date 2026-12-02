@@ -64,6 +64,14 @@ class Regla(Estricto):
     activo: bool = True
 
 
+def _vigencia_valida(datos) -> None:
+    """hasta ≥ desde (o ≥ hoy si no hay desde): v3 exige vigente_hasta > vigente_desde."""
+    from datetime import datetime, timezone
+    desde = datos.vigente_desde or datetime.now(timezone.utc).date().isoformat()
+    if datos.vigente_hasta and datos.vigente_hasta < desde:
+        raise HTTPException(422, "La fecha final de la vigencia es anterior a la inicial (o ya pasó).")
+
+
 def _fin_exclusivo(dia: str | None) -> str | None:
     """'Hasta el 31' incluye todo el 31: se guarda el instante 1 a las 00:00 UTC (v3 exige vigente_hasta > vigente_desde)."""
     if not dia:
@@ -86,6 +94,7 @@ def reglas(conn=Depends(obtener_conn), u=Depends(gerencia)):
 def crear_regla(datos: Regla, conn=Depends(obtener_conn), u=Depends(gerencia)):
     if datos.tipo == "segmento" and not datos.segmento:
         raise HTTPException(422, "Una regla de segmento necesita el segmento.")
+    _vigencia_valida(datos)
     t = ahora()
     with transaccion(conn, usuario_id=u["id"]):
         cur = conn.execute(
@@ -100,6 +109,7 @@ def crear_regla(datos: Regla, conn=Depends(obtener_conn), u=Depends(gerencia)):
 
 @router.put("/reglas-precio/{rid}")
 def editar_regla(rid: int, datos: Regla, conn=Depends(obtener_conn), u=Depends(gerencia)):
+    _vigencia_valida(datos)
     with transaccion(conn, usuario_id=u["id"]):
         # El margen mínimo no se edita desde esta pantalla (lo fija MARGEN_MINIMO_PCT al preparar la base).
         antes = conn.execute("SELECT * FROM reglas_precio WHERE regla_id = ? AND tipo <> 'margen_minimo'", (rid,)).fetchone()

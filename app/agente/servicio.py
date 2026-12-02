@@ -81,12 +81,16 @@ def _primer_nombre(nombre: str) -> str:
 def _solicitud(conn, codigo: str, bloquear: bool = False):
     if not codigos.FORMATO.match(codigo or ""):
         raise Rechazo("Código de cotización inválido.")
+    if bloquear:
+        # Primero el bloqueo y después la lectura, en sentencias separadas: así, quien esperó el bloqueo lee el estado
+        # de la conversación ya confirmado por el otro (con FOR UPDATE en la misma consulta leería la foto de antes).
+        conn.execute("SELECT 1 FROM solicitudes WHERE codigo = ? FOR UPDATE", (codigo,))
     s = conn.execute(
         "SELECT s.*, s.solicitud_id AS id, w.wa_id, COALESCE(w.estado, 'sin_whatsapp') AS estado_conversacion, w.vendedor_id, w.compra_solicitada_en, w.vendedor_avisado_en, w.resumen_ia, w.objeciones_ia, w.cambios_chat, w.montos_oficiales, w.pct_oficiales,"
         " c.nombre AS cliente_nombre, c.correo AS cliente_correo, c.segmento, v.nombre AS vendedor_nombre,"
         " v.correo AS vendedor_correo FROM solicitudes s JOIN clientes c ON c.cliente_id = s.cliente_id"
         " LEFT JOIN conversaciones_whatsapp w ON w.solicitud_id = s.solicitud_id"
-        " LEFT JOIN vendedores v ON v.vendedor_id = w.vendedor_id WHERE s.codigo = ?" + (" FOR UPDATE OF s" if bloquear else ""),
+        " LEFT JOIN vendedores v ON v.vendedor_id = w.vendedor_id WHERE s.codigo = ?",
         (codigo,)).fetchone()
     if s is None or not s["wa_id"]:
         raise Rechazo("La cotización no existe o no está vinculada a este chat.")
@@ -289,15 +293,22 @@ def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, t
     codigo = codigos.buscar(texto)
     with transaccion(conn):
         if codigo:
+            conn.execute("SELECT 1 FROM solicitudes WHERE codigo = ? FOR UPDATE", (codigo,))  # bloqueo, luego lectura
             s = conn.execute("SELECT s.solicitud_id AS id, w.wa_id FROM solicitudes s LEFT JOIN conversaciones_whatsapp w"
-                             " ON w.solicitud_id = s.solicitud_id WHERE s.codigo = ? FOR UPDATE OF s", (codigo,)).fetchone()
+                             " ON w.solicitud_id = s.solicitud_id WHERE s.codigo = ?", (codigo,)).fetchone()
             if s is None:
                 return _respuesta_fija(f"No encontramos la cotización {codigo}. Revisa el código o arma una nueva en {catalogo}")
             if s["wa_id"] and s["wa_id"] != wa_id:
                 return _respuesta_fija("Esa cotización ya está vinculada a otro número de WhatsApp. Si es tuya, arma una nueva en "
                                        f"{catalogo}")
-            if not s["wa_id"]:  # se vincula una sola vez
-                _conversacion(conn, s["id"], wa_id=wa_id)
+            if not s["wa_id"]:  # se vincula una sola vez, aunque dos números lleguen a la vez
+                vinculo = conn.execute(
+                    "INSERT INTO conversaciones_whatsapp (solicitud_id, wa_id) VALUES (?, ?) ON CONFLICT (solicitud_id)"
+                    " DO UPDATE SET wa_id = EXCLUDED.wa_id, actualizado_en = now() WHERE conversaciones_whatsapp.wa_id IS NULL"
+                    " RETURNING wa_id", (s["id"], wa_id)).fetchone()
+                if vinculo is None:
+                    return _respuesta_fija("Esa cotización ya está vinculada a otro número de WhatsApp. Si es tuya, arma una nueva en "
+                                           f"{catalogo}")
             sid = s["id"]
         else:
             s = conn.execute("SELECT solicitud_id AS id FROM conversaciones_whatsapp WHERE wa_id = ? ORDER BY solicitud_id DESC LIMIT 1",
