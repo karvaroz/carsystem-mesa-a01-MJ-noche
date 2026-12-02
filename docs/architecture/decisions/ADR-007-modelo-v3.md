@@ -81,3 +81,34 @@
 | T-V3-09 | Carga de v3 + v4 en la RDS de ADR-006 | Aprobación aparte, cuando exista la RDS |
 
 Cambios de esquema y de contrato de datos: requieren aprobación explícita (GOV-AUTH-008). No se elimina nada de v3.
+
+## Implementación (2026-12-01, rama feat/app-sobre-v3)
+
+- **Archivos:**
+  - `db/v3/schema.sql`, `datos.sql` y `permisos.sql` son la exportación de Supabase. Los datos van como INSERT y los permisos se leyeron aparte, porque `pg_dump --no-privileges` no los incluye.
+  - `db/migraciones/v4.sql` es la migración aditiva.
+  - `app/db/conexion.py:preparar_base` crea v3 en una base vacía y aplica v4. Lo usan `python -m app.db.cargar` (dueño de las tablas, `DATABASE_URL_ADMIN`) y las pruebas.
+  - `app/db/schema.sql`, el modelo anterior, se elimina.
+- **Arranque:** la API ya no crea ni migra tablas al arrancar. Solo comprueba que la base esté en la versión 4.
+- **Pruebas:** toda la suite corre como `carsystem_api`, con los permisos de v3 + v4, sobre una copia por prueba de una base plantilla.
+- **Permisos nuevos en v4:**
+  - `INSERT` en `auditoria`, para los eventos sin fila;
+  - `DELETE` en `solicitud_items`, porque el agente quita productos del carrito;
+  - `SELECT, INSERT, UPDATE` en las tablas nuevas.
+- **Auditoría:** se conservan las dos.
+  - Los triggers de v3 registran los cambios de fila, con el usuario tomado de `SET LOCAL carsystem.usuario_id`.
+  - La API sigue registrando el evento de negocio (`cierre_ganada`, `cambiar_precio`, …), que las pruebas y el tablero de gerencia usan.
+  - Esto reemplaza la idea inicial de no auditar dos veces.
+- **Contrato de la API sin cambios** (prueba `tests/test_contrato.py`):
+  - `boolean` llega como 0/1;
+  - las fechas llegan como texto ISO UTC;
+  - `id` es un alias de `*_id`;
+  - `producto` es un alias de `nombre`;
+  - las vigencias de las reglas llegan como `AAAA-MM-DD`;
+  - la regla `margen_minimo` no aparece en la pantalla de precios.
+- **Errores:**
+  - las reglas de la base (`check_violation`) responden 409;
+  - un total que no cabe en `integer` responde 422 (P-1 a).
+- **Diferencia de datos que debe decidir el dueño:** v3 marca FI-601 (Renault Logan, Sandero, Duster) con `requiere_asesor = true`. El `compatibilidades.csv` de la app lo tenía en `false`.
+  - Con v3, esas solicitudes van a la bandeja en lugar de recibir precio automático.
+  - Las pruebas del agente fijan `false` como precondición.

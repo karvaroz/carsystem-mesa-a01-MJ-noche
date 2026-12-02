@@ -10,7 +10,7 @@
 - `PRAGMA foreign_keys = ON` en cada conexión; `PRAGMA journal_mode = WAL`.
 - Campos de auditoría en las tablas que se editan: `creado_en`, `actualizado_en`, `actualizado_por` (FK a `usuarios`). El historial completo va en `auditoria`.
 - Solo la API abre el archivo (R2-05). Todas las consultas son parametrizadas (SEC-03).
-- **Migración:** `schema.sql` se aplica en el primer arranque si la base no existe, y la carga de CSV corre una sola vez (tabla `meta` con `version_esquema` y `csv_cargados`). **Vuelta atrás:** restaurar el último respaldo (T-17); en el MVP no hay migraciones incrementales.
+- **Migración:** desde ADR-007 la base es el modelo carsystem v3 (`db/v3/`) más migraciones aditivas (`db/migraciones/`), aplicadas por `python -m app.db.cargar` con el dueño de las tablas. Este documento describe el modelo anterior; las tablas reales están en `db/v3/schema.sql`.
 - **Retención:** los datos son ficticios [H: PDF p. 4]. Tras la calificación se retira la publicación y se revocan las claves (SEC-14). El plazo de retención para datos reales queda como **[DD-08]**.
 
 ## Tablas

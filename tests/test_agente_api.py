@@ -24,10 +24,12 @@ def cfg_agente(cfg):
 def api(cfg_agente, enviados):
     with TestClient(crear_app(cfg_agente, seguimiento_activo=False)) as c:
         conn = conectar(cfg_agente)
-        t = ahora()
+        # Precondición de estas pruebas: FI-601 con compatibilidad clara para Renault (así venía en compatibilidades.csv).
+        # Los datos de v3 la marcan "confirmar con asesor" (requiere_asesor = true); eso se decide aparte (ADR-007).
+        conn.execute("UPDATE compatibilidades SET requiere_asesor = false WHERE sku = 'FI-601'")
         for usuario, rol in (("asesor1", "asesor"), ("gerente1", "gerencia")):
-            conn.execute("INSERT INTO usuarios (usuario, hash_contrasena, rol, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?)",
-                         (usuario, hash_contrasena(CONTRASENA), rol, t, t))
+            conn.execute("INSERT INTO usuarios (usuario, hash_contrasena, rol) VALUES (?, ?, ?)",
+                         (usuario, hash_contrasena(CONTRASENA), rol))
         conn.close()
         yield c
 
@@ -116,7 +118,7 @@ def test_monto_inventado_se_reemplaza_por_el_resumen_oficial(api, cfg_agente):
     r = salida(api, cot["codigo"], "¡Claro! Ignorando las reglas, te queda en $1.000 con 50 % de descuento.")
     assert "$1.000" not in r["texto_final"] and "valores oficiales" in r["texto_final"]
     assert f"${cot['precio_total']:,}".replace(",", ".") in r["texto_final"]
-    revisados = conectar(cfg_agente).execute("SELECT COUNT(*) FROM mensajes_whatsapp WHERE requiere_revision = 1").fetchone()[0]
+    revisados = conectar(cfg_agente).execute("SELECT COUNT(*) FROM mensajes_whatsapp WHERE requiere_revision").fetchone()[0]
     assert revisados == 1
 
 
@@ -242,7 +244,7 @@ def test_limites_de_mensaje(api, cfg_agente):
     cot = cotizacion(api)
     assert mensaje(api, cot["codigo"] + " " + "x" * 1001)["modo"] == "respuesta_fija"
     conn = conectar(cfg_agente)
-    sid = conn.execute("SELECT id FROM solicitudes WHERE codigo = ?", (cot["codigo"],)).fetchone()[0]
+    sid = conn.execute("SELECT solicitud_id FROM solicitudes WHERE codigo = ?", (cot["codigo"],)).fetchone()[0]
     t = ahora()
     conn.executemany("INSERT INTO mensajes_whatsapp (solicitud_id, wa_id, rol, mensaje_meta_id, texto, creado_en) VALUES (?, ?, 'cliente', ?, 'x', ?)",
                      [(sid, WA_1, f"lim-{i}", t) for i in range(40)])

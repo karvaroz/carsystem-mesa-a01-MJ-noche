@@ -133,7 +133,7 @@ gerencia = requiere_rol("gerencia")
 
 @gestion.get("/vendedores")
 def vendedores(conn=Depends(obtener_conn), u=Depends(gerencia)):
-    return filas(conn.execute("SELECT id, nombre, correo, activo, ultima_asignacion FROM vendedores ORDER BY id").fetchall())
+    return filas(conn.execute("SELECT vendedor_id AS id, nombre, correo, activo, ultima_asignacion FROM vendedores ORDER BY vendedor_id").fetchall())
 
 
 class CambioVendedor(BaseModel):
@@ -144,8 +144,8 @@ class CambioVendedor(BaseModel):
 @gestion.patch("/vendedores/{vid}")
 def cambiar_vendedor(vid: int, datos: CambioVendedor, conn=Depends(obtener_conn), u=Depends(gerencia)):
     """Un vendedor inactivo (p. ej. ocupado) deja de recibir compras; todas van a los demás."""
-    with transaccion(conn):
-        if conn.execute("UPDATE vendedores SET activo = ? WHERE id = ? RETURNING id", (int(datos.activo), vid)).fetchone() is None:
+    with transaccion(conn, usuario_id=u["id"]):
+        if conn.execute("UPDATE vendedores SET activo = ? WHERE vendedor_id = ? RETURNING vendedor_id", (datos.activo, vid)).fetchone() is None:
             raise HTTPException(404, "Vendedor no encontrado.")
         auditar(conn, u["id"], "cambiar_vendedor", "vendedores", vid, None, {"activo": datos.activo})
     return {"id": vid, "activo": datos.activo}
@@ -158,13 +158,13 @@ class Reasignacion(BaseModel):
 
 @gestion.patch("/solicitudes/{sid}/vendedor")
 def reasignar(sid: int, datos: Reasignacion, conn=Depends(obtener_conn), u=Depends(gerencia)):
-    with transaccion(conn):
-        antes = conn.execute("SELECT vendedor_id FROM solicitudes WHERE id = ? FOR UPDATE", (sid,)).fetchone()
+    with transaccion(conn, usuario_id=u["id"]):
+        antes = conn.execute("SELECT vendedor_id FROM solicitudes WHERE solicitud_id = ? FOR UPDATE", (sid,)).fetchone()
         if antes is None:
             raise HTTPException(404, "Solicitud no encontrada.")
-        if not conn.execute("SELECT 1 FROM vendedores WHERE id = ?", (datos.vendedor_id,)).fetchone():
+        if not conn.execute("SELECT 1 FROM vendedores WHERE vendedor_id = ?", (datos.vendedor_id,)).fetchone():
             raise HTTPException(422, "Vendedor no encontrado.")
-        conn.execute("UPDATE solicitudes SET vendedor_id = ?, actualizado_en = ?, actualizado_por = ? WHERE id = ?",
+        conn.execute("UPDATE solicitudes SET vendedor_id = ?, actualizado_en = ?, actualizado_por = ? WHERE solicitud_id = ?",
                      (datos.vendedor_id, ahora(), u["id"], sid))
         auditar(conn, u["id"], "reasignar_vendedor", "solicitudes", sid, {"vendedor_id": antes["vendedor_id"]},
                 {"vendedor_id": datos.vendedor_id})

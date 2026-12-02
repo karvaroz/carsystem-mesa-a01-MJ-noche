@@ -64,12 +64,12 @@ def usar_enlace(conn, cfg, token: str, contrasena: str) -> dict | None:
     """Fija la contraseña si el token es válido. Devuelve el usuario o None (token inválido, vencido o usado)."""
     fila = conn.execute(
         "SELECT r.usuario_id, r.expira_en, r.usado_en, u.usuario, u.correo, u.activo FROM restablecimientos r"
-        " JOIN usuarios u ON u.id = r.usuario_id WHERE r.token_hash = ?", (_hash(token),)).fetchone()
+        " JOIN usuarios u ON u.usuario_id = r.usuario_id WHERE r.token_hash = ?", (_hash(token),)).fetchone()
     if fila is None or fila["usado_en"] or not fila["activo"] or fila["expira_en"] <= ahora():
         return None
     t = ahora()
-    conn.execute("UPDATE usuarios SET hash_contrasena = ?, intentos_fallidos = 0, bloqueado_hasta = NULL, actualizado_en = ? WHERE id = ?",
-                 (hash_contrasena(contrasena), t, fila["usuario_id"]))
+    conn.execute("UPDATE usuarios SET hash_contrasena = ?, intentos_fallidos = 0, bloqueado_hasta = NULL WHERE usuario_id = ?",
+                 (hash_contrasena(contrasena), fila["usuario_id"]))
     conn.execute("UPDATE restablecimientos SET usado_en = ? WHERE token_hash = ?", (t, _hash(token)))
     conn.execute("DELETE FROM sesiones WHERE usuario_id = ?", (fila["usuario_id"],))
     auditar(conn, fila["usuario_id"], "restablecer_contrasena", "usuarios", fila["usuario_id"])

@@ -68,13 +68,13 @@ def test_sr07_kpi_sin_datos_personales(cliente):
 
 def test_sr09_auditoria_es_solo_insercion(cliente, cfg):
     conn = conectar(cfg)
-    conn.execute("INSERT INTO auditoria (accion, tabla, creado_en) VALUES ('x', 'y', 'z')")
+    conn.execute("INSERT INTO auditoria (accion, tabla) VALUES ('x', 'y')")
     for sql in ("UPDATE auditoria SET accion = 'otra'", "DELETE FROM auditoria"):
         try:
             conn.execute(sql)
             raise AssertionError("la auditoría no debe admitir " + sql)
         except Exception as e:
-            assert "solo inserción" in str(e)
+            assert "solo inserción" in str(e) or "permission denied" in str(e)  # trigger de v3 o permisos de la API
 
 
 def test_sr10_limite_de_solicitudes(cliente, cfg):
@@ -106,7 +106,7 @@ def test_sr14_baja_cancela_recordatorios(cliente, cfg):
     assert conn.execute("SELECT COUNT(*) FROM recordatorios WHERE solicitud_id = ?", (s["id"],)).fetchone()[0] == 2
     assert cliente.post("/api/seguimiento/baja", json={"token": "baja:1.falsa"}).status_code == 400
     assert cliente.post("/api/seguimiento/baja", json={"token": firmar(cfg, f"baja:{s['id']}")}).status_code == 200
-    assert conn.execute("SELECT COUNT(*) FROM recordatorios WHERE solicitud_id = ? AND cancelado = 0", (s["id"],)).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM recordatorios WHERE solicitud_id = ? AND NOT cancelado", (s["id"],)).fetchone()[0] == 0
 
 
 def test_sin_autorizacion_no_hay_recordatorios(cliente, cfg):

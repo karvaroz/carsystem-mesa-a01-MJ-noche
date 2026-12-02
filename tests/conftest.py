@@ -4,11 +4,12 @@ import uuid
 
 import psycopg
 import pytest
-from psycopg import sql
+from psycopg import conninfo, sql
 from fastapi.testclient import TestClient
 
 from app.auth.seguridad import hash_contrasena
 from app.config import cargar_config
+from app.db.cargar import cargar
 from app.db.conexion import ahora, conectar
 from app.integraciones import make
 from app.main import crear_app
@@ -19,19 +20,42 @@ CONTRASENA = "contrasena-segura-1"
 # PostgreSQL local de pruebas, nunca la base desplegada (ADR-005):
 #   docker compose --profile pruebas up -d postgres-pruebas
 URL_PRUEBAS = os.environ.get("TEST_DATABASE_URL", "postgresql://postgres:pruebas@127.0.0.1:54333/carsystem_pruebas")
+PLANTILLA = "carsystem_plantilla_v3"
+
+
+def _url_base(nombre: str) -> str:
+    return conninfo.make_conninfo(URL_PRUEBAS, dbname=nombre)
+
+
+@pytest.fixture(scope="session")
+def plantilla():
+    """Una base con v3 + migraciones + datos de la aplicación, preparada una vez por sesión de pruebas.
+    Cada prueba recibe una copia propia (CREATE DATABASE … TEMPLATE), como el archivo temporal de SQLite."""
+    with psycopg.connect(URL_PRUEBAS, autocommit=True) as admin:
+        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(PLANTILLA)))
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(PLANTILLA)))
+    base = dataclasses.replace(cargar_config(), database_url=_url_base(PLANTILLA), database_url_admin="", db_schema="carsystem")
+    cargar(base)
+    # La API corre con el rol de v3, no con el dueño (ADR-007): así las pruebas también verifican sus permisos.
+    with psycopg.connect(URL_PRUEBAS, autocommit=True) as admin:
+        admin.execute("ALTER ROLE carsystem_api WITH LOGIN PASSWORD 'pruebas_api'")
+    yield PLANTILLA
 
 
 @pytest.fixture
-def cfg(monkeypatch):
+def cfg(monkeypatch, plantilla):
     for var in ("GEMINI_API_KEY", "MAKE_WEBHOOK_URL", "KPI_TOKEN", "ROAS_UMBRAL"):
         monkeypatch.setenv(var, "")
     base = cargar_config()
-    esquema = f"prueba_{uuid.uuid4().hex[:12]}"  # una base vacía por prueba, como el archivo temporal de SQLite
-    yield dataclasses.replace(base, database_url=URL_PRUEBAS, db_schema=esquema,
+    nombre = f"prueba_{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(URL_PRUEBAS, autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(sql.Identifier(nombre), sql.Identifier(plantilla)))
+    api = conninfo.make_conninfo(_url_base(nombre), user="carsystem_api", password="pruebas_api")
+    yield dataclasses.replace(base, database_url=api, database_url_admin=_url_base(nombre), db_schema="carsystem",
                               make_webhook_url="http://make.invalid/hook", gemini_api_key="", kpi_token="",
                               roas_umbral=None, https=False)
-    with psycopg.connect(URL_PRUEBAS, autocommit=True) as conn:
-        conn.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(esquema)))
+    with psycopg.connect(URL_PRUEBAS, autocommit=True) as admin:
+        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(nombre)))
 
 
 @pytest.fixture
@@ -54,8 +78,8 @@ def cliente(cfg, enviados):
         conn = conectar(cfg)
         t = ahora()
         for usuario, rol in (("asesor1", "asesor"), ("gerente1", "gerencia")):
-            conn.execute("INSERT INTO usuarios (usuario, hash_contrasena, rol, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?)",
-                         (usuario, hash_contrasena(CONTRASENA), rol, t, t))
+            conn.execute("INSERT INTO usuarios (usuario, hash_contrasena, rol) VALUES (?, ?, ?)",
+                         (usuario, hash_contrasena(CONTRASENA), rol))
         conn.close()
         yield c
 

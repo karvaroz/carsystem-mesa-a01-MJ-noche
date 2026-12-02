@@ -1,86 +1,90 @@
-"""Respaldo y restauración de la base PostgreSQL (SEC-07, SR-13, ADR-005).
+"""Respaldo y restauración de la base carsystem v3 (SEC-07, SR-13, ADR-007).
 
-No necesita pg_dump: exporta cada tabla del esquema a un archivo JSON con Python.
+No necesita pg_dump: exporta cada tabla a JSON con el propio PostgreSQL (row_to_json) y restaura con
+json_populate_recordset, que convierte cada valor a su tipo (boolean, timestamptz, jsonb…).
 
-  python -m scripts.respaldo                              crea respaldos/carsystem-AAAAMMDD-HHMMSS.json
-  python -m scripts.respaldo --restaurar F --esquema E    restaura F en el esquema E (vacío o inexistente)
-  python -m scripts.respaldo --restaurar F --reemplazar   borra el esquema configurado y restaura F (detenga la app)
-  python -m scripts.respaldo --probar                     respalda, restaura en un esquema temporal y compara conteos
+  python -m scripts.respaldo                       crea respaldos/carsystem-AAAAMMDD-HHMMSS.json
+  python -m scripts.respaldo --restaurar F --destino URL
+                                                   restaura F en la base de URL, que no debe tener el esquema carsystem
+  python -m scripts.respaldo --probar              respalda, restaura en una base temporal y compara conteos
+                                                   (requiere permiso CREATEDB; en Supabase no se puede)
 """
 import argparse
-import dataclasses
 import json
-import re
 import sys
 import uuid
 from datetime import datetime
 from pathlib import Path
 
-from psycopg import sql
+import psycopg
+from psycopg import conninfo, sql
 
 from app.config import RAIZ, Config, cargar_config
-from app.db.conexion import SCHEMA, conectar, crear_esquema, transaccion
+from app.db.conexion import ESQUEMA, conectar, preparar_base, version_esquema
 
-# Orden de creación del esquema = orden válido para insertar respetando las llaves foráneas.
-TABLAS = re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", SCHEMA.read_text(encoding="utf-8"))
+
+def _tablas(conn) -> list[str]:
+    return [r[0] for r in conn.execute(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = ? AND table_type = 'BASE TABLE'"
+        " ORDER BY table_name", (ESQUEMA,)).fetchall()]
 
 
 def respaldar(cfg: Config, destino_dir: Path) -> Path:
     destino_dir.mkdir(exist_ok=True)
     destino = destino_dir / f"carsystem-{datetime.now():%Y%m%d-%H%M%S}.json"
-    conn = conectar(cfg)
+    conn = conectar(cfg, cfg.database_url_admin or cfg.database_url)
     try:
         # Una sola transacción REPEATABLE READ: copia consistente aunque la aplicación esté escribiendo.
         conn.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        datos = {t: [dict(r) for r in conn.execute(f"SELECT * FROM {t}").fetchall()] for t in TABLAS}  # nombres fijos
+        datos = {"version_esquema": version_esquema(conn), "tablas": {}}
+        for t in _tablas(conn):
+            filas = conn.execute(sql.SQL("SELECT COALESCE(json_agg(row_to_json(x)), '[]')::text FROM {} x")
+                                 .format(sql.Identifier(t))).fetchone()[0]
+            datos["tablas"][t] = json.loads(filas)
         conn.execute("COMMIT")
     finally:
         conn.close()
-    destino.write_text(json.dumps({"tablas": datos}, ensure_ascii=False), encoding="utf-8")
+    destino.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
     return destino
 
 
-def _esquema_con_datos(cfg: Config) -> bool:
-    conn = conectar(cfg)
+def restaurar(respaldo: Path, cfg: Config, url_destino: str) -> None:
+    """Restaura en una base sin el esquema carsystem. Todo en una transacción: si falla, no queda nada a medias."""
+    datos = json.loads(respaldo.read_text(encoding="utf-8"))
+    conn = conectar(cfg, url_destino)
     try:
-        existe = conn.execute("SELECT 1 FROM pg_tables WHERE schemaname = ? AND tablename = 'meta'", (cfg.db_schema,)).fetchone()
-        return bool(existe and conn.execute("SELECT 1 FROM meta LIMIT 1").fetchone())
-    finally:
-        conn.close()
-
-
-def restaurar(respaldo: Path, cfg: Config, reemplazar: bool = False) -> None:
-    datos = json.loads(respaldo.read_text(encoding="utf-8"))["tablas"]
-    conn = conectar(cfg)
-    try:
-        if not reemplazar and _esquema_con_datos(cfg):
-            raise SystemExit(f"El esquema {cfg.db_schema} ya tiene datos: use --esquema con uno nuevo o --reemplazar.")
-        # Todo en una transacción (el DDL de PostgreSQL es transaccional): si algo falla, el esquema anterior queda intacto.
-        with transaccion(conn):
-            if reemplazar:
-                conn.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(cfg.db_schema)))
-            crear_esquema(conn, cfg.db_schema)
-            conn.execute(sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(cfg.db_schema)))
-            conn.execute("DELETE FROM meta")  # crear_esquema ya anotó la versión; el respaldo trae la suya
-            for tabla in TABLAS:
-                filas = datos.get(tabla, [])
+        if version_esquema(conn):
+            raise SystemExit("La base destino ya tiene el esquema carsystem: restaure en una base vacía.")
+        with conn._conn.transaction():
+            preparar_base(conn, con_datos=False)
+            conn.execute("DELETE FROM meta")  # el respaldo trae los suyos
+            conn.execute("SET LOCAL session_replication_role = replica")  # sin triggers de auditoría ni orden de llaves
+            for tabla, filas in datos["tablas"].items():
                 if not filas:
                     continue
-                columnas = list(filas[0])
-                conn.executemany(
-                    f"INSERT INTO {tabla} ({', '.join(columnas)}) OVERRIDING SYSTEM VALUE"
-                    f" VALUES ({', '.join('?' for _ in columnas)})",
-                    [[f[c] for c in columnas] for f in filas])
-                if "id" in columnas:  # la identidad sigue desde el mayor id restaurado
-                    conn.execute(f"SELECT setval(pg_get_serial_sequence('{tabla}', 'id'), (SELECT MAX(id) FROM {tabla}))")
+                columnas = [r[0] for r in conn.execute(
+                    "SELECT column_name FROM information_schema.columns WHERE table_schema = ? AND table_name = ?"
+                    " AND is_generated = 'NEVER' ORDER BY ordinal_position", (ESQUEMA, tabla)).fetchall()]
+                lista = sql.SQL(", ").join(map(sql.Identifier, columnas))
+                conn.execute(sql.SQL("INSERT INTO {t} ({c}) OVERRIDING SYSTEM VALUE SELECT {c} FROM json_populate_recordset(null::{t}, {j}::json)")
+                             .format(t=sql.Identifier(tabla), c=lista, j=sql.Literal(json.dumps(filas))))
+            # Las identidades siguen desde el mayor valor restaurado.
+            for r in conn.execute(
+                    "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = ? AND is_identity = 'YES'",
+                    (ESQUEMA,)).fetchall():
+                tabla, columna = r[0], r[1]
+                conn.execute(sql.SQL("SELECT setval(pg_get_serial_sequence({q}, {c}), GREATEST((SELECT MAX({col}) FROM {t}), 1),"
+                                     " (SELECT MAX({col}) FROM {t}) IS NOT NULL)")
+                             .format(q=sql.Literal(f"{ESQUEMA}.{tabla}"), c=sql.Literal(columna), col=sql.Identifier(columna),
+                                     t=sql.Identifier(tabla)))
     finally:
         conn.close()
 
 
-def conteos(cfg: Config) -> dict:
-    conn = conectar(cfg)
+def conteos(cfg: Config, url: str | None = None) -> dict:
+    conn = conectar(cfg, url)
     try:
-        return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in TABLAS}
+        return {t: conn.execute(sql.SQL("SELECT COUNT(*) FROM {}").format(sql.Identifier(t))).fetchone()[0] for t in _tablas(conn)}
     finally:
         conn.close()
 
@@ -88,28 +92,31 @@ def conteos(cfg: Config) -> dict:
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--restaurar", type=Path)
-    p.add_argument("--esquema")
-    p.add_argument("--reemplazar", action="store_true")
+    p.add_argument("--destino", help="URL de una base sin el esquema carsystem")
     p.add_argument("--probar", action="store_true")
     a = p.parse_args()
     cfg = cargar_config()
     if a.restaurar:
-        destino = dataclasses.replace(cfg, db_schema=a.esquema) if a.esquema else cfg
-        restaurar(a.restaurar, destino, reemplazar=a.reemplazar)
-        print(f"Restaurado {a.restaurar} → esquema {destino.db_schema}")
+        if not a.destino:
+            raise SystemExit("Indique --destino con la URL de la base donde restaurar.")
+        restaurar(a.restaurar, cfg, a.destino)
+        print(f"Restaurado {a.restaurar}")
         return 0
     copia = respaldar(cfg, RAIZ / "respaldos")
     print(f"Respaldo creado: {copia}")
     if a.probar:
-        prueba = dataclasses.replace(cfg, db_schema=f"respaldo_prueba_{uuid.uuid4().hex[:8]}")
+        admin_url = cfg.database_url_admin or cfg.database_url
+        nombre = f"respaldo_prueba_{uuid.uuid4().hex[:8]}"
+        with psycopg.connect(admin_url, autocommit=True) as c:
+            c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(nombre)))
         try:
-            restaurar(copia, prueba)
-            iguales = conteos(prueba) == conteos(cfg)
-            print("Prueba de restauración:", "OK, mismos conteos" if iguales else "ERROR, conteos distintos", conteos(prueba))
+            url = conninfo.make_conninfo(admin_url, dbname=nombre)
+            restaurar(copia, cfg, url)
+            iguales = conteos(cfg, url) == conteos(cfg, admin_url)
+            print("Prueba de restauración:", "OK, mismos conteos" if iguales else "ERROR, conteos distintos")
         finally:
-            c = conectar(cfg)
-            c.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(prueba.db_schema)))
-            c.close()
+            with psycopg.connect(admin_url, autocommit=True) as c:
+                c.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(nombre)))
         return 0 if iguales else 1
     return 0
 

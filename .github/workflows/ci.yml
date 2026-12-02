@@ -47,7 +47,6 @@ jobs:
       - name: Arranque real (API + interfaz compilada)
         env:
           DATABASE_URL: postgresql://postgres:pruebas@127.0.0.1:5432/carsystem_pruebas
-          DB_SCHEMA: ci_arranque
           MAKE_WEBHOOK_URL: ""
           GEMINI_API_KEY: ""
         run: |

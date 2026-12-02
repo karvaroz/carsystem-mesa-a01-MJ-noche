@@ -48,7 +48,7 @@ _HASH_FICTICIO = bcrypt.hashpw(b"usuario-inexistente", bcrypt.gensalt()).decode(
 
 def iniciar_sesion(conn, cfg, usuario: str, contrasena: str) -> tuple[str, str] | None:
     """Devuelve (token, csrf) o None. Bloquea tras cfg.intentos_login fallos (SR-02)."""
-    u = conn.execute("SELECT * FROM usuarios WHERE usuario = ? AND activo = 1", (usuario,)).fetchone()
+    u = conn.execute("SELECT *, usuario_id AS id FROM usuarios WHERE usuario = ? AND activo", (usuario,)).fetchone()
     if u is None:
         verificar_contrasena(contrasena, _HASH_FICTICIO)
         return None
@@ -59,13 +59,13 @@ def iniciar_sesion(conn, cfg, usuario: str, contrasena: str) -> tuple[str, str] 
         intentos = u["intentos_fallidos"] + 1
         bloqueo = _iso(ahora_dt + timedelta(minutes=cfg.bloqueo_minutos)) if intentos >= cfg.intentos_login else None
         conn.execute(
-            "UPDATE usuarios SET intentos_fallidos = ?, bloqueado_hasta = ? WHERE id = ?",
+            "UPDATE usuarios SET intentos_fallidos = ?, bloqueado_hasta = ? WHERE usuario_id = ?",
             (0 if bloqueo else intentos, bloqueo, u["id"]),
         )
         if bloqueo:
             auditar(conn, u["id"], "bloqueo_login", "usuarios", u["id"])
         return None
-    conn.execute("UPDATE usuarios SET intentos_fallidos = 0, bloqueado_hasta = NULL WHERE id = ?", (u["id"],))
+    conn.execute("UPDATE usuarios SET intentos_fallidos = 0, bloqueado_hasta = NULL WHERE usuario_id = ?", (u["id"],))
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
     conn.execute(
         "INSERT INTO sesiones (token_hash, usuario_id, csrf, creada_en, expira_en) VALUES (?, ?, ?, ?, ?)",
@@ -83,8 +83,8 @@ def usuario_de_sesion(conn, token: str | None) -> dict | None:
     if not token:
         return None
     s = conn.execute(
-        "SELECT s.csrf, s.expira_en, u.id, u.usuario, u.rol FROM sesiones s JOIN usuarios u ON u.id = s.usuario_id"
-        " WHERE s.token_hash = ? AND u.activo = 1",
+        "SELECT s.csrf, s.expira_en, u.usuario_id AS id, u.usuario, u.rol FROM sesiones s"
+        " JOIN usuarios u ON u.usuario_id = s.usuario_id WHERE s.token_hash = ? AND u.activo",
         (_hash_token(token),),
     ).fetchone()
     if s is None or _parse(s["expira_en"]) <= datetime.now(timezone.utc):

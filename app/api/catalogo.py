@@ -10,16 +10,17 @@ router = APIRouter(prefix="/api/catalogo", tags=["catálogo"])
 def compatibilidades_que_aplican(conn, marca: str | None, linea: str | None, anio: int | None, sku: str | None = None):
     """Filas de compatibilidad que aplican al vehículo. Las filas sin marca (EL-401) o sin línea
     (Renault genérico) aplican siempre, pero marcadas para confirmar con un asesor."""
-    sql = "SELECT * FROM compatibilidades WHERE 1 = 1"
+    # v3: marca_vehiculo o linea NULL = aplica a cualquiera (se confirma con un asesor).
+    sql = "SELECT *, marca_vehiculo AS marca FROM compatibilidades WHERE 1 = 1"
     params: list = []
     if sku:
         sql += " AND sku = ?"
         params.append(sku)
     if marca:
-        sql += " AND (marca = '' OR lower(marca) = lower(?))"
+        sql += " AND (marca_vehiculo IS NULL OR lower(marca_vehiculo) = lower(?))"
         params.append(marca.strip())
     if linea:
-        sql += " AND (linea = '' OR lower(linea) LIKE lower(?) || '%' OR lower(?) LIKE lower(linea) || '%')"
+        sql += " AND (linea IS NULL OR lower(linea) LIKE lower(?) || '%' OR lower(?) LIKE lower(linea) || '%')"
         params += [linea.strip(), linea.strip()]
     if anio:
         sql += " AND (anio_desde IS NULL OR anio_desde <= ?) AND (anio_hasta IS NULL OR anio_hasta >= ?)"
@@ -29,8 +30,8 @@ def compatibilidades_que_aplican(conn, marca: str | None, linea: str | None, ani
 
 def _productos(conn, skus: list[str] | None, q: str | None):
     sql = (
-        "SELECT p.sku, p.producto, p.categoria, p.precio_cop, p.marca AS marca_repuesto, p.garantia_meses,"
-        " COALESCE(s.unidades, 0) > 0 AS disponible FROM productos p LEFT JOIN saldo_actual s ON s.sku = p.sku WHERE 1 = 1"
+        "SELECT p.sku, p.nombre AS producto, p.categoria, p.precio_cop, p.marca AS marca_repuesto, p.garantia_meses,"
+        " COALESCE(s.saldo, 0) > 0 AS disponible FROM productos p LEFT JOIN saldo_actual s ON s.sku = p.sku WHERE 1 = 1"
     )
     params: list = []
     if skus is not None:
@@ -39,7 +40,7 @@ def _productos(conn, skus: list[str] | None, q: str | None):
         sql += f" AND p.sku IN ({', '.join('?' for _ in skus)})"
         params += skus
     if q:
-        sql += " AND (lower(p.producto) LIKE '%' || lower(?) || '%' OR lower(p.categoria) LIKE '%' || lower(?) || '%')"
+        sql += " AND (lower(p.nombre) LIKE '%' || lower(?) || '%' OR lower(p.categoria) LIKE '%' || lower(?) || '%')"
         params += [q, q]
     return filas(conn.execute(sql + " ORDER BY p.sku", params).fetchall())
 
@@ -69,8 +70,9 @@ def buscar(
 def vehiculos(conn=Depends(obtener_conn)):
     """Marcas, líneas y años de la tabla de compatibilidades, para los selectores del buscador."""
     filas_c = conn.execute(
-        "SELECT marca, linea, MIN(anio_desde) AS desde, MAX(anio_hasta) AS hasta FROM compatibilidades"
-        " WHERE marca <> '' AND linea <> '' GROUP BY marca, linea ORDER BY marca, linea").fetchall()
+        "SELECT marca_vehiculo AS marca, linea, MIN(anio_desde) AS desde, MAX(anio_hasta) AS hasta FROM compatibilidades"
+        " WHERE marca_vehiculo IS NOT NULL AND linea IS NOT NULL GROUP BY marca_vehiculo, linea"
+        " ORDER BY marca_vehiculo, linea").fetchall()
     marcas: dict[str, list] = {}
     for f in filas_c:
         marcas.setdefault(f["marca"], []).append({"linea": f["linea"], "anio_desde": f["desde"], "anio_hasta": f["hasta"]})
@@ -85,6 +87,7 @@ def ficha(sku: str, conn=Depends(obtener_conn)):
     ficha = p[0]
     ficha["disponible"] = bool(ficha["disponible"])
     ficha["compatibilidades"] = filas(conn.execute(
-        "SELECT marca, linea, anio_desde, anio_hasta, motor, nota, requiere_asesor FROM compatibilidades WHERE sku = ?",
+        "SELECT COALESCE(marca_vehiculo, '') AS marca, COALESCE(linea, '') AS linea, anio_desde, anio_hasta, motor, nota,"
+        " requiere_asesor FROM compatibilidades WHERE sku = ? ORDER BY compatibilidad_id",
         (ficha["sku"],)).fetchall())
     return ficha

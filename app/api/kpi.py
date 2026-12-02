@@ -67,7 +67,7 @@ def calcular(conn, cfg) -> dict:
     base_origen = _pct(sum(r["origen_contacto"] not in ("", None, "No registrado") for r in pedidos), len(pedidos))
 
     sols = filas(conn.execute(
-        "SELECT s.id, s.estado, s.automatica, s.origen, s.campana_id, s.first_message_at, s.price_sent_at, c.segmento"
+        "SELECT s.solicitud_id AS id, s.estado, s.respuesta_automatica AS automatica, s.origen, s.campana_id, s.first_message_at, s.price_sent_at, c.segmento"
         " FROM solicitudes s JOIN clientes c ON c.cliente_id = s.cliente_id").fetchall())
     con_precio = [s for s in sols if s["price_sent_at"]]
     corridas = [(_dt(s["price_sent_at"]) - _dt(s["first_message_at"])).total_seconds() / 3600 for s in con_precio]
@@ -76,10 +76,10 @@ def calcular(conn, cfg) -> dict:
     ganadas = [s for s in cerradas if s["estado"] == "ganada"]
 
     rec = filas(conn.execute(
-        "SELECT r.solicitud_id, r.version_ab, MAX(r.recuperada) AS recuperada, s.estado FROM recordatorios r"
-        " JOIN solicitudes s ON s.id = r.solicitud_id WHERE r.enviado_en IS NOT NULL"
+        "SELECT r.solicitud_id, r.version_ab, MAX(r.recuperada::int) AS recuperada, s.estado FROM recordatorios r"
+        " JOIN solicitudes s ON s.solicitud_id = r.solicitud_id WHERE r.enviado_en IS NOT NULL"
         " GROUP BY r.solicitud_id, r.version_ab, s.estado").fetchall())
-    cruzada = {r[0] for r in conn.execute("SELECT DISTINCT solicitud_id FROM solicitud_items WHERE es_venta_cruzada = 1")}
+    cruzada = {r[0] for r in conn.execute("SELECT DISTINCT solicitud_id FROM solicitud_items WHERE es_venta_cruzada")}
 
     segmentos = {}
     for seg in ("Taller", "Particular"):
@@ -132,10 +132,11 @@ def solicitudes(token: str | None = Query(None, max_length=128), conn=Depends(ob
     """Filas para Power BI, sin nombre, correo ni mensaje."""
     _autorizar(cfg, token)
     rows = filas(conn.execute(
-        "SELECT s.id, s.canal, c.segmento, s.campana_id, s.origen, s.estado, s.automatica, s.first_message_at,"
+        "SELECT s.solicitud_id AS id, s.canal, c.segmento, s.campana_id, s.origen, s.estado, s.respuesta_automatica AS automatica,"
+        " s.first_message_at,"
         " s.price_sent_at, s.valor_cotizado, ci.valor_cop AS valor_venta, ci.motivo AS motivo_perdida"
-        " FROM solicitudes s JOIN clientes c ON c.cliente_id = s.cliente_id LEFT JOIN cierres ci ON ci.solicitud_id = s.id"
-        " ORDER BY s.id").fetchall())
+        " FROM solicitudes s JOIN clientes c ON c.cliente_id = s.cliente_id LEFT JOIN cierres ci ON ci.solicitud_id = s.solicitud_id"
+        " ORDER BY s.solicitud_id").fetchall())
     for r in rows:
         if r["price_sent_at"]:
             r["horas_hasta_precio"] = round((_dt(r["price_sent_at"]) - _dt(r["first_message_at"])).total_seconds() / 3600, 3)

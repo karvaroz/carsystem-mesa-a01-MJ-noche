@@ -34,10 +34,10 @@ def _json(texto: str | None, defecto):
 
 
 def _anotar_oficiales(conn, sid: int, dinero: list, pct: list) -> None:
-    s = conn.execute("SELECT montos_oficiales, pct_oficiales FROM solicitudes WHERE id = ?", (sid,)).fetchone()
+    s = conn.execute("SELECT montos_oficiales, pct_oficiales FROM solicitudes WHERE solicitud_id = ?", (sid,)).fetchone()
     d = set(_json(s["montos_oficiales"], [])) | {int(round(x)) for x in dinero if x is not None}
     p = set(_json(s["pct_oficiales"], [])) | {round(float(x), 2) for x in pct if x is not None}
-    conn.execute("UPDATE solicitudes SET montos_oficiales = ?, pct_oficiales = ? WHERE id = ?",
+    conn.execute("UPDATE solicitudes SET montos_oficiales = ?, pct_oficiales = ? WHERE solicitud_id = ?",
                  (json.dumps(sorted(d)), json.dumps(sorted(p)), sid))
 
 
@@ -51,7 +51,7 @@ def asignar_codigo(conn, sid: int) -> str:
     for _ in range(10):
         codigo = codigos.nuevo()
         if not conn.execute("SELECT 1 FROM solicitudes WHERE codigo = ?", (codigo,)).fetchone():
-            conn.execute("UPDATE solicitudes SET codigo = ? WHERE id = ?", (codigo, sid))
+            conn.execute("UPDATE solicitudes SET codigo = ? WHERE solicitud_id = ?", (codigo, sid))
             return codigo
     raise RuntimeError("No se pudo generar un código de cotización único")
 
@@ -70,9 +70,9 @@ def _solicitud(conn, codigo: str, bloquear: bool = False):
     if not codigos.FORMATO.match(codigo or ""):
         raise Rechazo("Código de cotización inválido.")
     s = conn.execute(
-        "SELECT s.*, c.nombre AS cliente_nombre, c.correo AS cliente_correo, c.segmento, v.nombre AS vendedor_nombre,"
+        "SELECT s.*, s.solicitud_id AS id, c.nombre AS cliente_nombre, c.correo AS cliente_correo, c.segmento, v.nombre AS vendedor_nombre,"
         " v.correo AS vendedor_correo FROM solicitudes s JOIN clientes c ON c.cliente_id = s.cliente_id"
-        " LEFT JOIN vendedores v ON v.id = s.vendedor_id WHERE s.codigo = ?" + (" FOR UPDATE OF s" if bloquear else ""),
+        " LEFT JOIN vendedores v ON v.vendedor_id = s.vendedor_id WHERE s.codigo = ?" + (" FOR UPDATE OF s" if bloquear else ""),
         (codigo,)).fetchone()
     if s is None or not s["wa_id"]:
         raise Rechazo("La cotización no existe o no está vinculada a este chat.")
@@ -81,7 +81,8 @@ def _solicitud(conn, codigo: str, bloquear: bool = False):
 
 def _recalcular(conn, cfg, s) -> None:
     """Precios con el motor de la web, regla aplicada, total y vigencia renovada."""
-    items = filas(conn.execute("SELECT id, sku, cantidad FROM solicitud_items WHERE solicitud_id = ? ORDER BY id", (s["id"],)).fetchall())
+    items = filas(conn.execute("SELECT item_id, sku, cantidad FROM solicitud_items WHERE solicitud_id = ? ORDER BY item_id",
+                               (s["id"],)).fetchall())
     lineas, total, vigencia = cotizar(conn, cfg, s["segmento"], items)
     for it, l in zip(items, lineas):
         if l.limitado_por_margen:
@@ -90,18 +91,17 @@ def _recalcular(conn, cfg, s) -> None:
             regla = f"Descuento {l.descuento_pct:g} %"
         else:
             regla = None
-        conn.execute("UPDATE solicitud_items SET precio_unitario = ?, regla = ? WHERE id = ?", (l.precio_unitario, regla, it["id"]))
-    conn.execute("UPDATE solicitudes SET valor_cotizado = ?, vigencia_hasta = ?, actualizado_en = ? WHERE id = ?",
+        conn.execute("UPDATE solicitud_items SET precio_unitario = ?, regla = ? WHERE item_id = ?",
+                     (l.precio_unitario, regla, it["item_id"]))
+    conn.execute("UPDATE solicitudes SET valor_cotizado = ?, vigencia_hasta = ?, actualizado_en = ? WHERE solicitud_id = ?",
                  (total, vigencia, ahora(), s["id"]))
 
 
 def _promociones(conn, cfg, s, items) -> list[dict]:
     """Ofertas vigentes que aplican al segmento y a referencias de la cotización, con el precio resultante."""
-    hoy = datetime.now(horario.BOGOTA).date().isoformat()
     reglas = conn.execute(
-        "SELECT * FROM reglas_precio WHERE activo = 1 AND tipo = 'oferta' AND (segmento IS NULL OR segmento = ?)"
-        " AND (vigente_desde IS NULL OR vigente_desde <= ?) AND (vigente_hasta IS NULL OR vigente_hasta >= ?)",
-        (s["segmento"], hoy, hoy)).fetchall()
+        "SELECT * FROM reglas_precio WHERE activo AND tipo = 'oferta' AND (segmento IS NULL OR segmento = ?)"
+        " AND vigente_desde <= now() AND (vigente_hasta IS NULL OR vigente_hasta > now())", (s["segmento"],)).fetchall()
     promos = []
     for r in reglas:
         aplicables = [i for i in items if r["sku"] in (None, i["sku"])]
@@ -121,10 +121,10 @@ def _promociones(conn, cfg, s, items) -> list[dict]:
 def ver_cotizacion(conn, cfg, codigo: str) -> dict:
     s = _solicitud(conn, codigo)
     items = filas(conn.execute(
-        "SELECT i.sku, p.producto, p.categoria, i.cantidad, COALESCE(sa.unidades, 0)::BIGINT AS existencias,"
+        "SELECT i.sku, p.nombre AS producto, p.categoria, i.cantidad, COALESCE(sa.saldo, 0)::BIGINT AS existencias,"
         " p.precio_cop AS precio_lista, i.precio_unitario, i.regla, (i.cantidad * i.precio_unitario)::BIGINT AS subtotal,"
         " i.origen FROM solicitud_items i JOIN productos p ON p.sku = i.sku LEFT JOIN saldo_actual sa ON sa.sku = i.sku"
-        " WHERE i.solicitud_id = ? ORDER BY i.id", (s["id"],)).fetchall())
+        " WHERE i.solicitud_id = ? ORDER BY i.item_id", (s["id"],)).fetchall())
     promos = _promociones(conn, cfg, s, items)
     pct = [descuento_para(conn, s["segmento"], i["sku"]) for i in items] + [p["pct"] for p in promos]
     dinero = ([s["valor_cotizado"]] + [i["precio_unitario"] for i in items] + [i["subtotal"] for i in items]
@@ -147,7 +147,7 @@ def alternativas(conn, cfg, codigo: str, categoria: str | None, texto: str | Non
     compat = compatibilidades_que_aplican(conn, s["vehiculo_marca"], s["vehiculo_linea"], s["vehiculo_anio"])
     claros = {c["sku"] for c in compat if not c["requiere_asesor"]}
     candidatos = filas(conn.execute(
-        "SELECT p.sku, p.producto, p.categoria, COALESCE(sa.unidades, 0)::BIGINT AS existencias FROM productos p"
+        "SELECT p.sku, p.nombre AS producto, p.categoria, COALESCE(sa.saldo, 0)::BIGINT AS existencias FROM productos p"
         " LEFT JOIN saldo_actual sa ON sa.sku = p.sku ORDER BY p.precio_cop").fetchall())
     q = (texto or "").strip().lower()
     elegidos = [c for c in candidatos if c["sku"] in claros and c["sku"] not in en_carrito and c["existencias"] > 0
@@ -168,11 +168,11 @@ def modificar_carrito(conn, cfg, codigo: str, acciones: list[dict]) -> dict:
         if s["estado"] != "precio_enviado" or s["estado_conversacion"] == "compra_confirmada":
             raise Rechazo("Esta cotización ya no se puede modificar por aquí; el vendedor asignado la gestiona.")
         actuales = {r["sku"]: r for r in conn.execute(
-            "SELECT id, sku, cantidad FROM solicitud_items WHERE solicitud_id = ?", (s["id"],)).fetchall()}
+            "SELECT item_id, sku, cantidad FROM solicitud_items WHERE solicitud_id = ?", (s["id"],)).fetchall()}
         cantidades = {k: v["cantidad"] for k, v in actuales.items()}
         for a in acciones:
             tipo, sku, cant = a.get("tipo"), str(a.get("sku") or "").upper(), a.get("cantidad")
-            producto = conn.execute("SELECT producto FROM productos WHERE sku = ?", (sku,)).fetchone()
+            producto = conn.execute("SELECT nombre AS producto FROM productos WHERE sku = ?", (sku,)).fetchone()
             if producto is None:
                 rechazos.append(f"{sku or '(sin referencia)'}: no existe en el catálogo.")
                 continue
@@ -214,14 +214,14 @@ def modificar_carrito(conn, cfg, codigo: str, acciones: list[dict]) -> dict:
             conn.execute("DELETE FROM solicitud_items WHERE solicitud_id = ? AND NOT (sku = ANY(?))", (s["id"], list(cantidades)))
             for sku, cant in cantidades.items():
                 if sku in actuales:
-                    conn.execute("UPDATE solicitud_items SET cantidad = ? WHERE id = ?", (cant, actuales[sku]["id"]))
+                    conn.execute("UPDATE solicitud_items SET cantidad = ? WHERE item_id = ?", (cant, actuales[sku]["item_id"]))
                 else:
                     conn.execute("INSERT INTO solicitud_items (solicitud_id, sku, cantidad, origen) VALUES (?, ?, ?, 'agente')",
                                  (s["id"], sku, cant))
             _recalcular(conn, cfg, s)
             historial = _json(s["cambios_chat"], []) + cambios
             # Cambiar el carrito invalida una confirmación pendiente: hay que volver a preparar la compra.
-            conn.execute("UPDATE solicitudes SET cambios_chat = ?, estado_conversacion = 'abierta' WHERE id = ?",
+            conn.execute("UPDATE solicitudes SET cambios_chat = ?, estado_conversacion = 'abierta' WHERE solicitud_id = ?",
                          (json.dumps(historial, ensure_ascii=False), s["id"]))
     vista = ver_cotizacion(conn, cfg, codigo)
     return {"ok": bool(cambios), "cambios": cambios, "rechazos": rechazos, "cotizacion": vista}
@@ -235,7 +235,7 @@ def preparar_compra(conn, cfg, codigo: str) -> dict:
         if s["estado_conversacion"] == "compra_confirmada":
             raise Rechazo(f"La compra ya está confirmada; te contactará {s['vendedor_nombre']}.")
         _recalcular(conn, cfg, s)  # precio y vigencia al día antes de confirmar
-        conn.execute("UPDATE solicitudes SET estado_conversacion = 'confirmando' WHERE id = ?", (s["id"],))
+        conn.execute("UPDATE solicitudes SET estado_conversacion = 'confirmando' WHERE solicitud_id = ?", (s["id"],))
     vista = ver_cotizacion(conn, cfg, codigo)
     return {"resumen": {k: vista[k] for k in ("items", "total", "vigencia_hasta", "vehiculo")},
             "pregunta": "¿Confirmas la compra?"}
@@ -248,14 +248,15 @@ def confirmar_compra(conn, cfg, codigo: str, resumen: str | None, objeciones: st
         s = _solicitud(conn, codigo, bloquear=True)
         if s["estado_conversacion"] != "confirmando":
             return {"ok": False, "error": "Primero usa preparar_compra, muestra el resumen y pregunta si confirma."}
-        v = conn.execute("SELECT id, nombre FROM vendedores WHERE activo = 1 ORDER BY ultima_asignacion NULLS FIRST, id"
+        v = conn.execute("SELECT vendedor_id AS id, nombre FROM vendedores WHERE activo"
+                         " ORDER BY ultima_asignacion NULLS FIRST, vendedor_id"
                          " LIMIT 1 FOR UPDATE SKIP LOCKED").fetchone()
         if v is None:
             return {"ok": False, "error": "No hay vendedores disponibles. Dile al cliente que un asesor lo contactará."}
-        conn.execute("UPDATE vendedores SET ultima_asignacion = ? WHERE id = ?", (t, v["id"]))
+        conn.execute("UPDATE vendedores SET ultima_asignacion = ? WHERE vendedor_id = ?", (t, v["id"]))
         conn.execute(
             "UPDATE solicitudes SET vendedor_id = ?, compra_solicitada_en = ?, estado_conversacion = 'compra_confirmada',"
-            " resumen_ia = ?, objeciones_ia = ?, actualizado_en = ? WHERE id = ?",
+            " resumen_ia = ?, objeciones_ia = ?, actualizado_en = ? WHERE solicitud_id = ?",
             (v["id"], t, (resumen or "")[:2000] or None, (objeciones or "")[:2000] or None, t, s["id"]))
         auditar(conn, None, "compra_whatsapp", "solicitudes", s["id"], None, {"vendedor": v["nombre"], "codigo": codigo})
     momento = datetime.now(timezone.utc)
@@ -276,24 +277,25 @@ def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, t
     codigo = codigos.buscar(texto)
     with transaccion(conn):
         if codigo:
-            s = conn.execute("SELECT id, wa_id FROM solicitudes WHERE codigo = ? FOR UPDATE", (codigo,)).fetchone()
+            s = conn.execute("SELECT solicitud_id AS id, wa_id FROM solicitudes WHERE codigo = ? FOR UPDATE", (codigo,)).fetchone()
             if s is None:
                 return _respuesta_fija(f"No encontramos la cotización {codigo}. Revisa el código o arma una nueva en {catalogo}")
             if s["wa_id"] and s["wa_id"] != wa_id:
                 return _respuesta_fija("Esa cotización ya está vinculada a otro número de WhatsApp. Si es tuya, arma una nueva en "
                                        f"{catalogo}")
             if not s["wa_id"]:  # se vincula una sola vez
-                conn.execute("UPDATE solicitudes SET wa_id = ? WHERE id = ?", (wa_id, s["id"]))
+                conn.execute("UPDATE solicitudes SET wa_id = ? WHERE solicitud_id = ?", (wa_id, s["id"]))
             sid = s["id"]
         else:
-            s = conn.execute("SELECT id FROM solicitudes WHERE wa_id = ? ORDER BY id DESC LIMIT 1", (wa_id,)).fetchone()
+            s = conn.execute("SELECT solicitud_id AS id FROM solicitudes WHERE wa_id = ? ORDER BY solicitud_id DESC LIMIT 1",
+                             (wa_id,)).fetchone()
             if s is None:
                 return _respuesta_fija(TEXTO_SIN_CODIGO.format(catalogo=catalogo))
             sid = s["id"]
         s = conn.execute(
-            "SELECT s.id, s.codigo, s.estado, s.estado_conversacion, s.vehiculo_marca, s.vehiculo_linea, s.vehiculo_anio,"
+            "SELECT s.solicitud_id AS id, s.codigo, s.estado, s.estado_conversacion, s.vehiculo_marca, s.vehiculo_linea, s.vehiculo_anio,"
             " c.nombre, c.segmento, v.nombre AS vendedor FROM solicitudes s JOIN clientes c ON c.cliente_id = s.cliente_id"
-            " LEFT JOIN vendedores v ON v.id = s.vendedor_id WHERE s.id = ?", (sid,)).fetchone()
+            " LEFT JOIN vendedores v ON v.vendedor_id = s.vendedor_id WHERE s.solicitud_id = ?", (sid,)).fetchone()
         if s["estado"] in ("ganada", "perdida"):
             return _respuesta_fija(f"Tu cotización {s['codigo']} ya fue atendida por {s['vendedor'] or 'nuestro equipo'}. "
                                    f"Para una nueva compra, arma otra cotización en {catalogo}")
@@ -310,7 +312,7 @@ def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, t
         conn.execute("INSERT INTO mensajes_whatsapp (solicitud_id, wa_id, rol, mensaje_meta_id, texto, creado_en)"
                      " VALUES (?, ?, 'cliente', ?, ?, ?)", (sid, wa_id, mensaje_id, texto, ahora()))
         if s["estado_conversacion"] == "sin_whatsapp":
-            conn.execute("UPDATE solicitudes SET estado_conversacion = 'abierta' WHERE id = ?", (sid,))
+            conn.execute("UPDATE solicitudes SET estado_conversacion = 'abierta' WHERE solicitud_id = ?", (sid,))
     momento = datetime.now(timezone.utc)
     return {
         "modo": "conversacion", "codigo": s["codigo"], "mensaje_cliente": texto,
@@ -346,10 +348,10 @@ def salida(conn, cfg, mensaje_id: str, codigo: str, respuesta: str) -> dict:
     with transaccion(conn):
         s = _solicitud(conn, codigo, bloquear=True)
         if s["estado_conversacion"] == "compra_confirmada" and s["vendedor_avisado_en"] is None:
-            conn.execute("UPDATE solicitudes SET vendedor_avisado_en = ? WHERE id = ?", (ahora(), s["id"]))
+            conn.execute("UPDATE solicitudes SET vendedor_avisado_en = ? WHERE solicitud_id = ?", (ahora(), s["id"]))
             aviso = s
         conn.execute("INSERT INTO mensajes_whatsapp (solicitud_id, wa_id, rol, respuesta_a, texto, requiere_revision, creado_en)"
-                     " VALUES (?, ?, 'agente', ?, ?, ?, ?)", (s["id"], s["wa_id"], mensaje_id, texto, int(revisar), ahora()))
+                     " VALUES (?, ?, 'agente', ?, ?, ?, ?)", (s["id"], s["wa_id"], mensaje_id, texto, revisar, ahora()))
     if aviso is None:
         return {"texto_final": texto, "avisar_vendedor": False, "vendedor": None, "correo": None}
     return {"texto_final": texto, "avisar_vendedor": True,
@@ -359,7 +361,7 @@ def salida(conn, cfg, mensaje_id: str, codigo: str, respuesta: str) -> dict:
 
 def _datos_correo(conn, cfg, s, vista) -> correo_vendedor.DatosCorreo:
     confirmada = datetime.strptime(s["compra_solicitada_en"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    mensajes = conn.execute("SELECT rol, texto FROM mensajes_whatsapp WHERE solicitud_id = ? ORDER BY id DESC LIMIT 6",
+    mensajes = conn.execute("SELECT rol, texto FROM mensajes_whatsapp WHERE solicitud_id = ? ORDER BY mensaje_id DESC LIMIT 6",
                             (s["id"],)).fetchall()
     return correo_vendedor.DatosCorreo(
         codigo=s["codigo"], cliente_nombre=s["cliente_nombre"], segmento=s["segmento"], wa_id=s["wa_id"],

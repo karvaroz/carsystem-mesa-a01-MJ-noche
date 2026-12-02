@@ -20,9 +20,9 @@ def _iso(dt: datetime) -> str:
 def programar(conn, cfg, solicitud_id: int) -> int:
     """Programa los 2 recordatorios si el cliente autorizó el seguimiento. Devuelve cuántos programó."""
     s = conn.execute(
-        "SELECT s.autoriza_seguimiento, s.baja_seguimiento, c.autoriza_datos FROM solicitudes s"
-        " JOIN clientes c ON c.cliente_id = s.cliente_id WHERE s.id = ?", (solicitud_id,)).fetchone()
-    if not s or not s["autoriza_seguimiento"] or s["baja_seguimiento"] or s["autoriza_datos"] != "Sí":
+        "SELECT s.autoriza_seguimiento, s.baja_seguimiento_en IS NOT NULL AS baja_seguimiento, c.autoriza_datos FROM solicitudes s"
+        " JOIN clientes c ON c.cliente_id = s.cliente_id WHERE s.solicitud_id = ?", (solicitud_id,)).fetchone()
+    if not s or not s["autoriza_seguimiento"] or s["baja_seguimiento"] or not s["autoriza_datos"]:  # v3: boolean (NULL = no registrado)
         return 0
     version = "A" if solicitud_id % 2 else "B"
     base = datetime.now(timezone.utc)
@@ -41,11 +41,12 @@ def enlace_baja(cfg, solicitud_id: int) -> str:
 
 def datos_respuesta(conn, solicitud_id: int, borrador: str | None = None, cfg=None) -> dict:
     s = conn.execute(
-        "SELECT s.id, s.codigo, s.valor_cotizado, s.vigencia_hasta, s.borrador_ia, c.nombre, c.correo FROM solicitudes s"
-        " JOIN clientes c ON c.cliente_id = s.cliente_id WHERE s.id = ?", (solicitud_id,)).fetchone()
+        "SELECT s.solicitud_id AS id, s.codigo, s.valor_cotizado, s.vigencia_hasta, s.borrador_ia, c.nombre, c.correo FROM solicitudes s"
+        " JOIN clientes c ON c.cliente_id = s.cliente_id WHERE s.solicitud_id = ?", (solicitud_id,)).fetchone()
     items = conn.execute(
-        "SELECT i.sku, p.producto, i.cantidad, i.precio_unitario FROM solicitud_items i"
-        " JOIN productos p ON p.sku = i.sku WHERE i.solicitud_id = ? AND i.es_venta_cruzada = 0", (solicitud_id,)).fetchall()
+        "SELECT i.sku, p.nombre AS producto, i.cantidad, i.precio_unitario FROM solicitud_items i"
+        " JOIN productos p ON p.sku = i.sku WHERE i.solicitud_id = ? AND NOT i.es_venta_cruzada ORDER BY i.item_id",
+        (solicitud_id,)).fetchall()
     return {
         "solicitud_id": s["id"], "nombre": s["nombre"], "correo": s["correo"], "precio_total": s["valor_cotizado"],
         "vigencia_hasta": s["vigencia_hasta"], "mensaje": borrador or s["borrador_ia"],
@@ -63,23 +64,23 @@ def ciclo(cfg) -> dict:
     enviados = reintentos = 0
     try:
         vencidos = conn.execute(
-            "SELECT r.id, r.solicitud_id, r.numero, r.version_ab, c.nombre, c.correo FROM recordatorios r"
-            " JOIN solicitudes s ON s.id = r.solicitud_id JOIN clientes c ON c.cliente_id = s.cliente_id"
-            " WHERE r.enviado_en IS NULL AND r.cancelado = 0 AND r.programado_para <= ?"
-            " AND s.estado = 'precio_enviado' AND s.baja_seguimiento = 0 AND s.envio_pendiente = 0", (ahora(),)).fetchall()
+            "SELECT r.recordatorio_id AS id, r.solicitud_id, r.numero, r.version_ab, c.nombre, c.correo FROM recordatorios r"
+            " JOIN solicitudes s ON s.solicitud_id = r.solicitud_id JOIN clientes c ON c.cliente_id = s.cliente_id"
+            " WHERE r.enviado_en IS NULL AND NOT r.cancelado AND r.programado_para <= ?"
+            " AND s.estado = 'precio_enviado' AND s.baja_seguimiento_en IS NULL AND NOT s.envio_pendiente", (ahora(),)).fetchall()
         for r in vencidos:
             ok = make.enviar(cfg, "recordatorio", {
                 "solicitud_id": r["solicitud_id"], "numero": r["numero"], "version_ab": r["version_ab"],
                 "nombre": r["nombre"], "correo": r["correo"], "enlace_baja": enlace_baja(cfg, r["solicitud_id"]),
             })
             if ok:
-                conn.execute("UPDATE recordatorios SET enviado_en = ? WHERE id = ? AND enviado_en IS NULL", (ahora(), r["id"]))
+                conn.execute("UPDATE recordatorios SET enviado_en = ? WHERE recordatorio_id = ? AND enviado_en IS NULL", (ahora(), r["id"]))
                 enviados += 1
         pendientes = conn.execute(
-            "SELECT id FROM solicitudes WHERE estado = 'precio_enviado' AND envio_pendiente = 1").fetchall()
+            "SELECT solicitud_id AS id FROM solicitudes WHERE estado = 'precio_enviado' AND envio_pendiente").fetchall()
         for p in pendientes:
             if make.enviar(cfg, "respuesta", datos_respuesta(conn, p["id"], cfg=cfg)):
-                conn.execute("UPDATE solicitudes SET envio_pendiente = 0 WHERE id = ?", (p["id"],))
+                conn.execute("UPDATE solicitudes SET envio_pendiente = false WHERE solicitud_id = ?", (p["id"],))
                 reintentos += 1
     finally:
         conn.close()

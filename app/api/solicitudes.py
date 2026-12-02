@@ -70,14 +70,13 @@ def _cliente(conn, datos: SolicitudIn) -> str:
     t = ahora()
     c = conn.execute("SELECT cliente_id FROM clientes WHERE correo = ?", (datos.correo,)).fetchone()
     if c:
-        conn.execute("UPDATE clientes SET autoriza_datos = 'Sí', autoriza_datos_en = ?, actualizado_en = ? WHERE cliente_id = ?",
-                     (t, t, c["cliente_id"]))
+        conn.execute("UPDATE clientes SET autoriza_datos = true, autoriza_datos_en = ? WHERE cliente_id = ?", (t, c["cliente_id"]))
         return c["cliente_id"]
     n = conn.execute("SELECT COUNT(*) FROM clientes WHERE cliente_id LIKE 'C1%' AND length(cliente_id) = 4").fetchone()[0]
     nuevo = f"C{100 + n + 1}"
     conn.execute(
-        "INSERT INTO clientes (cliente_id, nombre, segmento, correo, autoriza_datos, autoriza_datos_en, creado_en, actualizado_en)"
-        " VALUES (?, ?, ?, ?, 'Sí', ?, ?, ?)", (nuevo, datos.nombre, datos.tipo_cliente, datos.correo, t, t, t))
+        "INSERT INTO clientes (cliente_id, nombre, segmento, condicion_pago, correo, autoriza_datos, autoriza_datos_en)"
+        " VALUES (?, ?, ?, 'Contado', ?, true, ?)", (nuevo, datos.nombre, datos.tipo_cliente, datos.correo, t))
     return nuevo
 
 
@@ -87,7 +86,7 @@ def _motivo_bandeja(conn, datos: SolicitudIn) -> tuple[str | None, list[dict]]:
     v = datos.vehiculo or Vehiculo()
     for it in datos.items:
         p = conn.execute(
-            "SELECT p.producto, COALESCE(s.unidades, 0) AS unidades FROM productos p"
+            "SELECT p.nombre AS producto, COALESCE(s.saldo, 0) AS unidades FROM productos p"
             " LEFT JOIN saldo_actual s ON s.sku = p.sku WHERE p.sku = ?", (it.sku,)).fetchone()
         if p is None:
             raise HTTPException(422, f"Referencia {it.sku} no existe.")
@@ -107,11 +106,11 @@ def _motivo_bandeja(conn, datos: SolicitudIn) -> tuple[str | None, list[dict]]:
 
 
 def _aplicar_precio(conn, cfg, solicitud_id: int, segmento: str) -> tuple[int, str]:
-    items = filas(conn.execute("SELECT id, sku, cantidad FROM solicitud_items WHERE solicitud_id = ? AND es_venta_cruzada = 0",
+    items = filas(conn.execute("SELECT item_id, sku, cantidad FROM solicitud_items WHERE solicitud_id = ? AND NOT es_venta_cruzada",
                                (solicitud_id,)).fetchall())
     lineas, total, vigencia = cotizar(conn, cfg, segmento, items)
     for it, l in zip(items, lineas):
-        conn.execute("UPDATE solicitud_items SET precio_unitario = ? WHERE id = ?", (l.precio_unitario, it["id"]))
+        conn.execute("UPDATE solicitud_items SET precio_unitario = ? WHERE item_id = ?", (l.precio_unitario, it["item_id"]))
     return total, vigencia
 
 
@@ -122,10 +121,9 @@ def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_c
     if not request.app.state.limitador.permitir(f"sol:{ip}", cfg.limite_solicitudes_10min, 600):
         raise HTTPException(429, "Demasiadas solicitudes. Intente más tarde.")
     if idempotency_key:
-        previa = conn.execute("SELECT id, estado, valor_cotizado, vigencia_hasta FROM solicitudes WHERE idempotency_key = ?",
-                              (idempotency_key,)).fetchone()
+        previa = conn.execute("SELECT solicitud_id FROM solicitudes WHERE idempotency_key = ?", (idempotency_key,)).fetchone()
         if previa:
-            return _respuesta_publica(conn, previa["id"], cfg)
+            return _respuesta_publica(conn, previa["solicitud_id"], cfg)
     t = ahora()
     with transaccion(conn):
         cliente_id = _cliente(conn, datos)
@@ -135,50 +133,53 @@ def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_c
         v = datos.vehiculo or Vehiculo()
         cur = conn.execute(
             "INSERT INTO solicitudes (cliente_id, canal, origen, campana_id, estado, motivo_bandeja, mensaje_cliente,"
-            " vehiculo_marca, vehiculo_linea, vehiculo_anio, first_message_at, autoriza_seguimiento, idempotency_key,"
-            " creado_en, actualizado_en) VALUES (?, ?, ?, ?, 'nueva', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            " vehiculo_marca, vehiculo_linea, vehiculo_anio, first_message_at, autoriza_datos, autoriza_seguimiento,"
+            " idempotency_key, actualizado_en) VALUES (?, ?, ?, ?, 'nueva', ?, ?, ?, ?, ?, ?, true, ?, ?, ?)"
+            " RETURNING solicitud_id",
             (cliente_id, datos.canal, datos.origen, campana, motivo, datos.mensaje, v.marca, v.linea, v.anio, t,
-             int(datos.autoriza_seguimiento), idempotency_key, t, t))
-        sid = cur.fetchone()["id"]
+             datos.autoriza_seguimiento, idempotency_key, t))
+        sid = cur.fetchone()["solicitud_id"]
         asignar_codigo(conn, sid)  # COT-XXXXX para seguir por WhatsApp
         conn.executemany("INSERT INTO solicitud_items (solicitud_id, sku, cantidad) VALUES (?, ?, ?)",
                          [(sid, i.sku, i.cantidad) for i in datos.items])
         if motivo is None:
             total, vigencia = _aplicar_precio(conn, cfg, sid, datos.tipo_cliente)
             conn.execute(
-                "UPDATE solicitudes SET estado = 'precio_enviado', automatica = 1, valor_cotizado = ?, vigencia_hasta = ?,"
-                " price_sent_at = ?, actualizado_en = ? WHERE id = ?", (total, vigencia, ahora(), ahora(), sid))
+                "UPDATE solicitudes SET estado = 'precio_enviado', respuesta_automatica = true, valor_cotizado = ?,"
+                " vigencia_hasta = ?, price_sent_at = ?, actualizado_en = ? WHERE solicitud_id = ?",
+                (total, vigencia, ahora(), ahora(), sid))
             seguimiento.programar(conn, cfg, sid)
         else:
-            conn.execute("UPDATE solicitudes SET estado = 'en_bandeja' WHERE id = ?", (sid,))
+            conn.execute("UPDATE solicitudes SET estado = 'en_bandeja' WHERE solicitud_id = ?", (sid,))
     # Llamadas externas fuera de la transacción.
     if motivo is None:
         datos_envio = seguimiento.datos_respuesta(conn, sid, cfg=cfg)
         if datos.autoriza_seguimiento:
             datos_envio["enlace_baja"] = seguimiento.enlace_baja(cfg, sid)
         if not make.enviar(cfg, "respuesta", datos_envio):
-            conn.execute("UPDATE solicitudes SET envio_pendiente = 1 WHERE id = ?", (sid,))
+            conn.execute("UPDATE solicitudes SET envio_pendiente = true WHERE solicitud_id = ?", (sid,))
     else:
-        conocimiento = filas(conn.execute("SELECT pregunta, respuesta FROM conocimiento WHERE activo = 1").fetchall())
+        conocimiento = filas(conn.execute("SELECT pregunta, respuesta FROM conocimiento WHERE activo").fetchall())
         sugerencia = gemini.sugerir(cfg, gemini.construir_entrada(datos.mensaje or "", v.model_dump(), detalle, conocimiento))
         if sugerencia:
-            conn.execute("UPDATE solicitudes SET urgencia = ?, borrador_ia = ?, datos_faltantes = ? WHERE id = ?",
+            conn.execute("UPDATE solicitudes SET urgencia = ?, borrador_ia = ?, datos_faltantes = ? WHERE solicitud_id = ?",
                          (sugerencia["urgencia"], sugerencia["borrador"], "; ".join(sugerencia["datos_faltantes"]), sid))
         # Aviso a todo el personal activo con correo; el enlace lleva a la bandeja (no incluye datos del cliente).
         destinatarios = [r["correo"] for r in conn.execute(
-            "SELECT correo FROM usuarios WHERE activo = 1 AND correo IS NOT NULL ORDER BY rol, usuario").fetchall()]
+            "SELECT correo FROM usuarios WHERE activo AND correo IS NOT NULL ORDER BY rol, usuario").fetchall()]
         make.enviar(cfg, "aviso_asesor", {"solicitud_id": sid, "urgencia": sugerencia["urgencia"] if sugerencia else None,
                                           "motivo": motivo, "destinatarios": destinatarios, "enlace": f"{cfg.app_url}/bandeja/"})
     return _respuesta_publica(conn, sid, cfg)
 
 
 def _respuesta_publica(conn, sid: int, cfg=None) -> dict:
-    s = conn.execute("SELECT id, codigo, estado, valor_cotizado, vigencia_hasta FROM solicitudes WHERE id = ?", (sid,)).fetchone()
+    s = conn.execute("SELECT solicitud_id AS id, codigo, estado, valor_cotizado, vigencia_hasta FROM solicitudes"
+                     " WHERE solicitud_id = ?", (sid,)).fetchone()
     r = {"id": s["id"], "codigo": s["codigo"], "estado": s["estado"]}
     if s["estado"] == "precio_enviado":
         r.update(precio_total=s["valor_cotizado"], vigencia_hasta=s["vigencia_hasta"], items=filas(conn.execute(
-            "SELECT i.sku, p.producto, i.cantidad, i.precio_unitario FROM solicitud_items i JOIN productos p ON p.sku = i.sku"
-            " WHERE i.solicitud_id = ?", (sid,)).fetchall()))
+            "SELECT i.sku, p.nombre AS producto, i.cantidad, i.precio_unitario FROM solicitud_items i"
+            " JOIN productos p ON p.sku = i.sku WHERE i.solicitud_id = ? ORDER BY i.item_id", (sid,)).fetchall()))
         r["mensaje"] = "Te enviamos la cotización a tu correo."
         r["whatsapp_url"] = whatsapp_url(cfg, s["codigo"]) if cfg else None
     else:
@@ -197,8 +198,9 @@ def baja(datos: Baja, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
         raise HTTPException(400, "Enlace inválido o vencido.")
     sid = int(valor.split(":", 1)[1])
     with transaccion(conn):
-        conn.execute("UPDATE solicitudes SET baja_seguimiento = 1, actualizado_en = ? WHERE id = ?", (ahora(), sid))
-        conn.execute("UPDATE recordatorios SET cancelado = 1 WHERE solicitud_id = ? AND enviado_en IS NULL", (sid,))
+        conn.execute("UPDATE solicitudes SET baja_seguimiento_en = COALESCE(baja_seguimiento_en, ?), actualizado_en = ?"
+                     " WHERE solicitud_id = ?", (ahora(), ahora(), sid))
+        conn.execute("UPDATE recordatorios SET cancelado = true WHERE solicitud_id = ? AND enviado_en IS NULL", (sid,))
         auditar(conn, None, "baja_seguimiento", "solicitudes", sid)
     return {"ok": True}
 
@@ -213,27 +215,27 @@ ORDEN_URGENCIA = "CASE urgencia WHEN 'alta' THEN 0 WHEN 'media' THEN 1 WHEN 'baj
 def bandeja(estado: Literal["pendientes", "abiertas"] = "pendientes", conn=Depends(obtener_conn), u=Depends(personal)):
     if estado == "pendientes":
         # Una solicitud cerrada nunca vuelve a la bandeja, aunque su correo siga pendiente.
-        where = "s.estado = 'en_bandeja' OR (s.estado = 'precio_enviado' AND s.envio_pendiente = 1)"
+        where = "s.estado = 'en_bandeja' OR (s.estado = 'precio_enviado' AND s.envio_pendiente)"
     else:
         where = "s.estado = 'precio_enviado'"
     sols = filas(conn.execute(
-        "SELECT s.id, s.estado, s.canal, s.urgencia, s.borrador_ia, s.datos_faltantes, s.motivo_bandeja, s.mensaje_cliente,"
+        "SELECT s.solicitud_id AS id, s.estado, s.canal, s.urgencia, s.borrador_ia, s.datos_faltantes, s.motivo_bandeja, s.mensaje_cliente,"
         " s.vehiculo_marca, s.vehiculo_linea, s.vehiculo_anio, s.valor_cotizado, s.vigencia_hasta, s.first_message_at,"
         " s.price_sent_at, s.envio_pendiente, s.codigo, s.estado_conversacion, v.nombre AS vendedor, c.nombre AS cliente, c.segmento"
-        " FROM solicitudes s LEFT JOIN vendedores v ON v.id = s.vendedor_id"
+        " FROM solicitudes s LEFT JOIN vendedores v ON v.vendedor_id = s.vendedor_id"
         f" JOIN clientes c ON c.cliente_id = s.cliente_id WHERE {where} ORDER BY {ORDEN_URGENCIA}, s.first_message_at LIMIT 100"
     ).fetchall())
     for s in sols:
         s["items"] = filas(conn.execute(
-            "SELECT i.sku, p.producto, i.cantidad, i.precio_unitario, COALESCE(sa.unidades, 0) AS existencias"
+            "SELECT i.sku, p.nombre AS producto, i.cantidad, i.precio_unitario, COALESCE(sa.saldo, 0) AS existencias"
             " FROM solicitud_items i JOIN productos p ON p.sku = i.sku LEFT JOIN saldo_actual sa ON sa.sku = i.sku"
-            " WHERE i.solicitud_id = ?", (s["id"],)).fetchall())
+            " WHERE i.solicitud_id = ? ORDER BY i.item_id", (s["id"],)).fetchall())
     return sols
 
 
 def _solicitud(conn, sid: int):
-    s = conn.execute("SELECT s.*, c.segmento FROM solicitudes s JOIN clientes c ON c.cliente_id = s.cliente_id WHERE s.id = ?",
-                     (sid,)).fetchone()
+    s = conn.execute("SELECT s.*, s.solicitud_id AS id, c.segmento FROM solicitudes s"
+                     " JOIN clientes c ON c.cliente_id = s.cliente_id WHERE s.solicitud_id = ?", (sid,)).fetchone()
     if s is None:
         raise HTTPException(404, "Solicitud no encontrada.")
     return s
@@ -248,8 +250,8 @@ def editar_borrador(sid: int, datos: Borrador, conn=Depends(obtener_conn), u=Dep
     s = _solicitud(conn, sid)
     if s["estado"] != "en_bandeja":
         raise HTTPException(409, "Solo se edita el borrador de solicitudes en bandeja.")
-    with transaccion(conn):
-        conn.execute("UPDATE solicitudes SET borrador_ia = ?, actualizado_en = ?, actualizado_por = ? WHERE id = ?",
+    with transaccion(conn, usuario_id=u["id"]):
+        conn.execute("UPDATE solicitudes SET borrador_ia = ?, actualizado_en = ?, actualizado_por = ? WHERE solicitud_id = ?",
                      (datos.borrador, ahora(), u["id"], sid))
         auditar(conn, u["id"], "editar_borrador", "solicitudes", sid, {"borrador": s["borrador_ia"]}, {"borrador": datos.borrador})
     return {"ok": True}
@@ -268,12 +270,12 @@ def confirmar(sid: int, request: Request, datos: Confirmar | None = None, conn=D
     borrador = (datos.borrador if datos and datos.borrador else s["borrador_ia"] or "").strip()
     if not borrador:
         raise HTTPException(422, "Escriba la respuesta para el cliente antes de confirmar.")
-    with transaccion(conn):
+    with transaccion(conn, usuario_id=u["id"]):
         total, vigencia = _aplicar_precio(conn, cfg, sid, s["segmento"])
         t = ahora()
         conn.execute(
             "UPDATE solicitudes SET estado = 'precio_enviado', borrador_ia = ?, valor_cotizado = ?, vigencia_hasta = ?,"
-            " price_sent_at = ?, actualizado_en = ?, actualizado_por = ? WHERE id = ?",
+            " price_sent_at = ?, actualizado_en = ?, actualizado_por = ? WHERE solicitud_id = ?",
             (borrador, total, vigencia, t, t, u["id"], sid))
         seguimiento.programar(conn, cfg, sid)
         auditar(conn, u["id"], "confirmar_precio", "solicitudes", sid, None, {"valor_cotizado": total})
@@ -281,7 +283,7 @@ def confirmar(sid: int, request: Request, datos: Confirmar | None = None, conn=D
     if s["autoriza_seguimiento"]:
         envio["enlace_baja"] = seguimiento.enlace_baja(cfg, sid)
     if not make.enviar(cfg, "respuesta", envio):
-        conn.execute("UPDATE solicitudes SET envio_pendiente = 1 WHERE id = ?", (sid,))
+        conn.execute("UPDATE solicitudes SET envio_pendiente = true WHERE solicitud_id = ?", (sid,))
     return {"precio_total": total, "vigencia_hasta": vigencia}
 
 
@@ -296,7 +298,7 @@ def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obte
     if datos.resultado == "perdida" and not datos.motivo:
         raise HTTPException(422, "Indique el motivo de la pérdida.")
     reorden = []
-    with transaccion(conn, inmediata=True):
+    with transaccion(conn, inmediata=True, usuario_id=u["id"]):
         s = _solicitud(conn, sid)
         if s["estado"] in ("ganada", "perdida"):
             raise HTTPException(409, "La solicitud ya está cerrada.")
@@ -309,7 +311,7 @@ def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obte
                 adicionales = [i.model_dump() for i in datos.items_adicionales]
                 lineas, _, _ = cotizar(conn, cfg, s["segmento"], adicionales)
                 conn.executemany(
-                    "INSERT INTO solicitud_items (solicitud_id, sku, cantidad, precio_unitario, es_venta_cruzada) VALUES (?, ?, ?, ?, 1)",
+                    "INSERT INTO solicitud_items (solicitud_id, sku, cantidad, precio_unitario, es_venta_cruzada) VALUES (?, ?, ?, ?, true)",
                     [(sid, l.sku, l.cantidad, l.precio_unitario) for l in lineas])
             items = filas(conn.execute("SELECT sku, SUM(cantidad) AS cantidad, SUM(cantidad * precio_unitario)::BIGINT AS valor"
                                        " FROM solicitud_items WHERE solicitud_id = ? GROUP BY sku", (sid,)).fetchall())
@@ -320,19 +322,19 @@ def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obte
                     raise HTTPException(409, f"No hay existencias suficientes de {it['sku']} (quedan {saldo}).")
             valor = sum(it["valor"] for it in items)
         cur = conn.execute("INSERT INTO cierres (solicitud_id, resultado, motivo, valor_cop, usuario_id, creado_en)"
-                           " VALUES (?, ?, ?, ?, ?, ?) RETURNING id", (sid, datos.resultado, datos.motivo, valor, u["id"], t))
-        cierre_id = cur.fetchone()["id"]
+                           " VALUES (?, ?, ?, ?, ?, ?) RETURNING cierre_id", (sid, datos.resultado, datos.motivo, valor, u["id"], t))
+        cierre_id = cur.fetchone()["cierre_id"]
         if datos.resultado == "ganada":
             for it in items:
                 conn.execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, cierre_id, usuario_id, creado_en)"
                              " VALUES (?, 'salida_venta', ?, ?, ?, ?)", (it["sku"], -it["cantidad"], cierre_id, u["id"], t))
-                r = conn.execute("SELECT s.unidades, e.stock_minimo FROM saldo_actual s JOIN existencias e ON e.sku = s.sku"
+                r = conn.execute("SELECT s.saldo AS unidades, e.stock_minimo FROM saldo_actual s JOIN existencias e ON e.sku = s.sku"
                                  " WHERE s.sku = ?", (it["sku"],)).fetchone()
                 if r["unidades"] <= r["stock_minimo"]:
                     reorden.append({"sku": it["sku"], "existencias": r["unidades"], "stock_minimo": r["stock_minimo"]})
-            conn.execute("UPDATE recordatorios SET recuperada = 1 WHERE solicitud_id = ? AND enviado_en IS NOT NULL", (sid,))
-        conn.execute("UPDATE recordatorios SET cancelado = 1 WHERE solicitud_id = ? AND enviado_en IS NULL", (sid,))
-        conn.execute("UPDATE solicitudes SET estado = ?, actualizado_en = ?, actualizado_por = ? WHERE id = ?",
+            conn.execute("UPDATE recordatorios SET recuperada = true WHERE solicitud_id = ? AND enviado_en IS NOT NULL", (sid,))
+        conn.execute("UPDATE recordatorios SET cancelado = true WHERE solicitud_id = ? AND enviado_en IS NULL", (sid,))
+        conn.execute("UPDATE solicitudes SET estado = ?, actualizado_en = ?, actualizado_por = ? WHERE solicitud_id = ?",
                      (datos.resultado, t, u["id"], sid))
         auditar(conn, u["id"], f"cierre_{datos.resultado}", "solicitudes", sid, {"estado": s["estado"]},
                 {"estado": datos.resultado, "motivo": datos.motivo, "valor_cop": valor})
