@@ -39,6 +39,7 @@ def _float_o_none(nombre: str) -> float | None:
 @dataclass(frozen=True)
 class Config:
     database_url: str
+    database_url_admin: str
     db_schema: str
     data_dir: Path
     secret_key: str
@@ -73,6 +74,8 @@ def cargar_config() -> Config:
     return Config(
         # PostgreSQL (Supabase u otro). Secreto del servidor: nunca con prefijo NEXT_PUBLIC_ (ADR-005).
         database_url=os.environ.get("DATABASE_URL", "").strip(),
+        # Dueño de las tablas, solo para python -m app.db.cargar (migraciones). Vacío = la misma DATABASE_URL.
+        database_url_admin=os.environ.get("DATABASE_URL_ADMIN", "").strip(),
         # Esquema propio, fuera de "public", que la Data API de Supabase expone a la clave publicable.
         db_schema=_esquema(os.environ.get("DB_SCHEMA", "").strip() or "carsystem"),
         data_dir=Path(os.environ.get("CARSYSTEM_DATA", str(RAIZ / "data"))),

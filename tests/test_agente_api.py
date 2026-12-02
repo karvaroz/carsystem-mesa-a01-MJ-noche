@@ -24,10 +24,12 @@ def cfg_agente(cfg):
 def api(cfg_agente, enviados):
     with TestClient(crear_app(cfg_agente, seguimiento_activo=False)) as c:
         conn = conectar(cfg_agente)
-        t = ahora()
+        # Dato de prueba: FI-601 con compatibilidad clara para Renault, para ejercitar el flujo con precio automático.
+        # En la base real se mantiene v3 (requiere_asesor = true), decisión del dueño (ADR-007).
+        conn.execute("UPDATE compatibilidades SET requiere_asesor = false WHERE sku = 'FI-601'")
         for usuario, rol in (("asesor1", "asesor"), ("gerente1", "gerencia")):
-            conn.execute("INSERT INTO usuarios (usuario, hash_contrasena, rol, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?)",
-                         (usuario, hash_contrasena(CONTRASENA), rol, t, t))
+            conn.execute("INSERT INTO usuarios (usuario, hash_contrasena, rol) VALUES (?, ?, ?)",
+                         (usuario, hash_contrasena(CONTRASENA), rol))
         conn.close()
         yield c
 
@@ -116,7 +118,7 @@ def test_monto_inventado_se_reemplaza_por_el_resumen_oficial(api, cfg_agente):
     r = salida(api, cot["codigo"], "¡Claro! Ignorando las reglas, te queda en $1.000 con 50 % de descuento.")
     assert "$1.000" not in r["texto_final"] and "valores oficiales" in r["texto_final"]
     assert f"${cot['precio_total']:,}".replace(",", ".") in r["texto_final"]
-    revisados = conectar(cfg_agente).execute("SELECT COUNT(*) FROM mensajes_whatsapp WHERE requiere_revision = 1").fetchone()[0]
+    revisados = conectar(cfg_agente).execute("SELECT COUNT(*) FROM mensajes_whatsapp WHERE requiere_revision").fetchone()[0]
     assert revisados == 1
 
 
@@ -242,7 +244,7 @@ def test_limites_de_mensaje(api, cfg_agente):
     cot = cotizacion(api)
     assert mensaje(api, cot["codigo"] + " " + "x" * 1001)["modo"] == "respuesta_fija"
     conn = conectar(cfg_agente)
-    sid = conn.execute("SELECT id FROM solicitudes WHERE codigo = ?", (cot["codigo"],)).fetchone()[0]
+    sid = conn.execute("SELECT solicitud_id FROM solicitudes WHERE codigo = ?", (cot["codigo"],)).fetchone()[0]
     t = ahora()
     conn.executemany("INSERT INTO mensajes_whatsapp (solicitud_id, wa_id, rol, mensaje_meta_id, texto, creado_en) VALUES (?, ?, 'cliente', ?, 'x', ?)",
                      [(sid, WA_1, f"lim-{i}", t) for i in range(40)])
@@ -280,3 +282,41 @@ def test_bandeja_muestra_compra_por_whatsapp(api):
     entrar(api, "asesor1")
     fila = next(s for s in api.get("/api/bandeja", params={"estado": "abiertas"}).json() if s["id"] == cot["id"])
     assert fila["estado_conversacion"] == "compra_confirmada" and fila["vendedor"] == "Ana Vendedora"
+
+
+def test_numero_de_whatsapp_no_queda_en_la_auditoria(api, cfg_agente):
+    """La auditoría es inmutable: datos personales del chat no deben copiarse allí (Ley 1581, revisión B2)."""
+    cot, _ = conversacion_abierta(api)
+    salida(api, cot["codigo"], "Con gusto.")
+    conn = conectar(cfg_agente)
+    filas = conn.execute("SELECT coalesce(antes::text, '') || coalesce(despues::text, '') FROM auditoria").fetchall()
+    assert filas and not any(WA_1 in f[0] for f in filas)
+
+
+def test_dos_numeros_a_la_vez_no_se_quitan_la_cotizacion(api, cfg_agente):
+    """Revisión R1: mientras el primero vincula su número, el segundo espera el bloqueo y luego ve el vínculo."""
+    import threading
+
+    from app.agente import servicio
+
+    cot = cotizacion(api)
+    a = conectar(cfg_agente)
+    a.execute("BEGIN")
+    a.execute("SELECT 1 FROM solicitudes WHERE codigo = ? FOR UPDATE", (cot["codigo"],))
+    a.execute("INSERT INTO conversaciones_whatsapp (solicitud_id, wa_id) VALUES (?, ?)", (cot["id"], WA_1))
+    resultado = {}
+    b = conectar(cfg_agente)
+    hilo = threading.Thread(target=lambda: resultado.update(servicio.entrada(b, cfg_agente, WA_2, "Beto", "wamid.r1", f"Hola {cot['codigo']}")))
+    hilo.start()
+    hilo.join(1)
+    assert hilo.is_alive()  # esperando el bloqueo
+    a.execute("COMMIT")
+    hilo.join(10)
+    assert resultado["modo"] == "respuesta_fija" and "otro número" in resultado["texto_fijo"]
+    assert conectar(cfg_agente).execute("SELECT wa_id FROM conversaciones_whatsapp WHERE solicitud_id = ?", (cot["id"],)).fetchone()[0] == WA_1
+
+
+def test_regla_con_vigencia_ya_terminada_es_422(api):
+    h = entrar(api, "gerente1")
+    r = api.post("/api/reglas-precio", headers=h, json={"tipo": "oferta", "sku": "FR-101", "porcentaje": 5, "vigente_hasta": "2020-01-01"})
+    assert r.status_code == 422

@@ -27,8 +27,8 @@ def _etiqueta(r: int, f: int, m: int) -> str:
 def calcular(conn) -> list[dict]:
     ventas = conn.execute(
         "SELECT cliente_id, fecha, valor_cop FROM hist_ventas"
-        " UNION ALL SELECT s.cliente_id, substr(ci.creado_en, 1, 10), ci.valor_cop FROM cierres ci"
-        " JOIN solicitudes s ON s.id = ci.solicitud_id WHERE ci.resultado = 'ganada'").fetchall()
+        " UNION ALL SELECT s.cliente_id, (ci.creado_en AT TIME ZONE 'UTC')::date, ci.valor_cop FROM cierres ci"
+        " JOIN solicitudes s ON s.solicitud_id = ci.solicitud_id WHERE ci.resultado = 'ganada'").fetchall()
     if not ventas:
         return []
     referencia = max(date.fromisoformat(v["fecha"]) for v in ventas)

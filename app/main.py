@@ -5,6 +5,7 @@ import logging
 import os
 from pathlib import Path
 
+import psycopg
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -15,9 +16,9 @@ from app.agente.servicio import sembrar_vendedores
 from app.api import agente, auth, catalogo, gerencia, kpi, solicitudes
 from app.auth.seguridad import LimitadorIP
 from app.config import Config, cargar_config
-from app.db.cargar import cargar
-from app.db.conexion import conectar
+from app.db.conexion import VERSION, conectar, version_esquema
 from app.integraciones import seguimiento
+from app.reglas import precio
 
 FRONTEND = Path(os.environ.get("CARSYSTEM_FRONTEND", Path(__file__).resolve().parent.parent / "frontend" / "out"))
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -30,7 +31,15 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
 
     @contextlib.asynccontextmanager
     async def ciclo_de_vida(app: FastAPI):
-        cargar(cfg)
+        # La API no crea ni migra tablas (corre con el rol carsystem_api): solo comprueba la versión (ADR-007).
+        conn = conectar(cfg)
+        try:
+            v = version_esquema(conn)
+        finally:
+            conn.close()
+        if v < VERSION:
+            raise RuntimeError(f"La base está en la versión {v} y la aplicación necesita la {VERSION}: "
+                               "ejecute python -m app.db.cargar con el dueño de las tablas.")
         conn = conectar(cfg)
         try:
             sembrar_vendedores(conn, cfg)  # vendedores del .env si la tabla está vacía
@@ -78,6 +87,26 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
             campos[nombre or "solicitud"] = e["msg"].removeprefix("Value error, ")
         return JSONResponse({"error": {"codigo": "VALIDACION", "mensaje": "Revise los datos enviados.", "campos": campos}},
                             status_code=422)
+
+    @app.exception_handler(precio.TotalFueraDeRango)
+    async def total_fuera_de_rango(request: Request, exc: precio.TotalFueraDeRango):
+        return JSONResponse({"error": {"codigo": "VALIDACION", "mensaje": str(exc)}}, status_code=422)
+
+    @app.exception_handler(psycopg.errors.CheckViolation)
+    async def regla_de_la_base(request: Request, exc: psycopg.errors.CheckViolation):
+        # Reglas que v3 hace cumplir en la base (precio mínimo, saldo, reloj, autorización de seguimiento).
+        # Los mensajes de sus triggers están escritos para personas; los de restricciones CHECK no, y no se exponen.
+        # Solo los RAISE de los triggers (sin constraint_name) se reconocen, por el inicio exacto de su mensaje.
+        texto = "" if exc.diag.constraint_name else (exc.diag.message_primary or "")
+        if texto.startswith("precio de "):  # fn_precio_no_bajo_costo
+            mensaje = "El precio queda por debajo del mínimo permitido."
+        elif texto.startswith("saldo insuficiente"):  # fn_saldo_no_negativo
+            mensaje = "No hay existencias suficientes."
+        elif "no autorizó el seguimiento" in texto or "se dio de baja del seguimiento" in texto:  # fn_recordatorio_autorizado
+            mensaje = "El cliente no autorizó el seguimiento o se dio de baja."
+        else:
+            mensaje = "Los datos no cumplen una regla del negocio."
+        return JSONResponse({"error": {"codigo": "CONFLICTO", "mensaje": mensaje}}, status_code=409)
 
     @app.exception_handler(Exception)
     async def error_interno(request: Request, exc: Exception):

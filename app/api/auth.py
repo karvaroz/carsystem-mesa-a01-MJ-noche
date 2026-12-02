@@ -61,7 +61,7 @@ def olvide(datos: Olvido, request: Request, conn=Depends(obtener_conn), cfg=Depe
     if not request.app.state.limitador.permitir(f"olvide:{ip}", 5, 600):
         raise HTTPException(429, "Demasiadas solicitudes. Espere unos minutos.")
     valor = datos.usuario_o_correo.strip().lower()
-    u = conn.execute("SELECT id, usuario, correo FROM usuarios WHERE activo = 1 AND (usuario = ? OR correo = ?)",
+    u = conn.execute("SELECT usuario_id AS id, usuario, correo FROM usuarios WHERE activo AND (usuario = ? OR lower(correo) = ?)",
                      (valor, valor)).fetchone()
     if u is not None:
         # Bloqueo de escritura: dos pedidos simultáneos no dejan dos enlaces válidos (como en /restablecer).

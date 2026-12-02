@@ -9,16 +9,15 @@ import sys
 
 from app.auth.seguridad import MIN_LONGITUD_CONTRASENA, hash_contrasena
 from app.config import cargar_config
-from app.db.cargar import cargar
 from app.db.conexion import ahora, auditar, conectar
 
 
 def crear(conn, usuario: str, rol: str, contrasena: str, correo: str | None = None) -> None:
     t = ahora()
-    cur = conn.execute("INSERT INTO usuarios (usuario, hash_contrasena, rol, correo, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?, ?)"
-                       " RETURNING id",
-                       (usuario, hash_contrasena(contrasena), rol, correo.lower() if correo else None, t, t))
-    auditar(conn, None, "crear_usuario_consola", "usuarios", cur.fetchone()["id"], None, {"usuario": usuario, "rol": rol})
+    cur = conn.execute("INSERT INTO usuarios (usuario, hash_contrasena, rol, correo) VALUES (?, ?, ?, ?)"
+                       " RETURNING usuario_id",
+                       (usuario, hash_contrasena(contrasena), rol, correo.lower() if correo else None))
+    auditar(conn, None, "crear_usuario_consola", "usuarios", cur.fetchone()["usuario_id"], None, {"usuario": usuario, "rol": rol})
 
 
 def pedir_contrasena(usuario: str) -> str:
@@ -41,7 +40,6 @@ def main() -> int:
     p.add_argument("--si-no-hay", action="store_true", help="Crea gerencia y asesor solo si no hay usuarios")
     a = p.parse_args()
     cfg = cargar_config()
-    cargar(cfg)
     conn = conectar(cfg)
     if a.si_no_hay:
         if conn.execute("SELECT COUNT(*) FROM usuarios").fetchone()[0]:

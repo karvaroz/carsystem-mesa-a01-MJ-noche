@@ -8,7 +8,7 @@ def test_h1_carga_inicial(cliente, cfg):
     for tabla, (real, esperado) in verificar(cfg).items():
         assert real == esperado, tabla
     conn = conectar(cfg)
-    assert conn.execute("SELECT SUM(unidades) FROM saldo_actual").fetchone()[0] == 127  # stock_fisico (K-5)
+    assert conn.execute("SELECT SUM(saldo) FROM saldo_actual").fetchone()[0] == 127  # stock_fisico (K-5)
 
 
 def test_catalogo_por_vehiculo(cliente):
@@ -89,7 +89,7 @@ def test_cierre_ganada_descuenta_y_marca_reorden(cliente, cfg):
     assert cuerpo["valor_cop"] == 128000 + 67000
     assert {"sku": "FR-101", "existencias": 11, "stock_minimo": 15} in cuerpo["reorden"]
     conn = conectar(cfg)
-    assert conn.execute("SELECT unidades FROM saldo_actual WHERE sku = 'FR-101'").fetchone()[0] == 11
+    assert conn.execute("SELECT saldo FROM saldo_actual WHERE sku = 'FR-101'").fetchone()[0] == 11
     assert conn.execute("SELECT COUNT(*) FROM auditoria WHERE accion = 'cierre_ganada'").fetchone()[0] == 1
     # No se puede cerrar dos veces
     assert cliente.post(f"/api/solicitudes/{s['id']}/cierre", headers=h, json={"resultado": "perdida", "motivo": "Precio"}).status_code == 409
@@ -119,3 +119,10 @@ def test_vehiculo_sin_compatibilidad_clara_va_a_bandeja(cliente):
     assert r["estado"] == "en_bandeja"
     r2 = cliente.post("/api/solicitudes", json=solicitud(correo="x@example.com", vehiculo=None)).json()
     assert r2["estado"] == "en_bandeja"
+
+
+def test_fi601_renault_va_a_la_bandeja(cliente):
+    """Decisión del dueño (ADR-007): en v3, FI-601 para Renault requiere confirmación de un asesor."""
+    r = cliente.post("/api/solicitudes", json=solicitud(items=[{"sku": "FI-601", "cantidad": 1}],
+                                                        vehiculo={"marca": "Renault", "linea": "Logan", "anio": 2015})).json()
+    assert r["estado"] == "en_bandeja"

@@ -1,67 +1,64 @@
-"""La app se niega a crear o migrar sobre un esquema de otro modelo (el `carsystem` v3 de Supabase)."""
-import dataclasses
-
+"""Preparación de la base sobre el modelo v3 (ADR-007): v3 se respeta y el modelo anterior de la app se rechaza."""
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
-from psycopg import sql
+from psycopg import conninfo, sql
 
-from app.db.cargar import cargar
-from app.db.conexion import EsquemaIncompatible, conectar, crear_esquema
-from app.main import crear_app
+from app.db.conexion import EsquemaIncompatible, conectar, preparar_base, version_esquema
 from tests.conftest import URL_PRUEBAS
 
 
-def _esquema_v3(esquema: str) -> None:
-    """Fragmento con la forma del v3 de Supabase: tablas propias y PK *_id."""
+@pytest.fixture
+def base_vacia():
+    nombre = "vacia_" + __import__("uuid").uuid4().hex[:10]
     with psycopg.connect(URL_PRUEBAS, autocommit=True) as c:
-        c.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(esquema)))
-        c.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(esquema)))
-        c.execute("CREATE TABLE empleados (empleado_id text PRIMARY KEY, nombre text NOT NULL)")
-        c.execute("CREATE TABLE solicitudes (solicitud_id bigint PRIMARY KEY, creada_en timestamptz NOT NULL DEFAULT now())")
-        c.execute("INSERT INTO solicitudes (solicitud_id) VALUES (1)")
+        c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(nombre)))
+    yield conninfo.make_conninfo(URL_PRUEBAS, dbname=nombre)
+    with psycopg.connect(URL_PRUEBAS, autocommit=True) as c:
+        c.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(nombre)))
 
 
-def _columnas(esquema: str, tabla: str) -> set[str]:
-    with psycopg.connect(URL_PRUEBAS) as c:
-        return {r[0] for r in c.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = %s"
-                                        " AND table_name = %s", (esquema, tabla))}
+def test_rechaza_el_modelo_anterior_sin_tocar_nada(cfg, base_vacia):
+    with psycopg.connect(base_vacia, autocommit=True) as c:
+        c.execute("CREATE SCHEMA carsystem")
+        c.execute("CREATE TABLE carsystem.usuarios (id integer PRIMARY KEY, usuario text)")
+    conn = conectar(cfg, base_vacia)
+    with pytest.raises(EsquemaIncompatible, match="usuarios.id"):
+        preparar_base(conn)
+    with psycopg.connect(base_vacia) as c:
+        assert c.execute("SELECT count(*) FROM pg_tables WHERE schemaname = 'carsystem'").fetchone()[0] == 1
 
 
-def test_rechaza_v3_sin_tocar_nada(cfg):
-    _esquema_v3(cfg.db_schema)
-    conn = conectar(cfg)
-    with pytest.raises(EsquemaIncompatible) as e:
-        crear_esquema(conn, cfg.db_schema)
-    assert "empleados" in str(e.value) and "solicitudes.solicitud_id" in str(e.value) and "DB_SCHEMA" in str(e.value)
-    assert _columnas(cfg.db_schema, "solicitudes") == {"solicitud_id", "creada_en"}  # sin ALTER TABLE
-    assert _columnas(cfg.db_schema, "meta") == set()  # sin CREATE TABLE
+def test_sobre_v3_existente_solo_agrega_v4_sin_perder_datos(cfg, base_vacia):
+    """Como en Supabase: v3 ya está; preparar_base no lo recrea y conserva sus filas."""
+    conn = conectar(cfg, base_vacia)
+    preparar_base(conn)
+    conn.execute("UPDATE meta SET valor = '3' WHERE clave = 'version_esquema'")
+    conn.execute("ALTER TABLE usuarios DROP COLUMN correo")  # como el v3 original
+    antes = conn.execute("SELECT count(*) FROM hist_interacciones").fetchone()[0]
+    assert preparar_base(conn) is False
+    assert version_esquema(conn) == 4
+    assert conn.execute("SELECT count(*) FROM hist_interacciones").fetchone()[0] == antes == 204
+    assert conn.execute("SELECT 1 FROM information_schema.columns WHERE table_schema = 'carsystem'"
+                        " AND table_name = 'usuarios' AND column_name = 'correo'").fetchone()
 
 
-def test_la_app_no_arranca_contra_v3(cfg):
-    _esquema_v3(cfg.db_schema)
-    with pytest.raises(EsquemaIncompatible):
-        cargar(cfg)
-    with pytest.raises(EsquemaIncompatible):
-        with TestClient(crear_app(cfg, seguimiento_activo=False)):
+def test_migracion_v4_es_idempotente(cfg):
+    conn = conectar(cfg, cfg.database_url_admin)
+    columnas = conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'carsystem'").fetchone()[0]
+    assert preparar_base(conn) is False
+    assert conn.execute("SELECT count(*) FROM information_schema.columns WHERE table_schema = 'carsystem'").fetchone()[0] == columnas
+
+
+def test_la_api_no_arranca_con_una_base_sin_migrar(cfg, base_vacia):
+    import dataclasses
+
+    from fastapi.testclient import TestClient
+
+    from app.main import crear_app
+
+    with psycopg.connect(base_vacia, autocommit=True) as c:
+        c.execute("CREATE SCHEMA carsystem")
+    app = crear_app(dataclasses.replace(cfg, database_url=base_vacia), seguimiento_activo=False)
+    with pytest.raises(RuntimeError, match="app.db.cargar"):
+        with TestClient(app):
             pass
-
-
-def test_la_firma_de_columnas_basta(cfg):
-    """Aunque no haya tablas ajenas, una tabla compartida con forma v3 también se rechaza."""
-    with psycopg.connect(URL_PRUEBAS, autocommit=True) as c:
-        c.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(cfg.db_schema)))
-        c.execute(sql.SQL("CREATE TABLE {}.productos (sku text PRIMARY KEY, nombre text)").format(sql.Identifier(cfg.db_schema)))
-    with pytest.raises(EsquemaIncompatible, match="productos.nombre"):
-        crear_esquema(conectar(cfg), cfg.db_schema)
-
-
-def test_esquema_propio_sigue_funcionando(cfg):
-    assert cargar(cfg) is True       # esquema nuevo: crea y carga
-    assert cargar(cfg) is False      # segundo arranque: el guardia acepta su propio esquema
-    otro = dataclasses.replace(cfg, db_schema=cfg.db_schema + "_vacio")
-    try:
-        crear_esquema(conectar(otro), otro.db_schema)  # esquema inexistente: permitido
-    finally:
-        with psycopg.connect(URL_PRUEBAS, autocommit=True) as c:
-            c.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(otro.db_schema)))
