@@ -28,7 +28,7 @@ const ACCIONES: Record<string, string> = {
 const TECNICAS: Record<string, string> = { INSERT: "Se creó", UPDATE: "Se modificó", DELETE: "Se eliminó" }
 const OBJETOS: Record<string, string> = {
   solicitudes: "Solicitud", productos: "Producto", existencias: "Existencias de", reglas_precio: "Regla de precio", usuarios: "Usuario n.º",
-  sesiones: "Usuario n.º", cierres: "Cierre", conteos_inventario: "Conteo", vendedores: "Vendedor",
+  sesiones: "Usuario n.º", cierres: "Cierre", conteos_inventario: "Conteo", vendedores: "Vendedor", imagenes: "Foto n.º",
 }
 const CAMPOS: Record<string, string> = {
   precio_cop: "Precio", valor_cotizado: "Valor cotizado", valor_cop: "Valor", estado: "Estado", motivo: "Motivo", rol: "Rol", activo: "Activo", usuario: "Usuario",
@@ -37,7 +37,7 @@ const CAMPOS: Record<string, string> = {
   ubicacion: "Ubicación", stock_minimo: "Mínimo", costo_promedio_cop: "Costo promedio", tiempo_reposicion_dias: "Reposición (días)", canal: "Canal", codigo: "Código",
   mensaje_cliente: "Mensaje", motivo_bandeja: "Por qué fue a la bandeja", vehiculo_marca: "Marca del vehículo", vehiculo_linea: "Línea", vehiculo_anio: "Año",
   resultado: "Resultado", stock_fisico: "Contado", stock_registrado: "Registrado", diferencia: "Diferencia", fecha_conteo: "Fecha del conteo", especificacion: "Especificación",
-  vendedor: "Vendedor", vendedor_id: "Vendedor n.º",
+  vendedor: "Vendedor", vendedor_id: "Vendedor n.º", entidad: "Foto de", entidad_id: "Referencia o solicitud",
   garantia_meses: "Garantía (meses)", compatibilidad_texto: "Compatibilidad", referencia_fabricante: "Ref. del fabricante",
 }
 const VALORES: Record<string, string> = { en_bandeja: "en bandeja", precio_enviado: "con precio", margen_minimo: "margen mínimo" }

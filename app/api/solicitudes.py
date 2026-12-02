@@ -13,6 +13,7 @@ from app.agente.servicio import asignar_codigo, whatsapp_url
 from app.ia import gemini
 from app.integraciones import make, seguimiento
 from app.reglas import campanas
+from app.reglas.fotos import fotos_de
 from app.reglas.precio import TOTAL_MAXIMO, TotalFueraDeRango, cotizar
 
 router = APIRouter(prefix="/api", tags=["solicitudes"])
@@ -233,7 +234,8 @@ ORDEN_URGENCIA = "CASE urgencia WHEN 'alta' THEN 0 WHEN 'media' THEN 1 WHEN 'baj
 
 @router.get("/bandeja")
 def bandeja(estado: Literal["pendientes", "abiertas", "cerradas"] = "pendientes", q: str | None = Query(None, max_length=80),
-            resultado: Literal["ganada", "perdida"] | None = None, conn=Depends(obtener_conn), u=Depends(personal)):
+            resultado: Literal["ganada", "perdida"] | None = None, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg),
+            u=Depends(personal)):
     """q y resultado solo aplican a las cerradas: se buscan en toda la historia, no en las 100 más recientes."""
     params: list = []
     orden = f"{ORDEN_URGENCIA}, s.first_message_at, s.solicitud_id"
@@ -274,8 +276,11 @@ def bandeja(estado: Literal["pendientes", "abiertas", "cerradas"] = "pendientes"
             " FROM solicitud_items i JOIN productos p ON p.sku = i.sku LEFT JOIN saldo_actual sa ON sa.sku = i.sku"
             " WHERE i.solicitud_id = ANY(?::bigint[]) ORDER BY i.item_id", (list(items),)).fetchall()):
         items[i.pop("solicitud_id")].append(i)
+    # El historial de cerradas no muestra fotos: no se firman URL que nadie usa.
+    fotos = fotos_de(conn, cfg, "solicitudes", [] if estado == "cerradas" else [str(sid) for sid in items])
     for s in sols:
         s["items"] = items[s["id"]]
+        s["fotos"] = fotos.get(str(s["id"]), [])
     return sols
 
 

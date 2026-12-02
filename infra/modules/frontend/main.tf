@@ -3,7 +3,7 @@
 
 locals {
   # Debe ser idéntica a la que envía la API (app/main.py); tests/test_infra.py lo verifica.
-  csp_app = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+  csp_app = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: ${var.origen_imagenes}; font-src 'self'; connect-src 'self' ${var.origen_imagenes}; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
   id_origen_s3  = "s3-frontend"
   id_origen_api = "alb-api"

@@ -32,6 +32,14 @@ module "backend" {
   asg_min           = var.asg_min
   asg_deseado       = var.asg_deseado
   asg_max           = var.asg_max
+  bucket_imagenes   = module.imagenes.bucket
+}
+
+module "imagenes" {
+  source = "../modules/imagenes"
+
+  app_url = local.app_url
+  rol_api = module.backend.rol_api
 }
 
 module "datos" {
@@ -52,6 +60,8 @@ module "frontend" {
   arn_alb   = module.backend.arn_alb
   dns_alb   = module.backend.dns_alb
   sg_alb_id = module.backend.sg_alb_id
+
+  origen_imagenes = module.imagenes.origen
 }
 
 module "observabilidad" {

@@ -13,11 +13,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.agente.servicio import sembrar_vendedores
-from app.api import agente, auth, catalogo, gerencia, inventario, kpi, resultados, solicitudes
+from app.api import agente, auth, catalogo, gerencia, imagenes, inventario, kpi, resultados, solicitudes
 from app.auth.seguridad import LimitadorPG
 from app.config import Config, cargar_config
 from app.db.conexion import VERSION, conectar, version_esquema
-from app.integraciones import seguimiento
+from app.integraciones import fotos_s3, seguimiento
 from app.reglas import precio
 
 FRONTEND = Path(os.environ.get("CARSYSTEM_FRONTEND", Path(__file__).resolve().parent.parent / "frontend" / "out"))
@@ -25,8 +25,9 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 # Política de contenido de la API y de CloudFront (infra/modules/frontend/main.tf, locals.csp_app): deben ser idénticas
 # (tests/test_infra.py). Next.js exportado inserta scripts de arranque en línea: se permite 'unsafe-inline' solo para
 # scripts y estilos; React escapa todo texto y no se usa dangerouslySetInnerHTML (ADR-004, SR-12).
-CSP_APP: str = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-                "font-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+# {fotos} es el origen del bucket de fotos: el navegador las sube (connect-src) y las muestra (img-src) directo de S3.
+CSP_APP: str = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:{fotos}; "
+                "font-src 'self'; connect-src 'self'{fotos}; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 
 CODIGOS = {400: "SOLICITUD_INVALIDA", 401: "NO_AUTENTICADO", 403: "SIN_PERMISO", 404: "NO_ENCONTRADO",
            409: "CONFLICTO", 422: "VALIDACION", 429: "DEMASIADAS_PETICIONES", 503: "NO_DISPONIBLE"}
@@ -62,11 +63,12 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
                   docs_url="/api/docs", redoc_url=None, openapi_url="/openapi.json")
     app.state.cfg = cfg
     app.state.limitador = LimitadorPG(cfg)
+    csp_app = CSP_APP.format(fotos=f" {fotos_s3.origen(cfg)}" if cfg.imagenes_bucket else "")
 
     @app.middleware("http")
     async def encabezados(request: Request, call_next):
         respuesta = await call_next(request)
-        csp = CSP_APP
+        csp = csp_app
         if request.url.path == "/api/docs":
             csp = "default-src 'self' https://cdn.jsdelivr.net; img-src 'self' data: https://fastapi.tiangolo.com; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net"
         respuesta.headers["Content-Security-Policy"] = csp
@@ -124,7 +126,8 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
         return JSONResponse({"error": {"codigo": "ERROR_INTERNO", "mensaje": "Ocurrió un error. Intente de nuevo."}},
                             status_code=500)
 
-    for r in (catalogo.router, solicitudes.router, gerencia.router, inventario.router, resultados.router, kpi.router, auth.router, agente.router, agente.gestion):
+    for r in (catalogo.router, solicitudes.router, gerencia.router, inventario.router, resultados.router, kpi.router, auth.router,
+              agente.router, agente.gestion, imagenes.router):
         app.include_router(r)
 
     @app.get("/api/salud")

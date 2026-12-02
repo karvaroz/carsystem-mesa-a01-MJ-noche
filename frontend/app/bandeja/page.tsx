@@ -6,11 +6,13 @@ import type { DriveStep } from "driver.js"
 import { useAvisos } from "@/components/avisos"
 import { BotonGuia } from "@/components/boton-guia"
 import { CargandoTarjetas, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
+import { Fotos } from "@/components/fotos"
 import { Historial } from "@/components/historial"
 import { Insignia } from "@/components/insignia"
 import { BarraHerramientas, claseCampo, Kpi, Kpis } from "@/components/kpi"
 import { Pagina } from "@/components/pagina"
 import { useManejarError, useRecurso } from "@/components/recurso"
+import { useSesion } from "@/components/sesion"
 import { useAvisoSinGuardar } from "@/components/sin-guardar"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -58,6 +60,7 @@ export default function Bandeja() {
   const avisos = useAvisos()
   const manejar = useManejarError()
   const r = useRecurso(cargar)
+  const { usuario } = useSesion()
   const [pestana, setPestana] = useState<"pendientes" | "abiertas" | "cerradas">("pendientes")
   const [texto, setTexto] = useState("")
   const [borradores, setBorradores] = useState<Record<number, string>>({})
@@ -203,6 +206,11 @@ export default function Bandeja() {
                         </figure>
                       )}
                       {s.datos_faltantes && <p className="text-xs text-[#6d7d8d]"><b>Datos faltantes:</b> {s.datos_faltantes}</p>}
+                      <section aria-label={`Fotos de la solicitud #${s.id}`}>
+                        <p className="mb-1 text-[11px] font-extrabold tracking-[.6px] text-[#6d7d8d] uppercase">Fotos</p>
+                        <Fotos entidad="solicitudes" entidadId={String(s.id)} nombre={`Solicitud #${s.id}`} fotos={s.fotos}
+                          puedeBorrar={usuario?.rol === "gerencia"} alCambiar={r.recargar} />
+                      </section>
                     </div>
                     {enBandeja ? (
                       <div className="grid content-start gap-1.5">

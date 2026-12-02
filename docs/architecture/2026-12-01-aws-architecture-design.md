@@ -145,6 +145,8 @@ Hoy la CSP y los demás encabezados los pone **FastAPI** (`app/main.py`). En AWS
 
 ### 5.7 Imágenes con URL prefirmada (fase 2)
 
+> **Actualizado por [ADR-008](decisions/ADR-008-fotos-s3.md) (2026-12-02):** solo `productos` y `solicitudes`, y las fotos de productos son públicas en el catálogo. Lo demás de esta sección sigue vigente.
+
 **Registros con fotos (P-1):** `productos`, `usuarios`, `vendedores`, `clientes`, `solicitudes`. Permisos (*decisión del diseñador*, con los roles existentes `asesor` y `gerencia`):
 
 | Registro | Ver | Subir | Borrar |

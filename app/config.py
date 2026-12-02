@@ -37,6 +37,14 @@ def _float_o_none(nombre: str) -> float | None:
     return float(valor) if valor else None
 
 
+def _nombre_s3(nombre: str, defecto: str = "") -> str:
+    """Bucket o región: van en la política de contenido (CSP), así que solo se aceptan minúsculas, dígitos y guiones."""
+    valor = os.environ.get(nombre, "").strip() or defecto
+    if valor and not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", valor):
+        raise ValueError(f"{nombre} inválido: {valor!r} (solo minúsculas, dígitos y guiones)")
+    return valor
+
+
 def _redes(nombre: str) -> tuple[str, ...]:
     """CIDR separados por coma. Se validan al arrancar: un valor inválido impide iniciar la aplicación."""
     redes = []
@@ -77,6 +85,9 @@ class Config:
     vendedores: tuple = ()
     # Redes de los saltos de confianza (ALB). Vacío = no se confía en ninguna cabecera de cliente.
     redes_proxy: tuple[str, ...] = ()
+    # Bucket privado de fotos. Vacío = sin fotos: el resto de la aplicación funciona igual.
+    imagenes_bucket: str = ""
+    imagenes_region: str = "us-east-2"
 
 
 def cargar_config() -> Config:
@@ -117,6 +128,9 @@ def cargar_config() -> Config:
         agente_key=os.environ.get("AGENTE_KEY", "").strip(),
         whatsapp_numero="".join(ch for ch in os.environ.get("WHATSAPP_NUMERO", "") if ch.isdigit()),
         redes_proxy=_redes("REDES_PROXY"),
+        # Las credenciales de AWS no se configuran aquí: boto3 usa el rol del servidor (o el perfil local).
+        imagenes_bucket=_nombre_s3("IMAGENES_BUCKET"),
+        imagenes_region=_nombre_s3("IMAGENES_REGION", "us-east-2"),
         # Vendedores desde .env (personas del equipo, nunca en el repositorio): VENDEDOR_1_NOMBRE, VENDEDOR_1_CORREO, ...
         vendedores=tuple(
             (os.environ[f"VENDEDOR_{n}_NOMBRE"].strip(), os.environ.get(f"VENDEDOR_{n}_CORREO", "").strip().lower())

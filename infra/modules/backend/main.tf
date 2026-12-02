@@ -35,9 +35,11 @@ locals {
   # Variables de entorno sin secreto. Las reglas de negocio y GEMINI_MODEL se
   # omiten a propósito: los valores aprobados son los de app/config.py.
   entorno = {
-    HTTPS       = "1"
-    APP_URL     = var.app_url
-    REDES_PROXY = join(",", var.cidr_subredes_app)
+    HTTPS           = "1"
+    APP_URL         = var.app_url
+    REDES_PROXY     = join(",", var.cidr_subredes_app)
+    IMAGENES_BUCKET = var.bucket_imagenes
+    IMAGENES_REGION = var.region
   }
 
   etiquetas_instancia = {
@@ -307,9 +309,11 @@ resource "aws_launch_template" "api" {
   vpc_security_group_ids = [aws_security_group.app.id]
 
   metadata_options {
-    http_endpoint               = "enabled"
-    http_tokens                 = "required"
-    http_put_response_hop_limit = 1
+    http_endpoint = "enabled"
+    http_tokens   = "required"
+    # 2 saltos: el contenedor (red bridge de Docker) necesita las credenciales
+    # del rol para firmar las URL de las fotos. Con 1 la respuesta no le llega.
+    http_put_response_hop_limit = 2
   }
 
   block_device_mappings {

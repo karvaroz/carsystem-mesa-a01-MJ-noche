@@ -7,6 +7,7 @@ import type { DriveStep } from "driver.js"
 
 import { useAvisos } from "@/components/avisos"
 import { CargandoTarjetas } from "@/components/estados"
+import { Portada } from "@/components/fotos"
 import { useGuia } from "@/components/guia"
 import { api, ApiError, pesos, type Producto } from "@/lib/api"
 import { agregar } from "@/lib/cotizacion"
@@ -268,14 +269,14 @@ function CatalogoContenido() {
             {lista.map((p, i) => (
               <article key={p.sku} className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-white transition hover:-translate-y-0.5 hover:border-[#d2dce5] hover:shadow-[0_12px_32px_rgba(20,40,60,.07)]">
                 <div className="relative grid h-[130px] place-items-center bg-[linear-gradient(145deg,#f5f8fb,#eaf0f5)]">
-                  <span className={cn("absolute top-3 left-3 flex items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-extrabold before:size-[5px] before:rounded-full before:bg-current",
+                  <Portada fotos={p.fotos} nombre={p.producto} ilustracion={<Ilustracion />} />
+                  <span className={cn("pointer-events-none absolute top-3 left-3 flex items-center gap-1.5 rounded-full px-2 py-1 text-[10px] font-extrabold before:size-[5px] before:rounded-full before:bg-current",
                     p.disponible ? "bg-ok-bg text-ok" : "bg-[#fff5d9] text-[#9b6a00]")}>
                     {p.disponible ? "Disponible" : "Bajo pedido"}
                   </span>
                   {p.requiere_asesor && (
-                    <span className="absolute top-3 right-3 rounded-full bg-[#eaf2f9] px-2 py-1 text-[10px] font-extrabold text-navy-2">Confirmar compatibilidad</span>
+                    <span className="pointer-events-none absolute top-3 right-3 rounded-full bg-[#eaf2f9] px-2 py-1 text-[10px] font-extrabold text-navy-2">Confirmar compatibilidad</span>
                   )}
-                  <Ilustracion />
                 </div>
                 <div className="flex flex-1 flex-col p-4">
                   <p className="mb-1 text-[10px] font-extrabold tracking-[.7px] text-[#8a98a6] uppercase">{p.categoria}</p>

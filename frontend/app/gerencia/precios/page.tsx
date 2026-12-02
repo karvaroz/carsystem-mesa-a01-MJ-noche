@@ -7,6 +7,7 @@ import { useAvisos } from "@/components/avisos"
 import { BotonGuia } from "@/components/boton-guia"
 import { useConfirmar } from "@/components/confirmar"
 import { CargandoTabla, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
+import { DialogoFotosProducto } from "@/components/fotos"
 import { Insignia } from "@/components/insignia"
 import { BarraHerramientas, claseCampo } from "@/components/kpi"
 import { Pagina } from "@/components/pagina"
@@ -48,6 +49,7 @@ export default function Precios() {
   const r = useRecurso(cargar)
   const [editados, setEditados] = useState<Record<string, string>>({})
   const [texto, setTexto] = useState("")
+  const [conFotos, setConFotos] = useState<Producto | null>(null)
   const [nueva, setNueva] = useState(REGLA_VACIA)
   const [editando, setEditando] = useState<Regla | null>(null)
   const [errorRegla, setErrorRegla] = useState("")
@@ -182,6 +184,7 @@ export default function Precios() {
                 <span className="flex gap-2">
                   <Button size="sm" variant={cambiado ? "acento" : "outline"} disabled={!cambiado} onClick={() => guardarPrecio(p)}>Guardar</Button>
                   {cambiado && <Button size="sm" variant="ghost" onClick={() => setEditados((e) => sin(e, p.sku))}>Deshacer</Button>}
+                  <Button size="sm" variant="outline" aria-label={`Fotos de ${p.sku}`} onClick={() => setConFotos(p)}>Fotos</Button>
                 </span>
               )
             } },
@@ -238,6 +241,7 @@ export default function Precios() {
         </form>
       </section>
       {dialogo}
+      {conFotos && <DialogoFotosProducto sku={conFotos.sku} producto={conFotos.producto} cerrar={() => setConFotos(null)} />}
     </Pagina>
   )
 }
