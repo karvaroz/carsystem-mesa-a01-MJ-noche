@@ -1,6 +1,6 @@
 # Arquitectura en AWS para Carsystem 360 (diseño)
 
-**Estado:** Aprobado por el dueño en la conversación del 2026-12-01 ("Approve design"); el registro de aprobación (K088) lo firma el dueño · **Fecha:** 2026-12-01 · **Decisión asociada:** [ADR-006](decisions/ADR-006-aws-terraform.md) (PROPUESTO) · **Playbook:** K078 · **Aprobación de implementación:** ninguna todavía (GOV-AUTH-004)
+**Estado:** Aprobado por el dueño en la conversación del 2026-12-01 ("Approve design"); el registro de aprobación (K088) lo firma el dueño · **Fecha:** 2026-12-01 · **Decisión asociada:** [ADR-006](decisions/ADR-006-aws-terraform.md) (aprobado 2026-12-01: RDS recibe el modelo v3, [ADR-007](decisions/ADR-007-modelo-v3.md)) · **Playbook:** K078 · **Aprobación de implementación:** ninguna todavía (GOV-AUTH-004)
 
 ## 1. Intención
 
@@ -129,15 +129,19 @@ Hoy la CSP y los demás encabezados los pone **FastAPI** (`app/main.py`). En AWS
   Con esto, el *instance refresh* y el máximo de 2 servidores no duplican correos ni reinician los límites.
 - **Acceso de operación:** **SSM Session Manager**. Sin SSH, sin bastión, sin puerto 22 abierto.
 - Variables del contenedor: todas las de `.env.example`. Las secretas van en SSM (5.8). Las demás son valores fijos en Terraform: `HTTPS=1`, `APP_URL=https://<dominio de CloudFront>` (sin ella, los enlaces de los correos apuntan a `127.0.0.1`, `app/config.py:95`), `GEMINI_MODEL`, `SESION_HORAS` y las reglas de negocio (`VIGENCIA_DIAS`, `MARGEN_MINIMO_PCT`, etc.) con los valores aprobados, más `CARSYSTEM_FRONTEND=/no-existe` (ya en el Dockerfile) y las del bucket de imágenes.
-- **IP del cliente (cambio necesario):** `app/api/auth.py` y `app/api/solicitudes.py` limitan peticiones por `request.client.host`. Detrás de CloudFront y del ALB, ese valor sería la IP del ALB para todos, y el límite bloquearía a todos a la vez. Uvicorn ya corre con `--proxy-headers`; hay que agregar `--forwarded-allow-ips` con el rango de las subredes del ALB, y verificar con una prueba que se toma la IP del usuario y no una que el cliente pueda falsificar.
+- **IP del cliente (cambio necesario):** `app/api/auth.py` y `app/api/solicitudes.py` limitan peticiones por `request.client.host`. Detrás de CloudFront y del ALB, ese valor sería la IP del ALB para todos, y el límite bloquearía a todos a la vez. `--forwarded-allow-ips` de Uvicorn no basta. CloudFront agrega la IP del usuario a `X-Forwarded-For`, pero después el ALB agrega la IP de CloudFront, que no es de confianza, así que Uvicorn tomaría la de CloudFront. Por eso CloudFront envía el encabezado `CloudFront-Viewer-Address` (política de petición al origen), y la API lo usa **solo** cuando la conexión viene de las subredes del ALB (variable `REDES_PROXY`). En cualquier otro caso usa la IP de la conexión. Una prueba verifica que un cliente no puede falsificarlo.
 
 ### 5.6 Base de datos (RDS)
 - **RDS PostgreSQL 17**, `db.t4g.micro`, **una zona** (2a), 20 GB gp3, cifrada, en las subredes privadas de datos, sin acceso público.
 - Grupo de seguridad: solo el puerto 5432 desde el grupo de seguridad de la aplicación.
 - Respaldos automáticos de 7 días. **El despliegue se destruye después de la calificación (P-6).** La variable `proteccion_borrado` (activada por defecto) controla la protección de RDS. Para destruir: respaldo con `scripts.respaldo` hacia una copia local, `proteccion_borrado = false`, `apply` y `destroy`. Sin instantánea final, que seguiría costando después. Los buckets y el repositorio de ECR se crean con `force_destroy` para que `destroy` no falle por tener contenido. El bucket del estado de Terraform se conserva.
 - TLS **verificado**: `sslmode=verify-full` con el paquete de CA de RDS dentro de la imagen. Esto cierra el riesgo residual que ADR-005 aceptaba con Supabase.
-- La aplicación usa un **usuario propio** (`carsystem_app`, no el usuario maestro), **dueño del esquema `carsystem`** y sin otros permisos. Debe ser dueño porque al arrancar la aplicación ejecuta `cargar()` (`app/main.py:33`), que crea el esquema, las tablas y las columnas nuevas (`app/db/conexion.py:144-195`). Separar la migración del arranque sería un cambio de código que este diseño no pide. *Decisión del diseñador.* El usuario maestro solo se usa una vez, para crear `carsystem_app` y el esquema.
-- El código ya funciona con PostgreSQL (ADR-005). Los `REVOKE … FROM anon, authenticated` ya se ejecutan solo si esos roles existen (`app/db/conexion.py:189-190`). Activar RLS sin políticas no afecta al dueño de las tablas, así que en RDS no hace falta cambiar nada.
+- **RDS recibe el modelo `carsystem` v3** (decisión del dueño, 2026-12-01; ADR-007). Tres roles separados:
+  - **Usuario maestro de RDS:** se usa una sola vez, para crear los roles y restaurar v3.
+  - **Rol de migración** (`carsystem_owner`, dueño del esquema): ejecuta la restauración de v3 y las migraciones aditivas (v4). Nunca lo usa la API.
+  - **`carsystem_api`:** el rol con el que se conecta la API, con los permisos mínimos y las políticas RLS que ya trae v3 (`db/supabase-v3/permisos.sql`: `SELECT` en catálogos y auditoría, `INSERT/SELECT/UPDATE` en tablas de negocio, sin DDL).
+- **Cambio respecto del borrador anterior:** la API ya no es dueña del esquema ni crea tablas al arrancar. Contra v3, la guarda de `app/db/conexion.py` (#7) impide hoy ese DDL. La versión adaptada a v3 (`feat/app-sobre-v3`) debe arrancar sin DDL y dejar las migraciones como un paso aparte.
+- Las políticas RLS de v3 se conservan tal cual: la API las cumple al no ser dueña de las tablas.
 
 ### 5.7 Imágenes con URL prefirmada (fase 2)
 
@@ -200,7 +204,13 @@ Se extiende `.github/workflows/ci.yml`. Cuando las pruebas pasan en `main`:
 **La infraestructura no se aplica desde CI:** `terraform apply` lo ejecuta el dueño a mano (GOV-AUTH-006).
 
 ## 8. Datos iniciales
-Base nueva. Las tablas y los 9 CSV los carga la propia aplicación al arrancar (`app/main.py:33`, `app/db/cargar.py`); no hace falta un paso aparte. Los usuarios de gerencia y asesor se crean con `scripts.crear_usuario`, que pide la contraseña de forma interactiva (`getpass`). Por eso se ejecuta desde una sesión de **Session Manager** (`docker exec -it … python -m scripts.crear_usuario`), no con Run Command. Los datos que hoy hay en Supabase no se migran, salvo que el dueño lo pida (P-3).
+**Se migra el modelo v3 desde Supabase** (decisión del dueño, 2026-12-01). Pasos, como rol de migración y desde una sesión de Session Manager:
+1. Crear los roles `carsystem_owner` y `carsystem_api`; las contraseñas van solo a SSM.
+2. Restaurar el esquema y los datos de v3 (`carsystem-v3.dump` o `schema.sql` + `datos.sql`) y aplicar `permisos.sql`.
+3. Aplicar la migración aditiva v4 de la versión adaptada a v3.
+4. Verificar conteos frente a Supabase y la prueba de RLS: `carsystem_api` sin DDL; anónimo sin acceso.
+
+Las contraseñas de Supabase no viajan a RDS; los usuarios de la aplicación conservan sus hashes. Los usuarios de gerencia y asesor se crean con `scripts.crear_usuario`, que pide la contraseña de forma interactiva (`getpass`). Por eso se ejecuta desde una sesión de **Session Manager** (`docker exec -it … python -m scripts.crear_usuario`), no con Run Command. Los datos que hoy hay en Supabase no se migran, salvo que el dueño lo pida (P-3).
 
 ## 9. Paso a alta disponibilidad (opción B)
 
@@ -244,6 +254,7 @@ Base nueva. Las tablas y los 9 CSV los carga la propia aplicación al arrancar (
 2. `--forwarded-allow-ips` y prueba de la IP del cliente (5.5).
 3. Paquete de CA de RDS en la imagen y `sslmode=verify-full` (5.6).
 4. Partes específicas de Supabase condicionadas (5.6).
+4b. **Aplicación adaptada al modelo v3** (`feat/app-sobre-v3`): SQL con los nombres de v3, arranque sin DDL contra v3, migración v4 como paso aparte.
 5. API, tabla e interfaz de imágenes (5.7), con su aprobación nombrada de esquema (fase 2).
 5b. Seguridad con varios procesos: bloqueo para los recordatorios y límites de peticiones en PostgreSQL (5.5). Implica una tabla nueva para los límites, con su aprobación nombrada de esquema.
 6. Despliegue en `ci.yml` (7).
@@ -255,7 +266,7 @@ Base nueva. Las tablas y los 9 CSV los carga la propia aplicación al arrancar (
 |---|---|---|
 | P-1 | ¿Qué registros llevan fotos? | **`productos`, `usuarios` (personal), `vendedores`, `clientes` y `solicitudes`.** |
 | P-2 | Tamaño máximo y cantidad | Sin respuesta; se aplica el valor por defecto: 5 MB por foto, 1 por `usuarios` y `vendedores`, hasta 5 por `productos`, `clientes` y `solicitudes`. *Decisión del diseñador, el dueño puede cambiarla.* |
-| P-3 | ¿Migrar los datos de Supabase? | Sin respuesta; valor por defecto: base nueva desde los CSV. |
+| P-3 | ¿Migrar los datos de Supabase? | **Sí: RDS recibe el modelo v3 con sus datos** (2026-12-01, ADR-007). |
 | P-4 | ¿Dos servidores a la vez? | **(a) Cambiar el código** para que sea seguro con varios procesos (sección 5.5). |
 | P-5 | ¿El agente de WhatsApp en AWS? | **Sí.** |
 | P-6 | ¿Cuánto vive el despliegue? | **Se destruye después de la calificación.** |
@@ -263,7 +274,7 @@ Base nueva. Las tablas y los 9 CSV los carga la propia aplicación al arrancar (
 
 ## Fases
 
-- **Fase 1 (antes del 12/12):** toda la infraestructura salvo el bucket de imágenes; los cambios de código 1–4, 5b, 6 y 7 de la sección 12; el agente de WhatsApp publicado.
+- **Fase 1 (antes del 12/12):** toda la infraestructura salvo el bucket de imágenes; los cambios de código 1–4, **4b**, 5b, 6 y 7 de la sección 12; v3 migrado a RDS; el agente de WhatsApp publicado. **La API no se despliega hasta que 4b esté aprobado y fusionado.**
 - **Fase 2 (después):** bucket de imágenes, tabla `imagenes`, API e interfaz de fotos (sección 5.7), con la aprobación nombrada del cambio de esquema (GOV-AUTH-008).
 
 ## 14. Lo que queda a criterio de quien implemente
