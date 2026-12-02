@@ -58,6 +58,11 @@ Los secretos (`GEMINI_API_KEY`, `MAKE_WEBHOOK_URL`, `SECRET_KEY` de sesión) se 
 | `GET /api/catalogo/vehiculos` | público | Selectores de marca, línea y año del buscador (rediseño UX) |
 | `GET /api/productos` | gerencia | Tabla de precios con costo promedio para la pantalla de precios |
 | `GET /api/auth/yo` | asesor, gerencia | La interfaz sabe qué enlaces mostrar (el rol se sigue verificando en cada endpoint) |
+| `GET /api/catalogo`, `GET /api/catalogo/{sku}`, `GET /api/bandeja` | sin cambio | Agregan `fotos: [{id, url}]`; la URL vence a los 15 min ([ADR-008](../architecture/decisions/ADR-008-fotos-s3.md)) |
+| `GET /api/imagenes?entidad&entidad_id` | asesor, gerencia | Fotos activas de un producto o solicitud: `[{id, url}]` |
+| `POST /api/imagenes/subida` | gerencia (`productos`); asesor, gerencia (`solicitudes`) | `{entidad, entidad_id, tipo_contenido, bytes}` → 201 `{id, url}`; `url` es un `PUT` a S3 de 5 min con ese tipo y tamaño. 409 si ya hay 5 fotos; 503 sin bucket |
+| `POST /api/imagenes/{id}/confirmar` | igual que la subida | Comprueba el archivo y lo publica → `{id, url}`. 409 si no se subió; 422 si no es la foto declarada |
+| `DELETE /api/imagenes/{id}` | **gerencia** | Borra el archivo y la fila → `{ok: true}` |
 
 Las páginas ya no son plantillas Jinja2: son la exportación estática de Next.js servida por FastAPI ([ADR-004](../architecture/decisions/ADR-004-interfaz-nextjs-exportada.md)).
 

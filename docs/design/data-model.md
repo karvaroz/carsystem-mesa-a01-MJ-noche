@@ -49,6 +49,7 @@ Carga inicial: un movimiento `saldo_inicial` por SKU con `stock_fisico` (K-5) �
 | `sesiones` | `id` (token aleatorio, guardado como hash), `usuario_id` FK, `creada_en`, `expira_en` | — | Solo el sistema |
 | `auditoria` | `id`, `usuario_id` nulo, `accion`, `tabla`, `registro_id`, `antes` JSON, `despues` JSON, `creado_en` | Solo `INSERT` (sin endpoints de edición ni borrado) | Lectura: gerencia |
 | `meta` | `clave` PK, `valor` | — | Sistema |
+| `imagenes` (v6) | `imagen_id` PK, `entidad`, `entidad_id`, `llave_s3` UNIQUE, `tipo_contenido`, `bytes`, `estado` (pendiente/activa/rechazada), `subida_por` FK, `creada_en` | `entidad` en `productos`, `solicitudes`; JPG, PNG o WebP; `bytes` de 1 a 5 MB | Fotos de productos: lectura pública. De solicitudes: asesor y gerencia. Borrado: gerencia. Los archivos están en S3 ([ADR-008](../architecture/decisions/ADR-008-fotos-s3.md)) |
 
 ### Histórico (solo lectura, para líneas base)
 
