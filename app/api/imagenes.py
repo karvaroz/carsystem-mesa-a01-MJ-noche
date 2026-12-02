@@ -7,11 +7,11 @@ import logging
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.seguridad import requiere_rol
-from app.db.conexion import transaccion
+from app.db.conexion import auditar, conectar, transaccion
 from app.deps import obtener_cfg, obtener_conn
 from app.integraciones import fotos_s3
 from app.reglas.fotos import MAX_BYTES, MAX_FOTOS, formato_real, fotos_de
@@ -45,15 +45,18 @@ def _verificar_permiso(u: dict, entidad: str) -> None:
         raise HTTPException(403, "Solo gerencia cambia las fotos de los productos.")
 
 
-def _bloquear_entidad(conn, entidad: str, entidad_id: str) -> None:
-    """Comprueba que exista y la bloquea: dos subidas simultáneas no rebasan el máximo de fotos."""
+def _bloquear_entidad(conn, entidad: str, entidad_id: str, abierta: bool = False) -> None:
+    """Comprueba que exista y la bloquea: dos subidas simultáneas no rebasan el máximo de fotos.
+    abierta=True rechaza una solicitud ya cerrada."""
     if entidad == "productos":
         f = conn.execute("SELECT 1 FROM productos WHERE sku = ? FOR UPDATE", (entidad_id,)).fetchone()
     else:
-        f = entidad_id.isdigit() and conn.execute("SELECT 1 FROM solicitudes WHERE solicitud_id = ? FOR UPDATE",
+        f = entidad_id.isdigit() and conn.execute("SELECT estado FROM solicitudes WHERE solicitud_id = ? FOR UPDATE",
                                                   (int(entidad_id),)).fetchone()
     if not f:
         raise HTTPException(404, "Referencia no encontrada." if entidad == "productos" else "Solicitud no encontrada.")
+    if abierta and entidad == "solicitudes" and f["estado"] in ("ganada", "perdida"):
+        raise HTTPException(409, "La solicitud ya está cerrada: no admite fotos nuevas.")
 
 
 def _borrar_sin_fallar(cfg, llave: str) -> None:
@@ -71,7 +74,7 @@ def listar(entidad: Entidad, entidad_id: str = Query(pattern=ID_ENTIDAD), conn=D
 
 
 @router.post("/subida", status_code=201)
-def pedir_subida(datos: Subida, conn=Depends(obtener_conn), cfg=Depends(con_bucket), u=Depends(personal)):
+def pedir_subida(datos: Subida, tareas: BackgroundTasks, conn=Depends(obtener_conn), cfg=Depends(con_bucket), u=Depends(personal)):
     _verificar_permiso(u, datos.entidad)
     llave = f"pendientes/{uuid.uuid4()}"
     try:
@@ -80,7 +83,7 @@ def pedir_subida(datos: Subida, conn=Depends(obtener_conn), cfg=Depends(con_buck
         log.error("No se pudo firmar la subida de una foto: %s", type(e).__name__)
         raise HTTPException(503, SIN_S3) from None
     with transaccion(conn, usuario_id=u["id"]):
-        _bloquear_entidad(conn, datos.entidad, datos.entidad_id)
+        _bloquear_entidad(conn, datos.entidad, datos.entidad_id, abierta=True)
         # Cuentan las activas y las pendientes cuya URL de subida sigue viva.
         n = conn.execute("SELECT count(*) FROM imagenes WHERE entidad = ? AND entidad_id = ? AND (estado = 'activa'"
                          " OR (estado = 'pendiente' AND creada_en > now() - make_interval(secs => ?)))",
@@ -90,7 +93,26 @@ def pedir_subida(datos: Subida, conn=Depends(obtener_conn), cfg=Depends(con_buck
         imagen_id = conn.execute(
             "INSERT INTO imagenes (entidad, entidad_id, llave_s3, tipo_contenido, bytes, subida_por) VALUES (?, ?, ?, ?, ?, ?)"
             " RETURNING imagen_id", (datos.entidad, datos.entidad_id, llave, datos.tipo_contenido, datos.bytes, u["id"])).fetchone()[0]
+    tareas.add_task(_limpiar_abandonadas, cfg)
     return {"id": imagen_id, "url": url}
+
+
+def _limpiar_abandonadas(cfg) -> None:
+    """Borra, después de responder, hasta 10 fotos que nadie terminó de publicar en 24 horas: la fila y sus archivos,
+    incluida la copia que dejó una confirmación interrumpida (el ciclo de vida del bucket solo cubre pendientes/)."""
+    conn = conectar(cfg)
+    try:
+        with transaccion(conn):
+            # SKIP LOCKED: otro servidor puede estar limpiando, o alguien borrando la misma foto.
+            for f in conn.execute("SELECT * FROM imagenes WHERE estado <> 'activa' AND creada_en < now() - interval '24 hours'"
+                                  " ORDER BY imagen_id LIMIT 10 FOR UPDATE SKIP LOCKED").fetchall():
+                fotos_s3.borrar(cfg, f["llave_s3"])
+                fotos_s3.borrar(cfg, _llave_publicada(f))
+                conn.execute("DELETE FROM imagenes WHERE imagen_id = ?", (f["imagen_id"],))
+    except fotos_s3.ErroresS3 as e:
+        log.warning("No se pudieron limpiar las fotos abandonadas: %s", type(e).__name__)
+    finally:
+        conn.close()
 
 
 def _imagen(conn, imagen_id: int, bloquear: bool = False):
@@ -118,6 +140,10 @@ def confirmar(imagen_id: int, conn=Depends(obtener_conn), cfg=Depends(con_bucket
         raise HTTPException(503, SIN_S3) from None
 
 
+def _de(f) -> dict:
+    return {"entidad": f["entidad"], "entidad_id": f["entidad_id"]}
+
+
 def _llave_publicada(f) -> str:
     return f"imagenes/{f['entidad']}/{f['entidad_id']}/{f['llave_s3'].removeprefix('pendientes/')}"
 
@@ -139,6 +165,8 @@ def _publicar(conn, cfg, f, u) -> str:
             "UPDATE imagenes SET estado = 'activa', llave_s3 = ? WHERE imagen_id = ? AND estado = 'pendiente' AND"
             " (SELECT count(*) FROM imagenes WHERE entidad = ? AND entidad_id = ? AND estado = 'activa') < ?",
             (destino, f["imagen_id"], f["entidad"], f["entidad_id"], MAX_FOTOS)).rowcount
+        if activada:
+            auditar(conn, u["id"], "subir_foto", "imagenes", f["imagen_id"], None, _de(f))
         actual = conn.execute("SELECT estado FROM imagenes WHERE imagen_id = ?", (f["imagen_id"],)).fetchone()
     if not activada and (actual is None or actual["estado"] != "activa"):  # si ya es activa, otra petición la confirmó
         _borrar_sin_fallar(cfg, destino)
@@ -152,7 +180,7 @@ def eliminar(imagen_id: int, conn=Depends(obtener_conn), cfg=Depends(con_bucket)
     with transaccion(conn, usuario_id=u["id"]):
         # La fila queda bloqueada mientras se borra el archivo: una confirmación simultánea espera y ve que ya no existe.
         f = _imagen(conn, imagen_id, bloquear=True)
-        # Primero el archivo: si S3 falla, la fila queda y se puede reintentar. La auditoría la escribe el trigger.
+        # Primero el archivo: si S3 falla, la fila queda y se puede reintentar.
         try:
             fotos_s3.borrar(cfg, f["llave_s3"])
             if f["estado"] == "pendiente":  # una confirmación interrumpida pudo dejar ya la copia publicada
@@ -161,4 +189,5 @@ def eliminar(imagen_id: int, conn=Depends(obtener_conn), cfg=Depends(con_bucket)
             log.error("S3 falló al borrar la foto %s: %s", imagen_id, type(e).__name__)
             raise HTTPException(503, SIN_S3) from None
         conn.execute("DELETE FROM imagenes WHERE imagen_id = ?", (imagen_id,))
+        auditar(conn, u["id"], "eliminar_foto", "imagenes", imagen_id, None, _de(f))
     return {"ok": True}

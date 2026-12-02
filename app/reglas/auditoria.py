@@ -13,6 +13,7 @@ CAMPOS_INTERNOS = ["actualizado_en", "actualizado_por", "intentos_fallidos", "bl
 # usuarios: el trigger quita hash_contrasena, así que una contraseña cambiada por fuera de la aplicación se ve como un
 # UPDATE sin diferencias. En esa tabla solo se oculta el intento fallido de acceso: sube el contador y nada más cambia.
 # borrador_ia: la IA lo escribe una vez, sobre vacío; reemplazar un texto existente sí es un cambio.
+# imagenes: una subida que nunca llegó a ser una foto visible (pendiente, rechazada o abandonada) no es una acción.
 # Las comparaciones van con IN sobre subconsultas independientes: PostgreSQL las resuelve con una tabla hash, sin recorrer
 # la auditoría una vez por fila. COALESCE evita que un registro_id nulo vuelva nula (y oculte) la condición.
 _EVENTOS = f"SELECT creado_en, tabla, COALESCE(registro_id, '') FROM auditoria WHERE accion NOT IN {TECNICAS}"
@@ -23,6 +24,7 @@ _VISIBLE = f"""(a.accion NOT IN {TECNICAS} OR (
             ELSE a.registro_id END, ''))
   NOT IN ({_EVENTOS} UNION ALL
           SELECT creado_en, 'usuarios', COALESCE(registro_id, '') FROM auditoria WHERE accion = 'login' AND tabla = 'sesiones')
+  AND (a.tabla <> 'imagenes' OR a.antes ->> 'estado' IS NOT DISTINCT FROM 'activa' OR a.despues ->> 'estado' IS NOT DISTINCT FROM 'activa')
   AND (a.accion <> 'UPDATE' OR (
     CASE WHEN a.tabla = 'usuarios' THEN NOT COALESCE(
       (a.despues ->> 'intentos_fallidos')::int > (a.antes ->> 'intentos_fallidos')::int
