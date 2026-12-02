@@ -11,28 +11,33 @@ import { Insignia } from "@/components/insignia"
 import { BarraHerramientas, claseCampo } from "@/components/kpi"
 import { Pagina } from "@/components/pagina"
 import { useManejarError, useRecurso } from "@/components/recurso"
+import { useAvisoSinGuardar } from "@/components/sin-guardar"
 import { TablaDatos } from "@/components/tabla-datos"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
-import { api, pesos } from "@/lib/api"
+import { api, dia, pesos } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 type Producto = { sku: string; producto: string; precio_cop: number; costo_promedio_cop: number }
 type Regla = { id: number; tipo: "segmento" | "oferta"; segmento: string | null; sku: string | null; porcentaje: number; vigente_desde: string | null; vigente_hasta: string | null; activo: number }
-type Datos = { productos: Producto[]; reglas: Regla[] }
+type Datos = { productos: Producto[]; reglas: Regla[]; margen: number }
 
 const cargar = async (): Promise<Datos> => {
-  const [productos, reglas] = await Promise.all([api<Producto[]>("GET", "/api/productos"), api<Regla[]>("GET", "/api/reglas-precio")])
-  return { productos, reglas }
+  const [productos, reglas, m] = await Promise.all([
+    api<Producto[]>("GET", "/api/productos"), api<Regla[]>("GET", "/api/reglas-precio"), api<{ porcentaje: number }>("GET", "/api/margen-minimo"),
+  ])
+  return { productos, reglas, margen: m.porcentaje }
 }
 const PASOS: DriveStep[] = [
-  { element: "#tabla-precios", popover: { title: "Precios de lista", description: "Edite el precio y guarde: se pide confirmación con el precio anterior y el nuevo. El margen se recalcula mientras escribe." } },
+  { element: "#tabla-precios", popover: { title: "Precios de lista", description: "Edite el precio y guarde: se pide confirmación con el precio anterior y el nuevo. La ganancia sobre el costo se recalcula mientras escribe." } },
   { element: "#reglas", popover: { title: "Reglas de descuento", description: "Segmento (permanente, p. ej. talleres) y oferta (temporal). Se suman y nunca bajan del costo + margen mínimo." } },
-  { element: "#nueva-regla", popover: { title: "Crear una regla", description: "Para una oferta, indique fechas y, si quiere, una sola referencia." } },
+  { element: "#nueva-regla", popover: { title: "Crear o editar una regla", description: "Una oferta necesita fecha final y, si quiere, una sola referencia. Antes de guardar verá a qué productos aplica." } },
 ]
-const margen = (precio: number, costo: number) => (costo > 0 ? Math.round((precio / costo - 1) * 100) : null)
+/** Ganancia sobre el costo (la que usa el margen mínimo) y como parte del precio: no son lo mismo. */
+const sobreCosto = (precio: number, costo: number) => (costo > 0 ? Math.round((precio / costo - 1) * 100) : null)
+const delPrecio = (precio: number, costo: number) => (precio > 0 ? Math.round((1 - costo / precio) * 100) : null)
 const sin = (o: Record<string, string>, k: string) => Object.fromEntries(Object.entries(o).filter(([c]) => c !== k))
 const REGLA_VACIA = { tipo: "segmento", segmento: "", sku: "", porcentaje: "", vigente_desde: "", vigente_hasta: "" }
 
@@ -44,8 +49,11 @@ export default function Precios() {
   const [editados, setEditados] = useState<Record<string, string>>({})
   const [texto, setTexto] = useState("")
   const [nueva, setNueva] = useState(REGLA_VACIA)
+  const [editando, setEditando] = useState<Regla | null>(null)
   const [errorRegla, setErrorRegla] = useState("")
+  useAvisoSinGuardar(Object.keys(editados).length > 0 || editando !== null)
   const datos = ("datos" in r && r.datos) || null
+  const minimo = datos?.margen ?? 20
 
   const productos = useMemo(() => {
     const q = texto.trim().toLowerCase()
@@ -55,13 +63,13 @@ export default function Precios() {
   function guardarPrecio(p: Producto) {
     const nuevo = Number(editados[p.sku])
     if (!Number.isFinite(nuevo) || nuevo <= 0) { avisos.error("Escriba un precio mayor que cero."); return }
-    const m = margen(nuevo, p.costo_promedio_cop)
+    const m = sobreCosto(nuevo, p.costo_promedio_cop)
     confirmar({
       titulo: `¿Cambiar el precio de ${p.sku}?`,
       descripcion: (
         <div className="grid gap-2 text-sm">
           <p>{p.producto}: <s>{pesos(p.precio_cop)}</s> → <b className="text-navy">{pesos(nuevo)}</b></p>
-          <p>Margen sobre el costo promedio: <b>{m}%</b>.{m !== null && m < 20 && " Está bajo el margen mínimo: el sistema nunca cotizará por debajo de costo + margen mínimo, aunque la lista sea menor."}</p>
+          <p>Ganancia: <b>{m} % sobre el costo</b> ({delPrecio(nuevo, p.costo_promedio_cop)} % del precio).{m !== null && m < minimo && ` Está bajo el mínimo del ${minimo} %: el sistema nunca cotizará por debajo de costo + ${minimo} %, aunque la lista sea menor.`}</p>
           <p className="text-xs">El cambio queda registrado en la auditoría con su usuario y la hora.</p>
         </div>
       ),
@@ -94,26 +102,54 @@ export default function Precios() {
     })
   }
 
-  async function crearRegla(e: React.FormEvent) {
+  function editar(g: Regla) {
+    setEditando(g)
+    setErrorRegla("")
+    setNueva({ tipo: g.tipo, segmento: g.segmento ?? "", sku: g.sku ?? "", porcentaje: String(g.porcentaje), vigente_desde: g.vigente_desde ?? "", vigente_hasta: g.vigente_hasta ?? "" })
+    document.getElementById("nueva-regla")?.scrollIntoView({ block: "center" })
+    document.getElementById("pct")?.focus({ preventScroll: true })
+  }
+  const soltarRegla = () => { setEditando(null); setNueva(REGLA_VACIA); setErrorRegla("") }
+
+  function guardarRegla(e: React.FormEvent) {
     e.preventDefault()
     setErrorRegla("")
-    if (nueva.tipo === "segmento" && !nueva.segmento) { setErrorRegla("Una regla de segmento necesita el segmento."); return }
-    if (nueva.vigente_desde && nueva.vigente_hasta && nueva.vigente_hasta < nueva.vigente_desde) { setErrorRegla("La fecha final es anterior a la inicial."); return }
-    try {
-      await api("POST", "/api/reglas-precio", { tipo: nueva.tipo, segmento: nueva.segmento || null, sku: nueva.sku || null,
-        porcentaje: Number(nueva.porcentaje), vigente_desde: nueva.vigente_desde || null, vigente_hasta: nueva.vigente_hasta || null })
-      setNueva(REGLA_VACIA)
-      avisos.exito("Regla creada.")
-      r.recargar()
-    } catch (ex) { setErrorRegla(manejar(ex)) }
+    const g = { ...nueva, porcentaje: Number(nueva.porcentaje) }
+    if (g.tipo === "segmento" && !g.segmento) { setErrorRegla("Una regla de segmento necesita el segmento."); return }
+    if (g.tipo === "oferta" && !g.vigente_hasta && (editando?.activo ?? 1)) { setErrorRegla("Una oferta es temporal: indique hasta qué día aplica."); return }
+    if (g.vigente_desde && g.vigente_hasta && g.vigente_hasta < g.vigente_desde) { setErrorRegla("La fecha final es anterior a la inicial."); return }
+    const producto = datos?.productos.find((x) => x.sku === g.sku)
+    if (g.sku && !producto) { setErrorRegla(`La referencia ${g.sku} no existe. Revise el SKU.`); return }
+    confirmar({
+      titulo: editando ? "¿Guardar los cambios de esta regla?" : "¿Crear esta regla?",
+      descripcion: (
+        <div className="grid gap-2 text-sm">
+          <p><b className="text-navy">{g.porcentaje} % de descuento</b> en {producto ? <b>{producto.sku} · {producto.producto}</b> : <b className="text-[#b3261e]">todo el catálogo ({datos?.productos.length} referencias)</b>}</p>
+          <p>Para: <b>{g.segmento || "todos los clientes"}</b> · {g.vigente_desde ? `desde el ${dia(g.vigente_desde)}` : editando ? "sin cambiar el inicio" : "desde hoy"}{g.vigente_hasta ? ` hasta el ${dia(g.vigente_hasta)}` : ", sin fecha final"}</p>
+          <p className="text-xs">{editando && !editando.activo ? "La regla sigue inactiva hasta que la active." : "Aplica a las cotizaciones nuevas."} Ningún precio baja del costo + {minimo} %.</p>
+        </div>
+      ),
+      accion: editando ? "Guardar cambios" : "Crear regla",
+      alConfirmar: async () => {
+        const cuerpo = { tipo: g.tipo, segmento: g.segmento || null, sku: g.sku || null, porcentaje: g.porcentaje,
+          vigente_desde: g.vigente_desde || null, vigente_hasta: g.vigente_hasta || null }
+        try {
+          if (editando) await api("PUT", `/api/reglas-precio/${editando.id}`, { ...cuerpo, activo: !!editando.activo })
+          else await api("POST", "/api/reglas-precio", cuerpo)
+          avisos.exito(editando ? "Regla actualizada." : "Regla creada.")
+          soltarRegla()
+          r.recargar()
+        } catch (ex) { setErrorRegla(manejar(ex)) }
+      },
+    })
   }
 
-  if (r.estado === "sin_permiso") return <Pagina titulo="Precios y reglas" migas={[{ texto: "Gerencia" }, { texto: "Precios y reglas" }]}><SinPermiso /></Pagina>
+  if (r.estado === "sin_permiso") return <Pagina titulo="Precios y reglas" migas={[{ texto: "Gerencia", href: "/gerencia/" }, { texto: "Precios y reglas" }]}><SinPermiso /></Pagina>
 
   return (
-    <Pagina titulo="Precios y reglas" migas={[{ texto: "Gerencia" }, { texto: "Precios y reglas" }]}
+    <Pagina titulo="Precios y reglas" migas={[{ texto: "Gerencia", href: "/gerencia/" }, { texto: "Precios y reglas" }]}
       descripcion="Precio de lista con IVA incluido. Cada cambio queda en la auditoría."
-      acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_precios" listo={!!datos} />}>
+      acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_precios" />}>
       <section id="tabla-precios" aria-labelledby="t-precios" className="mb-8">
         <h2 id="t-precios" className="mb-3 text-lg font-bold text-navy">Precios de lista</h2>
         <BarraHerramientas resultado={datos ? `${productos.length} de ${datos.productos.length} referencias` : undefined}>
@@ -129,14 +165,16 @@ export default function Precios() {
             { titulo: "Producto", celda: (p) => p.producto },
             { titulo: "Costo promedio", celda: (p) => pesos(p.costo_promedio_cop), numerica: true },
             { titulo: "Precio de lista", celda: (p) => (
-              <span className="flex items-center justify-end gap-2 md:justify-start">
-                <Input type="number" min={1} className="w-32 text-right tabular-nums" aria-label={`Precio de lista de ${p.sku}`}
-                  value={editados[p.sku] ?? String(p.precio_cop)} onChange={(e) => setEditados({ ...editados, [p.sku]: e.target.value })} />
+              <span className="flex items-center gap-2">
+                <Input type="number" min={1} className="w-full max-w-32 text-right tabular-nums" aria-label={`Precio de lista de ${p.sku}`}
+                  value={editados[p.sku] ?? String(p.precio_cop)} onChange={(e) => setEditados(e.target.value === String(p.precio_cop) ? sin(editados, p.sku) : { ...editados, [p.sku]: e.target.value })} />
               </span>
             ) },
-            { titulo: "Margen", celda: (p) => {
-              const m = margen(Number(editados[p.sku] ?? p.precio_cop), p.costo_promedio_cop)
-              return <Insignia tono={m !== null && m < 20 ? "peligro" : "ok"}>{m}%</Insignia>
+            { titulo: "Sobre costo", celda: (p) => {
+              const precio = Number(editados[p.sku] ?? p.precio_cop)
+              const m = sobreCosto(precio, p.costo_promedio_cop)
+              return <span className="inline-grid justify-items-start gap-0.5"><Insignia tono={m !== null && m < minimo ? "peligro" : "ok"}>{m} %</Insignia>
+                <span className="text-[11px] text-[#6d7d8d]">{delPrecio(precio, p.costo_promedio_cop)} % del precio</span></span>
             } },
             { titulo: "Acción", sinEtiquetaMovil: true, celda: (p) => {
               const cambiado = editados[p.sku] !== undefined && Number(editados[p.sku]) !== p.precio_cop
@@ -155,21 +193,26 @@ export default function Precios() {
         <h2 id="t-reglas" className="text-lg font-bold text-navy">Reglas de descuento</h2>
         <p className="mb-3 text-sm text-muted-foreground">
           <b>Segmento:</b> descuento permanente para talleres o particulares. <b>Oferta:</b> descuento temporal, opcionalmente para una referencia.
-          Se suman y el precio nunca baja del costo + margen mínimo.
+          Se suman y el precio nunca baja del costo + <b>{minimo} %</b> (margen mínimo; lo fija la configuración del sistema, no esta pantalla).
         </p>
         {datos && datos.reglas.length === 0 && <EstadoVacio titulo="Aún no hay reglas" texto="Todos pagan precio de lista." />}
         {datos && datos.reglas.length > 0 && (
           <TablaDatos titulo="Reglas de descuento" filas={datos.reglas} clave={(g) => g.id} columnas={[
             { titulo: "Tipo", celda: (g) => (g.tipo === "segmento" ? "Segmento" : "Oferta") },
-            { titulo: "Aplica a", celda: (g) => `${g.segmento ?? "Todos"}${g.sku ? ` · ${g.sku}` : ""}` },
+            { titulo: "Aplica a", celda: (g) => `${g.segmento ?? "Todos los clientes"} · ${g.sku ?? "todo el catálogo"}` },
             { titulo: "Descuento", celda: (g) => `${g.porcentaje}%`, numerica: true },
-            { titulo: "Vigencia", celda: (g) => (g.vigente_desde || g.vigente_hasta ? `${g.vigente_desde ?? "—"} → ${g.vigente_hasta ?? "—"}` : "Permanente") },
+            { titulo: "Vigencia", celda: (g) => (g.vigente_hasta ? `${dia(g.vigente_desde)} a ${dia(g.vigente_hasta)}` : `Desde ${dia(g.vigente_desde)}, sin fecha final`) },
             { titulo: "Estado", celda: (g) => <Insignia tono={g.activo ? "ok" : "neutro"}>{g.activo ? "Activa" : "Inactiva"}</Insignia> },
-            { titulo: "Acción", sinEtiquetaMovil: true, celda: (g) => <Button size="sm" variant="outline" onClick={() => alternarRegla(g)}>{g.activo ? "Desactivar" : "Activar"}</Button> },
+            { titulo: "Acción", sinEtiquetaMovil: true, anchoMovil: true, celda: (g) => (
+              <span className="flex gap-2">
+                <Button size="sm" variant="outline" onClick={() => editar(g)} aria-label={`Editar la regla ${g.id}`}>Editar</Button>
+                <Button size="sm" variant="outline" onClick={() => alternarRegla(g)}>{g.activo ? "Desactivar" : "Activar"}</Button>
+              </span>
+            ) },
           ]} />
         )}
-        <form id="nueva-regla" onSubmit={crearRegla} className="mt-4 grid gap-3 rounded-2xl border border-line bg-white p-4 sm:grid-cols-3 lg:grid-cols-7 lg:items-end" aria-labelledby="t-nueva">
-          <h3 id="t-nueva" className="font-bold text-navy sm:col-span-3 lg:col-span-7">Nueva regla</h3>
+        <form id="nueva-regla" onSubmit={guardarRegla} className="mt-4 grid gap-3 rounded-2xl border border-line bg-white p-4 sm:grid-cols-3 lg:grid-cols-7 lg:items-end" aria-labelledby="t-nueva">
+          <h3 id="t-nueva" className="font-bold text-navy sm:col-span-3 lg:col-span-7">{editando ? `Editar la regla ${editando.id}` : "Nueva regla"}</h3>
           <div className="grid gap-1.5"><Label htmlFor="tipo">Tipo</Label>
             <NativeSelect id="tipo" className="w-full" value={nueva.tipo} onChange={(e) => setNueva({ ...nueva, tipo: e.target.value })}>
               <NativeSelectOption value="segmento">Segmento</NativeSelectOption>
@@ -181,15 +224,16 @@ export default function Precios() {
               <NativeSelectOption value="Taller">Taller</NativeSelectOption>
               <NativeSelectOption value="Particular">Particular</NativeSelectOption>
             </NativeSelect></div>
-          <div className="grid gap-1.5"><Label htmlFor="sku">SKU (opcional)</Label>
+          <div className="grid gap-1.5"><Label htmlFor="sku">SKU (vacío: todo el catálogo)</Label>
             <Input id="sku" maxLength={6} placeholder="FI-601" pattern="[A-Z]{2}-[0-9]{3}" value={nueva.sku} onChange={(e) => setNueva({ ...nueva, sku: e.target.value.toUpperCase() })} /></div>
           <div className="grid gap-1.5"><Label htmlFor="pct">Descuento % <span className="text-destructive">*</span></Label>
             <Input id="pct" type="number" min={0} max={100} step={0.5} required value={nueva.porcentaje} onChange={(e) => setNueva({ ...nueva, porcentaje: e.target.value })} /></div>
           <div className="grid gap-1.5"><Label htmlFor="desde">Desde</Label>
             <Input id="desde" type="date" value={nueva.vigente_desde} onChange={(e) => setNueva({ ...nueva, vigente_desde: e.target.value })} /></div>
-          <div className="grid gap-1.5"><Label htmlFor="hasta">Hasta</Label>
+          <div className="grid gap-1.5"><Label htmlFor="hasta">Hasta{nueva.tipo === "oferta" && <span className="text-destructive"> *</span>}</Label>
             <Input id="hasta" type="date" value={nueva.vigente_hasta} onChange={(e) => setNueva({ ...nueva, vigente_hasta: e.target.value })} /></div>
-          <Button type="submit" variant="acento">Agregar regla</Button>
+          <div className="flex flex-wrap gap-2"><Button type="submit" variant="acento">{editando ? "Guardar" : "Agregar regla"}</Button>
+            {editando && <Button type="button" variant="ghost" onClick={soltarRegla}>Cancelar</Button>}</div>
           {errorRegla && <p role="alert" className="text-sm text-destructive sm:col-span-3 lg:col-span-7">{errorRegla}</p>}
         </form>
       </section>

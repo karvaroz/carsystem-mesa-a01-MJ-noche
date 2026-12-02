@@ -21,6 +21,7 @@ const EQUIPO = [
   { href: "/existencias/", texto: "Existencias" },
 ]
 const GERENCIA = [
+  { href: "/gerencia/", texto: "Resultados" },
   { href: "/gerencia/precios/", texto: "Precios y reglas" },
   { href: "/gerencia/rfm/", texto: "Cartera RFM" },
   { href: "/gerencia/usuarios/", texto: "Usuarios" },
@@ -34,10 +35,10 @@ export function Encabezado() {
   const ruta = usePathname() ?? "/"
   const router = useRouter()
   const unidades = cesta.reduce((n, i) => n + i.cantidad, 0)
-  const activo = (href: string) => (href === "/" ? ruta === "/" : ruta.startsWith(href))
+  const activo = (href: string) => (href === "/" || href === "/gerencia/" ? ruta === href : ruta.startsWith(href))
   // La interfaz solo organiza enlaces; el rol lo verifica la API en cada endpoint (SR-03).
   const enlaces = usuario ? EQUIPO : CLIENTE
-  const enGerencia = GERENCIA.some((g) => activo(g.href))
+  const enGerencia = ruta.startsWith("/gerencia/")
 
   async function salir() {
     await api("POST", "/api/auth/logout").catch(() => {})
@@ -57,22 +58,22 @@ export function Encabezado() {
         </div>
       </div>
       <header className="border-b border-line bg-white">
-        <div className="mx-auto flex max-w-[1240px] flex-wrap items-center gap-x-8 gap-y-2 px-4 py-3.5 sm:px-7">
+        <div className="mx-auto flex max-w-[1240px] flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 sm:px-7 md:gap-x-8 md:py-3.5">
           <Link href="/" className="flex items-center gap-2.5" aria-label="Carsystem 360, inicio">
-            <span aria-hidden className="grid size-10 place-items-center rounded-xl bg-amber text-xl font-black text-navy shadow-[inset_0_-3px_0_rgba(0,0,0,.12)]">C</span>
-            <span className="text-xl font-extrabold tracking-tight text-navy">Carsystem <span className="font-semibold text-[#6d7d8d]">360</span></span>
+            <span aria-hidden className="grid size-9 place-items-center rounded-xl bg-amber text-lg md:size-10 md:text-xl font-black text-navy shadow-[inset_0_-3px_0_rgba(0,0,0,.12)]">C</span>
+            <span className="text-lg font-extrabold tracking-tight text-navy md:text-xl">Carsystem <span className="font-semibold text-[#6d7d8d]">360</span></span>
           </Link>
-          <nav aria-label="Navegación principal" className="order-3 -mx-2.5 flex basis-full flex-wrap items-center gap-x-0.5 text-sm font-semibold text-[#526477] md:order-none md:mx-0 md:flex-1 md:basis-auto md:gap-1">
+          <nav aria-label="Navegación principal" className="order-3 -mx-2 flex basis-full items-center justify-between text-[13px] sm:text-sm font-semibold text-[#526477] md:order-none md:mx-0 md:flex-1 md:basis-auto md:gap-1">
             {enlaces.map((e) => (
               <Link key={e.href} href={e.href} aria-current={activo(e.href) ? "page" : undefined}
-                className={cn("relative rounded-lg px-2.5 py-2 whitespace-nowrap hover:bg-muted hover:text-navy",
+                className={cn("relative rounded-lg px-2 py-2.5 whitespace-nowrap md:px-2.5 md:py-2 hover:bg-muted hover:text-navy",
                   activo(e.href) && "text-navy after:absolute after:inset-x-2.5 after:-bottom-0.5 after:h-[3px] after:rounded after:bg-amber")}>
                 {e.texto}
               </Link>
             ))}
             {usuario?.rol === "gerencia" && (
               <DropdownMenu>
-                <DropdownMenuTrigger className={cn("relative rounded-lg px-2.5 py-2 whitespace-nowrap hover:bg-muted hover:text-navy",
+                <DropdownMenuTrigger className={cn("relative rounded-lg px-2 py-2.5 whitespace-nowrap md:px-2.5 md:py-2 hover:bg-muted hover:text-navy",
                   enGerencia && "text-navy after:absolute after:inset-x-2.5 after:-bottom-0.5 after:h-[3px] after:rounded after:bg-amber")}>
                   Gerencia ▾
                 </DropdownMenuTrigger>
@@ -80,8 +81,8 @@ export function Encabezado() {
                   <DropdownMenuLabel>Gerencia</DropdownMenuLabel>
                   <DropdownMenuSeparator />
                   {GERENCIA.map((g) => (
-                    <DropdownMenuItem key={g.href} onSelect={() => router.push(g.href)} className={cn(activo(g.href) && "font-semibold text-navy")}>
-                      {g.texto}
+                    <DropdownMenuItem key={g.href} asChild className={cn("min-h-9", activo(g.href) && "font-semibold text-navy")}>
+                      <Link href={g.href} aria-current={activo(g.href) ? "page" : undefined}>{g.texto}</Link>
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuContent>
@@ -102,7 +103,8 @@ export function Encabezado() {
                 <DropdownMenuContent align="end">
                   <DropdownMenuLabel>{usuario.usuario} · {usuario.rol === "gerencia" ? "Gerencia" : "Asesor"}</DropdownMenuLabel>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={salir}>Cerrar sesión</DropdownMenuItem>
+                  <DropdownMenuItem asChild className="min-h-9"><Link href="/cuenta/">Cambiar mi contraseña</Link></DropdownMenuItem>
+                  <DropdownMenuItem onSelect={salir} className="min-h-9">Cerrar sesión</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : (

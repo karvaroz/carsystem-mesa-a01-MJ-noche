@@ -46,6 +46,9 @@ export const pesos = (v: number | null | undefined) =>
 export const fecha = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString("es-CO", { dateStyle: "short", timeStyle: "short" }) : "—"
 
+/** Día calendario 'AAAA-MM-DD' → '2/12/2026', sin pasar por zonas horarias. */
+export const dia = (d: string | null | undefined) => (d ? d.slice(0, 10).split("-").reverse().map(Number).join("/") : "—")
+
 export type Rol = "asesor" | "gerencia"
 export type Usuario = { usuario: string; rol: Rol }
 
@@ -70,7 +73,8 @@ export type ItemSolicitud = {
 
 export type SolicitudBandeja = {
   id: number
-  estado: "en_bandeja" | "precio_enviado"
+  codigo: string | null
+  estado: "en_bandeja" | "precio_enviado" | "ganada" | "perdida"
   canal: string
   urgencia: "alta" | "media" | "baja" | null
   borrador_ia: string | null
@@ -86,5 +90,18 @@ export type SolicitudBandeja = {
   envio_pendiente: number
   cliente: string
   segmento: string
+  correo: string | null
+  /** 1 si alguien del equipo guardó el borrador: ya no es el texto de la IA */
+  borrador_editado: number
+  motivo_perdida: string | null
+  valor_venta: number | null
+  cerrada_en: string | null
+  cerrada_por: string | null
   items: ItemSolicitud[]
+}
+
+/** Enlace de correo. La dirección también se codifica: la escribió el cliente y no debe agregar destinatarios ni texto. */
+export function mailto(correo: string, asunto: string, cuerpo = "") {
+  const para = correo.split("@").map(encodeURIComponent).join("@")
+  return `mailto:${para}?subject=${encodeURIComponent(asunto)}${cuerpo && `&body=${encodeURIComponent(cuerpo)}`}`
 }

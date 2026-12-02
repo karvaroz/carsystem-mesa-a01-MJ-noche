@@ -25,6 +25,11 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode("ascii")).hexdigest()
 
 
+def anular_enlaces(conn, usuario_id: int) -> None:
+    """Un enlace nuevo o una contraseña cambiada dejan sin efecto los enlaces sin usar."""
+    conn.execute("UPDATE restablecimientos SET usado_en = ? WHERE usuario_id = ? AND usado_en IS NULL", (ahora(), usuario_id))
+
+
 def crear_enlace(conn, cfg, usuario_id: int, motivo: str) -> str | None:
     """Crea un token y devuelve el enlace. None si se pidió otro hace menos de 2 minutos."""
     t = datetime.now(timezone.utc)
@@ -33,8 +38,7 @@ def crear_enlace(conn, cfg, usuario_id: int, motivo: str) -> str | None:
         (usuario_id, _iso(t - ESPERA_ENTRE_ENVIOS))).fetchone()
     if reciente and motivo == "olvido":
         return None
-    # Un enlace nuevo invalida los anteriores sin usar.
-    conn.execute("UPDATE restablecimientos SET usado_en = ? WHERE usuario_id = ? AND usado_en IS NULL", (_iso(t), usuario_id))
+    anular_enlaces(conn, usuario_id)
     token = secrets.token_urlsafe(32)
     conn.execute("INSERT INTO restablecimientos (token_hash, usuario_id, motivo, creado_en, expira_en) VALUES (?, ?, ?, ?, ?)",
                  (_hash(token), usuario_id, motivo, _iso(t), _iso(t + VIGENCIA[motivo])))

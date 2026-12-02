@@ -21,7 +21,7 @@ import { agregar, cambiarCantidad, MAX_ITEMS, quitar, useCesta, vaciar } from "@
 
 const ORIGENES = ["Cliente recurrente", "Publicación Instagram", "Pauta Instagram", "Publicación Facebook",
   "Perfil de Google", "Referido", "Difusión WhatsApp talleres", "Otro"]
-type Respuesta = { id: number; estado: string; mensaje: string; precio_total?: number; vigencia_hasta?: string; items?: ItemSolicitud[] }
+type Respuesta = { id: number; estado: string; mensaje: string; correo_enviado?: boolean; whatsapp_url?: string | null; precio_total?: number; vigencia_hasta?: string; items?: ItemSolicitud[] }
 const PASOS: DriveStep[] = [
   { element: "#seccion-paso-1", popover: { title: "1. Sus repuestos", description: "Lo que agregó desde el catálogo. Ajuste cantidades o agregue hasta 5 referencias." } },
   { element: "#seccion-paso-2", popover: { title: "2. Su vehículo", description: "Con marca, línea y año confirmamos la compatibilidad al instante." } },
@@ -123,8 +123,13 @@ function Formulario() {
             <h2 className="font-bold text-navy">¿Qué sigue?</h2>
             <ol className="grid list-decimal gap-2 pl-5">
               {conPrecio ? <>
-                <li>Revise el correo con la cotización (también la carpeta de spam).</li>
-                <li>Para comprar, responda el correo o escríbanos por WhatsApp citando el número #{respuesta.id}.</li>
+                {respuesta.correo_enviado
+                  ? <li>Revise el correo con la cotización (también la carpeta de spam).</li>
+                  : <li>Guarde el número <b>#{respuesta.id}</b> o una captura de esta página: el correo todavía no ha salido.</li>}
+                <li>{respuesta.whatsapp_url
+                  ? <>Para comprar, <a className="font-semibold text-navy underline" href={respuesta.whatsapp_url} target="_blank" rel="noopener noreferrer">escríbanos por WhatsApp</a>{respuesta.correo_enviado && " o responda el correo"}.</>
+                  : respuesta.correo_enviado ? <>Para comprar, responda el correo citando el número #{respuesta.id}.</>
+                    : <>Para comprar, acérquese al mostrador con el número #{respuesta.id}; un asesor también puede contactarlo.</>}</li>
                 <li>Entregamos en el área metropolitana en las rutas de las 10:00 a. m. y 3:00 p. m.</li>
               </> : <>
                 <li>Un asesor confirma la compatibilidad o la disponibilidad.</li>
@@ -142,7 +147,7 @@ function Formulario() {
   return (
     <Pagina titulo="Su cotización" migas={[{ texto: "Catálogo", href: "/" }, { texto: "Cotización" }]}
       descripcion="Tres pasos. Si hay existencias, el precio le llega en segundos; si no, un asesor le responde."
-      acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_cotizacion" listo={false} />}>
+      acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_cotizacion" />}>
       <form onSubmit={enviar} noValidate className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
         <div className="grid gap-5">
           <Paso n={1} titulo={`Repuestos (${cesta.length} de ${MAX_ITEMS})`} descripcion="El precio final se calcula según su tipo de cliente y las existencias.">
@@ -196,7 +201,7 @@ function Formulario() {
                 <Input id="nombre" required maxLength={80} autoComplete="name" value={f.nombre} onChange={set("nombre")} aria-invalid={!!campos.nombre} aria-describedby={campos.nombre ? "nombre-error" : undefined} />{err("nombre")}</div>
               <div className="grid gap-1.5"><Label htmlFor="correo">Correo<Req /></Label>
                 <Input id="correo" type="email" required maxLength={120} autoComplete="email" value={f.correo} onChange={set("correo")} aria-invalid={!!campos.correo} aria-describedby={campos.correo ? "correo-error" : "correo-ayuda"} />
-                {campos.correo ? err("correo") : <span id="correo-ayuda" className="text-xs text-[#6d7d8d]">Ahí le enviamos la cotización.</span>}</div>
+                {campos.correo ? err("correo") : <span id="correo-ayuda" className="text-xs text-[#6d7d8d]">Ahí le escribimos con la cotización.</span>}</div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="grid gap-1.5"><Label htmlFor="tipo">Usted es</Label>
                   <NativeSelect id="tipo" className="w-full" value={f.tipo_cliente} onChange={set("tipo_cliente")}>
