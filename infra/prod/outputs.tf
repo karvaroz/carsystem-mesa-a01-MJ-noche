@@ -52,3 +52,18 @@ output "grupo_logs" {
   description = "Grupo de CloudWatch Logs de la API."
   value       = module.backend.grupo_logs
 }
+
+output "dominio_cloudfront" {
+  description = "Dominio público de la aplicación."
+  value       = module.frontend.dominio_cloudfront
+}
+
+output "id_distribucion" {
+  description = "ID de la distribución de CloudFront."
+  value       = module.frontend.id_distribucion
+}
+
+output "bucket_frontend" {
+  description = "Bucket S3 del frontend."
+  value       = module.frontend.bucket_frontend
+}

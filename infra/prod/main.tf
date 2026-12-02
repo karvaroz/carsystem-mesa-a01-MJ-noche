@@ -16,10 +16,9 @@ module "red" {
   region = var.region
 }
 
-# Dominio público de la aplicación. Valor provisional: la tarea 7 lo reemplaza
-# por el dominio de CloudFront (https://<id>.cloudfront.net).
+# Dominio público de la aplicación (https://<id>.cloudfront.net).
 locals {
-  app_url = "https://pendiente.invalid"
+  app_url = "https://${module.frontend.dominio_cloudfront}"
 }
 
 module "backend" {
@@ -45,4 +44,13 @@ module "datos" {
   multi_az           = var.rds_multi_az
 }
 
-# Las tareas 7 y 8 agregan aquí los módulos de frontend, observabilidad e iam.
+module "frontend" {
+  source = "../modules/frontend"
+
+  vpc_id    = module.red.vpc_id
+  arn_alb   = module.backend.arn_alb
+  dns_alb   = module.backend.dns_alb
+  sg_alb_id = module.backend.sg_alb_id
+}
+
+# La tarea 8 agrega aquí los módulos de observabilidad e iam.
