@@ -13,6 +13,7 @@ from app.agente.servicio import asignar_codigo, whatsapp_url
 from app.ia import gemini
 from app.integraciones import make, seguimiento
 from app.reglas import campanas
+from app.reglas.fotos import fotos_de
 from app.reglas.precio import TOTAL_MAXIMO, TotalFueraDeRango, cotizar
 
 router = APIRouter(prefix="/api", tags=["solicitudes"])
@@ -228,7 +229,8 @@ ORDEN_URGENCIA = "CASE urgencia WHEN 'alta' THEN 0 WHEN 'media' THEN 1 WHEN 'baj
 
 
 @router.get("/bandeja")
-def bandeja(estado: Literal["pendientes", "abiertas"] = "pendientes", conn=Depends(obtener_conn), u=Depends(personal)):
+def bandeja(estado: Literal["pendientes", "abiertas"] = "pendientes", conn=Depends(obtener_conn),
+            cfg=Depends(obtener_cfg), u=Depends(personal)):
     if estado == "pendientes":
         # Una solicitud cerrada nunca vuelve a la bandeja, aunque su correo siga pendiente.
         where = "s.estado = 'en_bandeja' OR (s.estado = 'precio_enviado' AND s.envio_pendiente)"
@@ -243,7 +245,9 @@ def bandeja(estado: Literal["pendientes", "abiertas"] = "pendientes", conn=Depen
         " LEFT JOIN vendedores v ON v.vendedor_id = w.vendedor_id"
         f" JOIN clientes c ON c.cliente_id = s.cliente_id WHERE {where} ORDER BY {ORDEN_URGENCIA}, s.first_message_at LIMIT 100"
     ).fetchall())
+    fotos = fotos_de(conn, cfg, "solicitudes", [str(s["id"]) for s in sols])
     for s in sols:
+        s["fotos"] = fotos.get(str(s["id"]), [])
         s["items"] = filas(conn.execute(
             "SELECT i.sku, p.nombre AS producto, i.cantidad, i.precio_unitario, COALESCE(sa.saldo, 0) AS existencias"
             " FROM solicitud_items i JOIN productos p ON p.sku = i.sku LEFT JOIN saldo_actual sa ON sa.sku = i.sku"

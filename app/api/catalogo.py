@@ -2,7 +2,8 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.db.conexion import filas
-from app.deps import obtener_conn
+from app.deps import obtener_cfg, obtener_conn
+from app.reglas.fotos import fotos_de
 
 router = APIRouter(prefix="/api/catalogo", tags=["catálogo"])
 
@@ -52,12 +53,16 @@ def buscar(
     anio: int | None = Query(None, ge=1950, le=2030),
     q: str | None = Query(None, max_length=60),
     conn=Depends(obtener_conn),
+    cfg=Depends(obtener_cfg),
 ):
     vehiculo = bool(marca or linea or anio)
     compat = compatibilidades_que_aplican(conn, marca, linea, anio) if vehiculo else []
     skus = sorted({c["sku"] for c in compat}) if vehiculo else None
     resultado = []
-    for p in _productos(conn, skus, q):
+    productos = _productos(conn, skus, q)
+    fotos = fotos_de(conn, cfg, "productos", [p["sku"] for p in productos])
+    for p in productos:
+        p["fotos"] = fotos.get(p["sku"], [])
         filas_sku = [c for c in compat if c["sku"] == p["sku"]]
         p["disponible"] = bool(p["disponible"])
         p["requiere_asesor"] = (not filas_sku or all(c["requiere_asesor"] for c in filas_sku)) if vehiculo else None
@@ -80,12 +85,13 @@ def vehiculos(conn=Depends(obtener_conn)):
 
 
 @router.get("/{sku}")
-def ficha(sku: str, conn=Depends(obtener_conn)):
+def ficha(sku: str, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
     p = _productos(conn, [sku[:10]], None)
     if not p:
         raise HTTPException(404, "Referencia no encontrada.")
     ficha = p[0]
     ficha["disponible"] = bool(ficha["disponible"])
+    ficha["fotos"] = fotos_de(conn, cfg, "productos", [ficha["sku"]]).get(ficha["sku"], [])
     ficha["compatibilidades"] = filas(conn.execute(
         "SELECT COALESCE(marca_vehiculo, '') AS marca, COALESCE(linea, '') AS linea, anio_desde, anio_hasta, motor, nota,"
         " requiere_asesor FROM compatibilidades WHERE sku = ? ORDER BY compatibilidad_id",

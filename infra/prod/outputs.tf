@@ -77,3 +77,8 @@ output "topico_alertas" {
   description = "ARN del tópico SNS de alertas."
   value       = module.observabilidad.topico_alertas
 }
+
+output "bucket_imagenes" {
+  description = "Bucket S3 de las fotos."
+  value       = module.imagenes.bucket
+}

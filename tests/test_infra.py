@@ -16,10 +16,11 @@ def test_csp_de_cloudfront_igual_a_la_api(cliente):
     # La API y CloudFront deben enviar la misma política: si una cambia, esta prueba falla.
     respuesta = cliente.get("/api/salud")
     assert respuesta.status_code == 200
-    assert respuesta.headers["content-security-policy"] == _csp_de_cloudfront()
+    # Sin bucket configurado, la API no agrega el origen de las fotos.
+    assert respuesta.headers["content-security-policy"] == _csp_de_cloudfront().replace(" ${var.origen_imagenes}", "")
 
 
 def test_csp_de_cloudfront_igual_a_la_constante():
     # Sin base de datos: detecta la deriva entre Terraform y app.main.CSP_APP.
     from app.main import CSP_APP
-    assert _csp_de_cloudfront() == CSP_APP
+    assert _csp_de_cloudfront() == CSP_APP.format(fotos=" ${var.origen_imagenes}")

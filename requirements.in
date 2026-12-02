@@ -4,3 +4,4 @@ httpx
 bcrypt
 pytest
 psycopg[binary]
+boto3

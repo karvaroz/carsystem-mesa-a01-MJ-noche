@@ -62,3 +62,8 @@ output "arn_parametro_imagen" {
   description = "ARN del parámetro SSM con la etiqueta de la imagen (/carsystem/prod/app/imagen)."
   value       = aws_ssm_parameter.imagen.arn
 }
+
+output "rol_api" {
+  description = "Nombre del rol IAM de los servidores de la API."
+  value       = aws_iam_role.instancia.name
+}

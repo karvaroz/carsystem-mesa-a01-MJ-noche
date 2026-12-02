@@ -47,3 +47,8 @@ variable "asg_max" {
   type        = number
   default     = 2
 }
+
+variable "bucket_imagenes" {
+  description = "Bucket S3 de las fotos (IMAGENES_BUCKET)."
+  type        = string
+}

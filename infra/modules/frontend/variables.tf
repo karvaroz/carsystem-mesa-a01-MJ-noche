@@ -17,3 +17,8 @@ variable "vpc_id" {
   description = "ID de la VPC donde CloudFront crea su grupo de seguridad administrado."
   type        = string
 }
+
+variable "origen_imagenes" {
+  description = "Origen https del bucket de fotos; la CSP permite mostrarlas y subirlas."
+  type        = string
+}
