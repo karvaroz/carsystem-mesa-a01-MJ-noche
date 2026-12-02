@@ -14,7 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.agente.servicio import sembrar_vendedores
 from app.api import agente, auth, catalogo, gerencia, kpi, solicitudes
-from app.auth.seguridad import LimitadorIP
+from app.auth.seguridad import LimitadorPG
 from app.config import Config, cargar_config
 from app.db.conexion import VERSION, conectar, version_esquema
 from app.integraciones import seguimiento
@@ -55,7 +55,7 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
     app = FastAPI(title="Carsystem 360 · MVP", version="1.0.0", lifespan=ciclo_de_vida,
                   docs_url="/api/docs", redoc_url=None, openapi_url="/openapi.json")
     app.state.cfg = cfg
-    app.state.limitador = LimitadorIP()
+    app.state.limitador = LimitadorPG(cfg)
 
     @app.middleware("http")
     async def encabezados(request: Request, call_next):

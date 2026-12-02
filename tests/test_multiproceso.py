@@ -40,3 +40,51 @@ def test_dos_ciclos_a_la_vez_envian_una_sola_vez(cliente, cfg, enviados):
         resultados = list(ex.map(lambda _: seguimiento.ciclo(cfg), range(2)))
     assert sum(r["recordatorios"] for r in resultados) == 1
     assert [t for t, _ in enviados].count("recordatorio") == 1
+
+
+# --- Tarea 2: límites compartidos por PostgreSQL ---------------------------------------------------------------
+
+import psycopg
+import pytest
+
+from app.auth.seguridad import LimitadorPG
+
+
+def test_limite_compartido_entre_dos_servidores(cliente, cfg):
+    a, b = LimitadorPG(cfg), LimitadorPG(cfg)
+    assert [a.permitir("login:1.2.3.4", 3, 60) for _ in range(2)] == [True, True]
+    assert b.permitir("login:1.2.3.4", 3, 60) is True
+    assert a.permitir("login:1.2.3.4", 3, 60) is False
+
+
+def test_eventos_viejos_no_cuentan(cliente, cfg):
+    lim = LimitadorPG(cfg)
+    assert lim.permitir("k", 1, 60) is True
+    assert lim.permitir("k", 1, 60) is False
+    # carsystem_api no tiene UPDATE a propósito: el envejecimiento se simula con el dueño de las tablas.
+    with psycopg.connect(cfg.database_url_admin, autocommit=True) as admin:
+        admin.execute("UPDATE carsystem.eventos_limite SET creado_en = now() - interval '61 seconds'")
+    assert lim.permitir("k", 1, 60) is True
+
+
+def test_claves_independientes(cliente, cfg):
+    lim = LimitadorPG(cfg)
+    assert lim.permitir("a", 1, 60) and lim.permitir("b", 1, 60)
+
+
+def test_peticiones_simultaneas_respetan_el_maximo(cliente, cfg):
+    lim = LimitadorPG(cfg)
+    with ThreadPoolExecutor(8) as ex:
+        r = list(ex.map(lambda _: lim.permitir("carrera", 3, 60), range(8)))
+    assert r.count(True) == 3
+
+
+def test_la_api_no_puede_alterar_eventos_limite(cliente, cfg):
+    conn = conectar(cfg)
+    try:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("ALTER TABLE eventos_limite ADD COLUMN x int")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("UPDATE eventos_limite SET clave = 'x'")
+    finally:
+        conn.close()
