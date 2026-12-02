@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Runbook paso 9: crea los roles en RDS y deja la base en v3 + v4 + v5, por un túnel de Session Manager.
+# Requisitos: plugin de Session Manager, el entorno de Python del proyecto (psycopg), secretos ya cargados
+# (cargar-secretos.sh), un servidor encendido con HealthCheck/ReplaceUnhealthy suspendidos.
+# Uso (desde la raíz del repositorio):  bash infra/prod/migrar-base.sh [ruta/al/python]
+# Todo corre en esta máquina (sin Docker: en Docker Desktop, --network host no ve el túnel).
+# Las claves se leen de Secrets Manager / SSM y pasan por variables de entorno: nunca se muestran.
+set -euo pipefail
+export PATH="$HOME/.local/bin:$PATH"
+REGION=us-east-2
+PUERTO=5433
+RAIZ=$(git rev-parse --show-toplevel)
+PY=${1:-python3}  # o la ruta al Python del entorno del proyecto, p. ej. .venv/bin/python
+"$PY" -c "import psycopg" || { echo "El Python $PY no tiene psycopg (pip install -r requirements.txt)."; exit 1; }
+command -v session-manager-plugin >/dev/null || { echo "Falta el plugin de Session Manager."; exit 1; }
+cd "$RAIZ"
+
+ENDPOINT=$(aws rds describe-db-instances --region $REGION --db-instance-identifier carsystem --query 'DBInstances[0].Endpoint.Address' --output text)
+SECRETO=$(aws rds describe-db-instances --region $REGION --db-instance-identifier carsystem --query 'DBInstances[0].MasterUserSecret.SecretArn' --output text)
+ASG=$(aws autoscaling describe-auto-scaling-groups --region $REGION --query "AutoScalingGroups[?contains(AutoScalingGroupName,'carsystem')].AutoScalingGroupName | [0]" --output text)
+INSTANCIA=$(aws autoscaling describe-auto-scaling-groups --region $REGION --auto-scaling-group-names "$ASG" --query 'AutoScalingGroups[0].Instances[0].InstanceId' --output text)
+[ "$INSTANCIA" != "None" ] || { echo "No hay servidor encendido en $ASG."; exit 1; }
+echo "RDS $ENDPOINT · servidor $INSTANCIA"
+
+aws ssm start-session --region $REGION --target "$INSTANCIA" --document-name AWS-StartPortForwardingSessionToRemoteHost \
+  --parameters "{\"host\":[\"$ENDPOINT\"],\"portNumber\":[\"5432\"],\"localPortNumber\":[\"$PUERTO\"]}" >/tmp/tunel-carsystem.log 2>&1 &
+TUNEL=$!
+# El plugin queda como proceso hijo: se cierra todo el grupo del túnel al salir.
+trap 'kill $TUNEL 2>/dev/null || true; pkill -f "localPortNumber\":\[\"$PUERTO\"" 2>/dev/null || true' EXIT
+for _ in $(seq 30); do (echo >/dev/tcp/127.0.0.1/$PUERTO) 2>/dev/null && break; sleep 1; done
+(echo >/dev/tcp/127.0.0.1/$PUERTO) 2>/dev/null || { echo "El túnel no abrió (ver /tmp/tunel-carsystem.log)."; exit 1; }
+echo "Túnel abierto en 127.0.0.1:$PUERTO"
+
+export ENDPOINT PUERTO RAIZ
+export MASTER_PW=$(aws secretsmanager get-secret-value --region $REGION --secret-id "$SECRETO" --query SecretString --output text \
+  | "$PY" -c "import json,sys; print(json.load(sys.stdin)['password'])")
+export API_PW=$(aws ssm get-parameter --region $REGION --name /carsystem/prod/admin/CARSYSTEM_API_CLAVE --with-decryption --query Parameter.Value --output text)
+export OWNER_PW=$(aws ssm get-parameter --region $REGION --name /carsystem/prod/admin/CARSYSTEM_OWNER_CLAVE --with-decryption --query Parameter.Value --output text)
+
+maestro() {  # $1 = "crear" o "revocar"
+  "$PY" -I - "$1" <<'PY'
+import os, sys, psycopg
+from psycopg import sql
+conn = psycopg.connect(host=os.environ["ENDPOINT"], hostaddr="127.0.0.1", port=os.environ["PUERTO"], dbname="carsystem",
+                       user="carsystem_master", password=os.environ["MASTER_PW"], sslmode="verify-full",
+                       sslrootcert=os.path.join(os.environ["RAIZ"], "certs", "rds-global-bundle.pem"), autocommit=True)
+if sys.argv[1] == "crear":
+    for rol, clave in (("carsystem_owner", os.environ["OWNER_PW"]), ("carsystem_api", os.environ["API_PW"])):
+        if not conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (rol,)).fetchone():
+            conn.execute(sql.SQL("CREATE ROLE {} LOGIN").format(sql.Identifier(rol)))
+        conn.execute(sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD {}").format(sql.Identifier(rol), sql.Literal(clave)))
+        print(f"  rol {rol}: listo")
+    conn.execute("GRANT CREATE ON DATABASE carsystem TO carsystem_owner")
+    conn.execute("GRANT rds_superuser TO carsystem_owner")
+    print("  permiso temporal rds_superuser concedido")
+else:
+    conn.execute("REVOKE rds_superuser FROM carsystem_owner")
+    print("  permiso temporal rds_superuser retirado")
+conn.close()
+PY
+}
+
+echo "Creando roles (idempotente)…"
+maestro crear
+
+echo "Aplicando v3 + migraciones (python -m app.db.cargar)…"
+CODIF=$("$PY" -c "import os, urllib.parse; print(urllib.parse.quote(os.environ['OWNER_PW'], safe=''))")
+ESTADO=0
+DATABASE_URL_ADMIN="postgresql://carsystem_owner:${CODIF}@${ENDPOINT}:${PUERTO}/carsystem?hostaddr=127.0.0.1&sslmode=verify-full&sslrootcert=${RAIZ}/certs/rds-global-bundle.pem" \
+DATABASE_URL="postgresql://carsystem_owner:${CODIF}@${ENDPOINT}:${PUERTO}/carsystem?hostaddr=127.0.0.1&sslmode=verify-full&sslrootcert=${RAIZ}/certs/rds-global-bundle.pem" \
+  "$PY" -m app.db.cargar || ESTADO=$?
+unset CODIF
+
+echo "Quitando el permiso temporal…"
+maestro revocar
+unset MASTER_PW API_PW OWNER_PW
+[ $ESTADO -eq 0 ] && echo "Base lista (v5)." || { echo "cargar terminó con código $ESTADO (revise los conteos arriba)."; exit $ESTADO; }
