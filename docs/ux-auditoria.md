@@ -92,3 +92,25 @@ Revisión de todas las rutas de la exportación de Next.js, con la aplicación c
 - No se probó en navegador: la descarga del CSV (requiere permiso para descargar), el estado "Sin permiso" con usuario asesor, ni el flujo completo de crear y desactivar usuarios (solo se abrió la pantalla).
 - `'unsafe-inline'` en la CSP sigue siendo necesario por la exportación estática de Next.js (ADR-004).
 - "Mis solicitudes" del prototipo no se implementó: requiere cuentas de cliente, que no existen en el MVP (decisión de la dueña).
+
+## Recorrido de gerencia en producción (2026-12-02)
+
+Se recorrieron en el sitio publicado todos los flujos de gerencia y una solicitud de principio a fin. Corregido:
+
+| Hallazgo | Corrección |
+|---|---|
+| Los días de la cartera RFM se contaban desde la última venta registrada | Se cuentan hasta hoy. Los grupos siguen usando terciles: un "Campeón" puede llevar semanas sin comprar y la pantalla lo explica |
+| "Actualizado" en Existencias mostraba la hora de la compilación | Muestra cuándo llegaron los datos |
+| La auditoría mezclaba filas técnicas repetidas con las acciones | Una entrada por acción, en palabras del negocio, con filtros y fechas en el servidor. "Registro técnico" muestra todo |
+| Una dirección equivocada mostraba un XML de AWS | La función de CloudFront responde el 404 del sitio; los errores de `/api/*` no cambian |
+| Gerencia no tenía resultados | `/gerencia/`: indicadores, ventas por mes, motivos de pérdida y campañas |
+| Las solicitudes cerradas desaparecían | Pestaña "Cerradas" con búsqueda en toda la historia |
+| No se podía recibir ni ajustar mercancía | "Entrada o conteo" (solo gerencia, con motivo) y movimientos por SKU |
+| Reglas sin edición ni confirmación; margen mínimo invisible | Editar, confirmar con el alcance escrito, fecha final obligatoria en ofertas activas y margen mínimo a la vista (solo lectura) |
+| Se decía "enviamos la cotización a su correo" sin enviarla | El texto y la insignia dependen de si el correo salió; Resultados avisa si el envío no está configurado |
+| El asesor no veía el contacto ni el precio antes de enviar | Correo con mensaje listo y revisión del precio; si cambió mientras tanto, no se envía |
+| Una respuesta escrita por una persona decía "sugerida por la IA" | Se distingue la sugerencia de la IA del texto del equipo |
+| Usuarios invitados sin contraseña decían "Activo"; no se podía cambiar el rol | "Sin contraseña aún", reenviar invitación y cambiar rol |
+| En el teléfono el encabezado ocupaba más de un cuarto de la pantalla | Menú en una línea (107 px) y tarjetas con dos datos por fila |
+
+**Pendiente, solo la dueña:** cargar una `GEMINI_API_KEY` válida (Google responde 401 a la actual) y `MAKE_WEBHOOK_URL` en SSM.

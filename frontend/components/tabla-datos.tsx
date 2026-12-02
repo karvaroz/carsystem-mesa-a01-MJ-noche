@@ -7,11 +7,13 @@ export type Columna<T> = {
   numerica?: boolean
   /** Oculta la etiqueta en la vista de tarjeta (móvil), p. ej. para botones */
   sinEtiquetaMovil?: boolean
+  /** En la tarjeta ocupa todo el ancho (títulos, textos largos, acciones). Por defecto van dos datos por línea. */
+  anchoMovil?: boolean
 }
 
 /**
  * Tabla accesible que en pantallas angostas (< 768 px) se convierte en tarjetas,
- * cada dato con su etiqueta, sin desplazamiento horizontal.
+ * dos datos por línea con su etiqueta, sin desplazamiento horizontal.
  */
 export function TablaDatos<T>({ columnas, filas, clave, titulo, claseFila }: {
   columnas: Columna<T>[]
@@ -35,9 +37,9 @@ export function TablaDatos<T>({ columnas, filas, clave, titulo, claseFila }: {
         </thead>
         <tbody className="grid gap-3 md:table-row-group">
           {filas.map((f) => (
-            <tr key={clave(f)} className={cn("block overflow-hidden rounded-2xl border border-line bg-white md:table-row md:rounded-none md:border-0 md:border-b md:border-[#eef2f6] md:last:border-b-0 md:hover:bg-[#fbfcfe]", claseFila?.(f))}>
+            <tr key={clave(f)} className={cn("grid grid-cols-2 gap-x-3 overflow-hidden rounded-2xl border border-line bg-white px-3.5 py-2 md:table-row md:rounded-none md:border-0 md:border-b md:border-[#eef2f6] md:last:border-b-0 md:hover:bg-[#fbfcfe]", claseFila?.(f))}>
               {columnas.map((c) => (
-                <td key={c.titulo} className={cn("flex items-center justify-between gap-3 border-b border-dashed border-[#eef2f6] px-3.5 py-2.5 text-right last:border-b-0 md:table-cell md:border-0 md:py-3 md:text-left md:align-middle", c.numerica && "md:text-right md:tabular-nums")}>
+                <td key={c.titulo} className={cn("grid min-w-0 content-start gap-0.5 py-1.5 md:table-cell md:px-3.5 md:py-3 md:align-middle", c.anchoMovil && "col-span-2", c.numerica && "md:text-right md:tabular-nums")}>
                   {!c.sinEtiquetaMovil && (
                     <span className="flex-none text-left text-[10px] font-extrabold tracking-[.6px] text-[#6d7d8d] uppercase md:hidden">{c.titulo}</span>
                   )}

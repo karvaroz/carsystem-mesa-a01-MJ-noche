@@ -6,10 +6,12 @@ import type { DriveStep } from "driver.js"
 import { useAvisos } from "@/components/avisos"
 import { BotonGuia } from "@/components/boton-guia"
 import { CargandoTarjetas, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
+import { Historial } from "@/components/historial"
 import { Insignia } from "@/components/insignia"
 import { BarraHerramientas, claseCampo, Kpi, Kpis } from "@/components/kpi"
 import { Pagina } from "@/components/pagina"
 import { useManejarError, useRecurso } from "@/components/recurso"
+import { useAvisoSinGuardar } from "@/components/sin-guardar"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -25,11 +27,15 @@ const URGENCIA = { alta: { tono: "peligro", texto: "Urgencia alta" }, media: { t
 type Cierre = { resultado: "ganada" | "perdida"; valor_cop: number | null; reorden: { sku: string; existencias: number; stock_minimo: number }[] }
 const PASOS: DriveStep[] = [
   { element: "#kpis-bandeja", popover: { title: "Su día de un vistazo", description: "Cuántas solicitudes esperan respuesta, cuántas son urgentes, qué correos están pendientes y qué ventas faltan por cerrar." } },
-  { element: "#pestanas-bandeja", popover: { title: "Dos listas", description: "«Requieren acción»: escriba la respuesta y envíe el precio. «Por cerrar»: ya tienen precio; regístrelas como venta o pérdida." } },
+  { element: "#pestanas-bandeja", popover: { title: "Tres listas", description: "«Requieren acción»: escriba la respuesta, revise el precio y envíelo. «Por cerrar»: ya tienen precio; regístrelas como venta o pérdida. «Cerradas»: el historial, con valor o motivo." } },
   { element: "#buscar-bandeja", popover: { title: "Encuentre una solicitud", description: "Busque por cliente, SKU, vehículo o número." } },
-  { element: "#primera-solicitud", popover: { title: "Cada solicitud", description: "Muestra por qué llegó a la bandeja, lo pedido frente a las existencias y el mensaje del cliente. El borrador de la IA nunca trae precio: el sistema lo calcula al confirmar." } },
+  { element: "#primera-solicitud", popover: { title: "Cada solicitud", description: "Muestra por qué llegó a la bandeja, lo pedido frente a las existencias y el mensaje del cliente. La respuesta nunca lleva precio: el sistema lo calcula y usted lo revisa antes de enviarlo." } },
 ]
 
+type VistaPrecio = {
+  precio_total: number; vigencia_hasta: string; correo_configurado: boolean
+  items: { sku: string; producto: string; cantidad: number; precio_lista: number; precio_unitario: number; descuento_pct: number; subtotal: number; limitado_por_margen: boolean }[]
+}
 type Datos = { pendientes: SolicitudBandeja[]; abiertas: SolicitudBandeja[] }
 const SIN_DATOS: Datos = { pendientes: [], abiertas: [] }
 
@@ -52,24 +58,50 @@ export default function Bandeja() {
   const avisos = useAvisos()
   const manejar = useManejarError()
   const r = useRecurso(cargar)
-  const [pestana, setPestana] = useState<"pendientes" | "abiertas">("pendientes")
+  const [pestana, setPestana] = useState<"pendientes" | "abiertas" | "cerradas">("pendientes")
   const [texto, setTexto] = useState("")
   const [borradores, setBorradores] = useState<Record<number, string>>({})
   const [ocupado, setOcupado] = useState<number | null>(null)
+  const [envio, setEnvio] = useState<{ s: SolicitudBandeja; precio: VistaPrecio } | null>(null)
   const [cierre, setCierre] = useState<{ s: SolicitudBandeja; resultado: "ganada" | "perdida"; motivo: string; sku: string; cantidad: string } | null>(null)
 
   const datos = useMemo(() => ("datos" in r && r.datos) || SIN_DATOS, [r])
   const lista = useMemo(() => {
     const q = texto.trim().toLowerCase()
-    return datos[pestana].filter((s) => !q || [s.cliente, s.vehiculo_marca, s.vehiculo_linea, ...s.items.map((i) => `${i.sku} ${i.producto}`), `#${s.id}`]
+    return (pestana === "cerradas" ? [] : datos[pestana]).filter((s) => !q || [s.cliente, s.correo, s.codigo, s.vehiculo_marca, s.vehiculo_linea, ...s.items.map((i) => `${i.sku} ${i.producto}`), `#${s.id}`]
       .join(" ").toLowerCase().includes(q))
   }, [datos, pestana, texto])
 
   const borrador = (s: SolicitudBandeja) => borradores[s.id] ?? s.borrador_ia ?? ""
 
+  useAvisoSinGuardar(datos.pendientes.some((s) => s.estado === "en_bandeja" && borradores[s.id] !== undefined && borradores[s.id] !== (s.borrador_ia ?? "")))
+
   async function accion(id: number, f: () => Promise<void>) {
     setOcupado(id)
     try { await f(); r.recargar() } catch (e) { manejar(e) } finally { setOcupado(null) }
+  }
+
+  async function revisarPrecio(s: SolicitudBandeja) {
+    setOcupado(s.id)
+    try { setEnvio({ s, precio: await api<VistaPrecio>("GET", `/api/solicitudes/${s.id}/precio`) }) } catch (e) { manejar(e) } finally { setOcupado(null) }
+  }
+
+  async function enviarPrecio() {
+    if (!envio) return
+    const { s, precio } = envio
+    await accion(s.id, async () => {
+      try {
+        const res = await api<{ precio_total: number; correo_enviado: boolean }>("POST", `/api/solicitudes/${s.id}/confirmar`, { borrador: borrador(s), total_esperado: precio.precio_total })
+        if (res.correo_enviado) avisos.exito(`#${s.id}: enviamos el precio de ${pesos(res.precio_total)} a ${s.correo}.`)
+        else avisos.error(`#${s.id}: precio confirmado en ${pesos(res.precio_total)}, pero el correo NO ha salido. Escríbale a ${s.correo ?? "su contacto"}.`)
+      } finally { setEnvio(null) }
+    })
+  }
+
+  /** Correo listo para enviar desde el programa del asesor, para cuando el envío automático no sale. */
+  const enlaceCorreo = (s: SolicitudBandeja) => {
+    const precio = s.valor_cotizado != null ? `\n\nTotal: ${pesos(s.valor_cotizado)} (IVA incluido), válido hasta ${fecha(s.vigencia_hasta)}` : ""
+    return `mailto:${s.correo}?subject=${encodeURIComponent(`Carsystem Repuestos: su solicitud #${s.id}`)}&body=${encodeURIComponent((borrador(s) || `Hola, ${s.cliente}.`) + precio)}`
   }
 
   async function cerrar() {
@@ -91,15 +123,15 @@ export default function Bandeja() {
   const skuValido = !cierre?.sku || /^[A-Za-z]{2}-\d{3}$/.test(cierre.sku)
 
   return (
-    <Pagina titulo="Bandeja del asesor" descripcion="Atienda primero lo urgente y lo más antiguo. El precio lo calcula el sistema al confirmar."
-      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_bandeja" listo={"datos" in r && !!r.datos} /><Button variant="outline" onClick={r.recargar}>Actualizar</Button></>}>
+    <Pagina titulo="Bandeja del asesor" descripcion="Atienda primero lo urgente y lo más antiguo. El precio lo calcula el sistema; usted lo revisa antes de enviarlo."
+      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_bandeja" automatica={"datos" in r && !!r.datos} /><Button variant="outline" onClick={r.recargar}>Actualizar</Button></>}>
       {r.estado === "sin_permiso" ? <SinPermiso /> : (
         <>
           <Kpis etiqueta="Resumen de la bandeja" id="kpis-bandeja">
             <Kpi etiqueta="Sin responder" valor={datos.pendientes.filter((s) => s.estado === "en_bandeja").length} detalle="Sin precio automático" />
             <Kpi etiqueta="Urgentes" valor={urgentes} detalle="Clasificadas por la IA" tono={urgentes ? "alerta" : undefined} />
-            <Kpi etiqueta="Correos pendientes" valor={correos} detalle="Se reintentan solos" tono={correos ? "alerta" : undefined} />
-            <Kpi etiqueta="Por cerrar" valor={datos.abiertas.length} detalle="Con precio enviado" />
+            <Kpi etiqueta="Correos pendientes" valor={correos} detalle={correos ? "No han salido: escríbales usted" : "Todos salieron"} tono={correos ? "alerta" : undefined} />
+            <Kpi etiqueta="Por cerrar" valor={datos.abiertas.length} detalle="Con precio, sin resultado" />
           </Kpis>
 
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -107,9 +139,11 @@ export default function Bandeja() {
               <TabsList>
                 <TabsTrigger value="pendientes">Requieren acción ({datos.pendientes.length})</TabsTrigger>
                 <TabsTrigger value="abiertas">Por cerrar ({datos.abiertas.length})</TabsTrigger>
+                <TabsTrigger value="cerradas">Cerradas</TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
+          {pestana === "cerradas" ? <Historial /> : <>
           <BarraHerramientas id="buscar-bandeja" resultado={`${lista.length} ${lista.length === 1 ? "solicitud" : "solicitudes"}`}>
             <input type="search" value={texto} onChange={(e) => setTexto(e.target.value)} aria-label="Buscar en la bandeja"
               placeholder="Buscar por cliente, SKU, vehículo o número…" className={cn(claseCampo, "min-w-[190px] flex-1")} />
@@ -136,11 +170,12 @@ export default function Bandeja() {
                       <p className="mt-0.5 text-xs text-[#6d7d8d]">
                         {s.canal} · <time dateTime={s.first_message_at} title={fecha(s.first_message_at)}>{hace(s.first_message_at)}</time> · {veh}
                       </p>
+                      {s.correo && <p className="mt-1 text-xs"><a className="inline-block py-1 font-semibold break-all text-navy underline" href={enlaceCorreo(s)}>{s.correo}</a></p>}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {s.urgencia && <Insignia tono={URGENCIA[s.urgencia].tono}>{URGENCIA[s.urgencia].texto}</Insignia>}
-                      {enBandeja ? <Insignia tono="alerta">Necesita respuesta</Insignia> : <Insignia tono="ok">Precio enviado</Insignia>}
-                      {!!s.envio_pendiente && <Insignia tono="alerta">Correo pendiente</Insignia>}
+                      {enBandeja ? <Insignia tono="alerta">Necesita respuesta</Insignia> : <Insignia tono={s.envio_pendiente ? "info" : "ok"}>{s.envio_pendiente ? "Precio confirmado" : "Precio enviado"}</Insignia>}
+                      {!!s.envio_pendiente && <Insignia tono="alerta">El correo no ha salido</Insignia>}
                     </div>
                   </header>
                   <div className="grid gap-4 px-4 py-4 sm:px-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
@@ -172,7 +207,7 @@ export default function Bandeja() {
                     {enBandeja ? (
                       <div className="grid content-start gap-1.5">
                         <Label htmlFor={`b-${s.id}`}>Respuesta para el cliente</Label>
-                        <p className="text-xs text-[#6d7d8d]">{s.borrador_ia ? "Borrador sugerido por la IA: revíselo antes de enviar." : "Sin borrador de IA: escriba la respuesta."}</p>
+                        <p className="text-xs text-[#6d7d8d]">{s.borrador_editado ? "Borrador guardado por el equipo." : s.borrador_ia ? "Borrador sugerido por la IA: revíselo antes de enviar." : "Escriba la respuesta (no hay sugerencia de la IA)."}</p>
                         <Textarea id={`b-${s.id}`} rows={5} maxLength={2000} value={borrador(s)} onChange={(e) => setBorradores({ ...borradores, [s.id]: e.target.value })} />
                         <p className="text-right text-[11px] text-[#6d7d8d]">{borrador(s).length}/2000</p>
                       </div>
@@ -188,13 +223,11 @@ export default function Bandeja() {
                     {enBandeja ? (
                       <>
                         <Button variant="acento" disabled={ocupado === s.id || !borrador(s).trim()}
-                          onClick={() => accion(s.id, async () => {
-                            const res = await api<{ precio_total: number }>("POST", `/api/solicitudes/${s.id}/confirmar`, { borrador: borrador(s) })
-                            avisos.exito(`#${s.id}: precio enviado por ${pesos(res.precio_total)}.`)
-                          })}>{ocupado === s.id ? "Enviando…" : "Confirmar y enviar precio"}</Button>
+                          onClick={() => revisarPrecio(s)}>{ocupado === s.id ? "Un momento…" : "Revisar precio y enviar"}</Button>
                         <Button variant="outline" disabled={ocupado === s.id || !borrador(s).trim()}
                           onClick={() => accion(s.id, async () => {
                             await api("PATCH", `/api/solicitudes/${s.id}/borrador`, { borrador: borrador(s) })
+                            setBorradores((previos) => Object.fromEntries(Object.entries(previos).filter(([id]) => Number(id) !== s.id)))
                             avisos.exito("Borrador guardado.")
                           })}>Guardar borrador</Button>
                         <Button variant="ghost" className="sm:ml-auto" onClick={() => setCierre({ s, resultado: "perdida", motivo: "", sku: "", cantidad: "1" })}>Cerrar como perdida</Button>
@@ -207,6 +240,39 @@ export default function Bandeja() {
               )
             })}
           </div>
+          </>}
+
+          <Dialog open={envio !== null} onOpenChange={(o) => { if (!o && ocupado === null) setEnvio(null) }}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Revise antes de enviar · #{envio?.s.id}</DialogTitle>
+                <DialogDescription>{envio?.s.cliente} · {envio?.s.segmento}{envio?.s.correo && ` · ${envio.s.correo}`}</DialogDescription>
+              </DialogHeader>
+              {envio && (
+                <div className="grid gap-3 text-sm">
+                  <ul className="grid gap-1.5">
+                    {envio.precio.items.map((i) => (
+                      <li key={i.sku} className="flex justify-between gap-3 rounded-lg border border-[#edf0f3] px-3 py-2">
+                        <span className="min-w-0"><b className="text-navy">{i.sku}</b> · {i.producto} × {i.cantidad}
+                          <span className="block text-[11px] text-[#6d7d8d]">
+                            {i.descuento_pct > 0 ? <><s>{pesos(i.precio_lista)}</s> {pesos(i.precio_unitario)} c/u · descuento {i.descuento_pct} %</> : <>{pesos(i.precio_unitario)} c/u, precio de lista</>}
+                            {i.limitado_por_margen && " · ajustado al precio mínimo"}</span></span>
+                        <b className="tabular-nums">{pesos(i.subtotal)}</b>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="flex items-baseline justify-between rounded-lg bg-muted/60 p-3">Total con IVA <b className="text-xl text-navy">{pesos(envio.precio.precio_total)}</b></p>
+                  <p className="text-xs text-[#6d7d8d]">Después de confirmar no se puede cambiar. Válido hasta {fecha(envio.precio.vigencia_hasta)}</p>
+                  <blockquote className="max-h-32 overflow-y-auto border-l-4 border-line pl-3 text-xs break-words whitespace-pre-wrap">{borrador(envio.s)}</blockquote>
+                  {!envio.precio.correo_configurado && <p role="note" className="rounded-lg bg-[#fff5d9] px-3 py-2 text-xs font-semibold text-[#8a5d00]">El envío automático de correos no está configurado: al confirmar tendrá que escribirle usted a {envio.s.correo}.</p>}
+                </div>
+              )}
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setEnvio(null)} disabled={ocupado !== null}>Volver</Button>
+                <Button variant="acento" onClick={enviarPrecio} disabled={ocupado !== null}>{ocupado !== null ? "Enviando…" : envio?.precio.correo_configurado ? "Enviar precio" : "Confirmar precio"}</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
 
           <Dialog open={cierre !== null} onOpenChange={(o) => { if (!o && ocupado === null) setCierre(null) }}>
             <DialogContent>
@@ -233,7 +299,10 @@ export default function Bandeja() {
                       </NativeSelect></div>
                   ) : (
                     <>
-                      <p className="rounded-lg bg-muted/60 p-3 text-sm">Valor cotizado: <b className="text-navy">{pesos(cierre.s.valor_cotizado)}</b></p>
+                      <div className="grid gap-1 rounded-lg bg-muted/60 p-3 text-sm">
+                        {cierre.s.items.map((i) => <p key={i.sku} className="flex justify-between gap-3"><span>{i.cantidad} × {i.sku} {i.producto}</span><span className="text-[#6d7d8d]">quedarán {(i.existencias ?? 0) - i.cantidad}</span></p>)}
+                        <p>Valor cotizado: <b className="text-navy">{pesos(cierre.s.valor_cotizado)}</b></p>
+                      </div>
                       <div className="grid grid-cols-[1fr_96px] gap-3">
                         <div className="grid gap-1.5"><Label htmlFor="extra">Venta cruzada (opcional)</Label>
                           <Input id="extra" placeholder="Ej. FI-602" maxLength={6} value={cierre.sku} aria-invalid={!skuValido} aria-describedby="extra-ayuda"

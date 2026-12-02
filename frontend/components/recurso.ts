@@ -41,11 +41,12 @@ export function useRecurso<T>(cargar: () => Promise<T>) {
   const ruta = usePathname()
   const [version, setVersion] = useState(0)
   const [estado, setEstado] = useState<EstadoRecurso<T>>({ estado: "cargando" })
+  const [cargadoEn, setCargadoEn] = useState<Date | null>(null)
 
   useEffect(() => {
     let vigente = true
     cargar()
-      .then((datos) => { if (vigente) setEstado({ estado: "listo", datos }) })
+      .then((datos) => { if (vigente) { setEstado({ estado: "listo", datos }); setCargadoEn(new Date()) } })
       .catch((e) => {
         if (!vigente) return
         if (e instanceof ApiError && e.status === 401) {
@@ -63,5 +64,6 @@ export function useRecurso<T>(cargar: () => Promise<T>) {
     setVersion((v) => v + 1)
   }, [])
 
-  return { ...estado, recargar }
+  /** cargadoEn: cuándo llegaron los datos que se ven (null antes de la primera carga). */
+  return { ...estado, recargar, cargadoEn }
 }

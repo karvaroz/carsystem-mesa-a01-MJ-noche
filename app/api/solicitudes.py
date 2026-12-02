@@ -2,7 +2,7 @@
 import re
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.api.catalogo import compatibilidades_que_aplican
@@ -189,17 +189,20 @@ def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_c
 
 
 def _respuesta_publica(conn, sid: int, cfg=None) -> dict:
-    s = conn.execute("SELECT solicitud_id AS id, codigo, estado, valor_cotizado, vigencia_hasta FROM solicitudes"
+    s = conn.execute("SELECT solicitud_id AS id, codigo, estado, valor_cotizado, vigencia_hasta, envio_pendiente FROM solicitudes"
                      " WHERE solicitud_id = ?", (sid,)).fetchone()
     r = {"id": s["id"], "codigo": s["codigo"], "estado": s["estado"]}
     if s["estado"] == "precio_enviado":
         r.update(precio_total=s["valor_cotizado"], vigencia_hasta=s["vigencia_hasta"], items=filas(conn.execute(
             "SELECT i.sku, p.nombre AS producto, i.cantidad, i.precio_unitario FROM solicitud_items i"
             " JOIN productos p ON p.sku = i.sku WHERE i.solicitud_id = ? ORDER BY i.item_id", (sid,)).fetchall()))
-        r["mensaje"] = "Te enviamos la cotización a tu correo."
+        # Solo se promete el correo si salió: si quedó pendiente, el cliente guarda su número.
+        r["correo_enviado"] = not s["envio_pendiente"]
+        r["mensaje"] = ("Le enviamos la cotización a su correo." if r["correo_enviado"] else
+                        "Esta es su cotización. El correo todavía no ha salido: guarde el número de solicitud o una captura de esta página.")
         r["whatsapp_url"] = whatsapp_url(cfg, s["codigo"]) if cfg else None
     else:
-        r["mensaje"] = "Un asesor revisa tu solicitud y te responde pronto."
+        r["mensaje"] = "Un asesor revisa su solicitud y le responde pronto."
     return r
 
 
@@ -228,26 +231,48 @@ ORDEN_URGENCIA = "CASE urgencia WHEN 'alta' THEN 0 WHEN 'media' THEN 1 WHEN 'baj
 
 
 @router.get("/bandeja")
-def bandeja(estado: Literal["pendientes", "abiertas"] = "pendientes", conn=Depends(obtener_conn), u=Depends(personal)):
+def bandeja(estado: Literal["pendientes", "abiertas", "cerradas"] = "pendientes", q: str | None = Query(None, max_length=80),
+            resultado: Literal["ganada", "perdida"] | None = None, conn=Depends(obtener_conn), u=Depends(personal)):
+    """q y resultado solo aplican a las cerradas: se buscan en toda la historia, no en las 100 más recientes."""
+    params: list = []
+    orden = f"{ORDEN_URGENCIA}, s.first_message_at, s.solicitud_id"
     if estado == "pendientes":
         # Una solicitud cerrada nunca vuelve a la bandeja, aunque su correo siga pendiente.
-        where = "s.estado = 'en_bandeja' OR (s.estado = 'precio_enviado' AND s.envio_pendiente)"
-    else:
+        where = "(s.estado = 'en_bandeja' OR (s.estado = 'precio_enviado' AND s.envio_pendiente))"
+    elif estado == "abiertas":
         where = "s.estado = 'precio_enviado'"
+    else:
+        where, orden = "s.estado IN ('ganada', 'perdida')", "ci.creado_en DESC, ci.cierre_id DESC"
+        if resultado:
+            where += " AND s.estado = ?"
+            params.append(resultado)
+        if q and q.strip():
+            texto = q.strip().lstrip("#")
+            patron = "%" + texto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            where += (" AND (c.nombre ILIKE ? OR s.codigo ILIKE ? OR s.solicitud_id::text = ? OR EXISTS (SELECT 1 FROM solicitud_items x"
+                      " JOIN productos px ON px.sku = x.sku WHERE x.solicitud_id = s.solicitud_id AND (x.sku ILIKE ? OR px.nombre ILIKE ?)))")
+            params += [patron, patron, texto, patron, patron]
     sols = filas(conn.execute(
         "SELECT s.solicitud_id AS id, s.estado, s.canal, s.urgencia, s.borrador_ia, s.datos_faltantes, s.motivo_bandeja, s.mensaje_cliente,"
         " s.vehiculo_marca, s.vehiculo_linea, s.vehiculo_anio, s.valor_cotizado, s.vigencia_hasta, s.first_message_at,"
         " s.price_sent_at, s.envio_pendiente, s.codigo, COALESCE(w.estado, 'sin_whatsapp') AS estado_conversacion,"
-        " v.nombre AS vendedor, c.nombre AS cliente, c.segmento"
+        " v.nombre AS vendedor, c.nombre AS cliente, c.segmento, c.correo,"
+        # El borrador es de la IA solo si nadie del equipo lo ha guardado.
+        " EXISTS (SELECT 1 FROM auditoria a WHERE a.accion = 'editar_borrador' AND a.tabla = 'solicitudes'"
+        " AND a.registro_id = s.solicitud_id::text) AS borrador_editado,"
+        " ci.motivo AS motivo_perdida, ci.valor_cop AS valor_venta, ci.creado_en AS cerrada_en, cu.usuario AS cerrada_por"
         " FROM solicitudes s LEFT JOIN conversaciones_whatsapp w ON w.solicitud_id = s.solicitud_id"
-        " LEFT JOIN vendedores v ON v.vendedor_id = w.vendedor_id"
-        f" JOIN clientes c ON c.cliente_id = s.cliente_id WHERE {where} ORDER BY {ORDEN_URGENCIA}, s.first_message_at LIMIT 100"
-    ).fetchall())
-    for s in sols:
-        s["items"] = filas(conn.execute(
-            "SELECT i.sku, p.nombre AS producto, i.cantidad, i.precio_unitario, COALESCE(sa.saldo, 0) AS existencias"
+        " LEFT JOIN vendedores v ON v.vendedor_id = w.vendedor_id LEFT JOIN cierres ci ON ci.solicitud_id = s.solicitud_id"
+        " LEFT JOIN usuarios cu ON cu.usuario_id = ci.usuario_id"
+        f" JOIN clientes c ON c.cliente_id = s.cliente_id WHERE {where} ORDER BY {orden} LIMIT 100", params).fetchall())
+    items: dict[int, list] = {s["id"]: [] for s in sols}
+    for i in filas(conn.execute(
+            "SELECT i.solicitud_id, i.sku, p.nombre AS producto, i.cantidad, i.precio_unitario, COALESCE(sa.saldo, 0) AS existencias"
             " FROM solicitud_items i JOIN productos p ON p.sku = i.sku LEFT JOIN saldo_actual sa ON sa.sku = i.sku"
-            " WHERE i.solicitud_id = ? ORDER BY i.item_id", (s["id"],)).fetchall())
+            " WHERE i.solicitud_id = ANY(?::bigint[]) ORDER BY i.item_id", (list(items),)).fetchall()):
+        items[i.pop("solicitud_id")].append(i)
+    for s in sols:
+        s["items"] = items[s["id"]]
     return sols
 
 
@@ -275,8 +300,24 @@ def editar_borrador(sid: int, datos: Borrador, conn=Depends(obtener_conn), u=Dep
     return {"ok": True}
 
 
+@router.get("/solicitudes/{sid}/precio")
+def ver_precio(sid: int, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg), u=Depends(personal)):
+    """El precio que saldría si se confirma ahora. No guarda nada."""
+    s = _solicitud(conn, sid)
+    if s["estado"] != "en_bandeja":
+        raise HTTPException(409, "La solicitud no está en la bandeja.")
+    items = filas(conn.execute("SELECT i.sku, i.cantidad, p.nombre AS producto FROM solicitud_items i JOIN productos p ON p.sku = i.sku"
+                               " WHERE i.solicitud_id = ? AND NOT i.es_venta_cruzada ORDER BY i.item_id", (sid,)).fetchall())
+    lineas, total, vigencia = cotizar(conn, cfg, s["segmento"], items)
+    return {"precio_total": total, "vigencia_hasta": vigencia, "correo_configurado": bool(cfg.make_webhook_url),
+            "items": [{"sku": l.sku, "producto": i["producto"], "cantidad": l.cantidad, "precio_lista": l.precio_lista,
+                       "precio_unitario": l.precio_unitario, "descuento_pct": l.descuento_pct, "subtotal": l.subtotal,
+                       "limitado_por_margen": l.limitado_por_margen} for i, l in zip(items, lineas)]}
+
+
 class Confirmar(Estricto):
     borrador: str | None = Field(None, min_length=1, max_length=2000)
+    total_esperado: int | None = Field(None, ge=0)  # el que vio el asesor: si cambió, no se envía otro sin avisar
 
 
 @router.post("/solicitudes/{sid}/confirmar")
@@ -290,6 +331,8 @@ def confirmar(sid: int, request: Request, datos: Confirmar | None = None, conn=D
         raise HTTPException(422, "Escriba la respuesta para el cliente antes de confirmar.")
     with transaccion(conn, usuario_id=u["id"]):
         total, vigencia = _aplicar_precio(conn, cfg, sid, s["segmento"])
+        if datos and datos.total_esperado is not None and datos.total_esperado != total:
+            raise HTTPException(409, "El precio cambió mientras lo revisaba. Vuelva a revisarlo antes de enviarlo.")
         t = ahora()
         conn.execute(
             "UPDATE solicitudes SET estado = 'precio_enviado', borrador_ia = ?, valor_cotizado = ?, vigencia_hasta = ?,"
@@ -300,9 +343,10 @@ def confirmar(sid: int, request: Request, datos: Confirmar | None = None, conn=D
     envio = seguimiento.datos_respuesta(conn, sid, borrador, cfg=cfg)
     if s["autoriza_seguimiento"]:
         envio["enlace_baja"] = seguimiento.enlace_baja(cfg, sid)
-    if not make.enviar(cfg, "respuesta", envio):
+    enviado = make.enviar(cfg, "respuesta", envio)
+    if not enviado:
         conn.execute("UPDATE solicitudes SET envio_pendiente = true WHERE solicitud_id = ?", (sid,))
-    return {"precio_total": total, "vigencia_hasta": vigencia}
+    return {"precio_total": total, "vigencia_hasta": vigencia, "correo_enviado": bool(enviado)}
 
 
 class Cierre(Estricto):

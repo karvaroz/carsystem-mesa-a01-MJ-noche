@@ -97,6 +97,10 @@ def cerrar_sesion(conn, token: str) -> None:
     conn.execute("DELETE FROM sesiones WHERE token_hash = ?", (_hash_token(token),))
 
 
+def cerrar_otras_sesiones(conn, usuario_id: int, token_actual: str) -> None:
+    conn.execute("DELETE FROM sesiones WHERE usuario_id = ? AND token_hash <> ?", (usuario_id, _hash_token(token_actual)))
+
+
 def usuario_de_sesion(conn, token: str | None) -> dict | None:
     if not token:
         return None
