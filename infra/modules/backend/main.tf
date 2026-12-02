@@ -369,6 +369,9 @@ resource "aws_autoscaling_group" "api" {
     preferences {
       min_healthy_percentage = 100
       max_healthy_percentage = 200
+      # Mayor que health_check_grace_period: hasta que este termina, AWS no actúa
+      # sobre la salud que informa el ALB. Igual que en reemplazar-servidores.sh.
+      instance_warmup = 420
     }
   }
 }

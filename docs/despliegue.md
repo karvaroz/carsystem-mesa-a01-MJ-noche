@@ -174,6 +174,11 @@ Requisitos: AWS CLI con sesión iniciada (`aws login`), Terraform 1.17.x, `gh` o
 ## Despliegue de rutina
 Una persona lanza Actions → *Desplegar* → Run workflow sobre `main` con el CI en verde para ese commit: sube la imagen con el SHA, escribe `/carsystem/prod/app/imagen`, sincroniza la interfaz, invalida CloudFront, reemplaza los servidores (*instance refresh*) y **espera hasta 30 minutos a que terminen**: solo queda en verde si los servidores nuevos funcionan. Si ya hay otro reemplazo en curso, se detiene antes de publicar nada. **Si el cambio trae una migración nueva**, antes del despliegue abra el túnel (paso 9.2) y, en esa terminal, exporte `DATABASE_URL_ADMIN` y `DATABASE_URL` con la URL del dueño por el túnel (paso 9.4; la verificación de `cargar` lee `DATABASE_URL`) y ejecute `python -m app.db.cargar`. No suspenda procesos del Auto Scaling group para esto: la API actual sigue sirviendo mientras la migración es aditiva. **Si el cambio agrega una página a la interfaz**, la ruta va en `PAGINAS` de `infra/modules/frontend/rutas.js` (el CI falla si falta) y hay que aplicar Terraform antes de publicar: si no, CloudFront responde 404 en esa página. Los cambios de infraestructura los aplica el dueño a mano con `terraform plan` y `terraform apply` (nunca desde CI); si guarda el plan (`-out plan.bin`), bórrelo después de aplicarlo (`rm plan.bin`).
 
+**Antes de desplegar, anote la versión que funciona.** Compruebe que el sitio responde y que el último reemplazo terminó en `Successful` (paso 1 de la sección siguiente), y guarde el SHA de 40 caracteres que muestra este comando. Es al que volvería si el despliegue falla:
+```bash
+aws ssm get-parameter --region us-east-2 --name /carsystem/prod/app/imagen --query Parameter.Value --output text
+```
+
 ### Si *Desplegar* falla
 Mire en Actions qué paso falló (o en cuál se canceló):
 - **Antes de «Etiqueta de la imagen en SSM»** (CI, otro reemplazo en curso, construcción de la imagen): nada cambió para los usuarios. Corrija y vuelva a lanzarlo.
@@ -184,7 +189,8 @@ Mire en Actions qué paso falló (o en cuál se canceló):
    aws autoscaling describe-instance-refreshes --region us-east-2 --auto-scaling-group-name carsystem-api --max-records 1 --query 'InstanceRefreshes[0].[StartTime,Status,StatusReason]' --output text
    ```
    Si no hay uno de este despliegue (falló o se canceló antes de iniciarlo, o AWS lo rechazó porque había otro), espere a que termine el que esté en curso y vuelva a lanzar *Desplegar*.
-2. **Proteja el servicio si no va a corregirlo enseguida:** vuelva a la imagen anterior. `<SHA>` es el commit **completo, de 40 caracteres** (GitHub suele mostrar solo 7: ábralo y cópielo entero) de un despliegue cuyos servidores funcionaron. Un *Desplegar* en verde solo lo prueba si incluye el paso «Reemplazar los servidores y esperar»; los anteriores quedaban en verde sin comprobarlo.
+   Si el de este despliegue ya dice `Successful` (terminó después del límite de espera) y no volvió a la imagen anterior, los servidores tienen la versión nueva: compruebe el sitio; no hace falta desplegar otra vez.
+2. **Proteja el servicio si no va a corregirlo enseguida:** vuelva a la imagen anterior. `<SHA>` es el commit **completo, de 40 caracteres** (GitHub suele mostrar solo 7: ábralo y cópielo entero) de un despliegue cuyos servidores funcionaron: el que anotó antes de desplegar. Si no lo anotó, `aws ssm get-parameter-history --region us-east-2 --name /carsystem/prod/app/imagen --query 'Parameters[].[LastModifiedDate,Value]' --output text` muestra los anteriores, pero no cuáles funcionaron. Un *Desplegar* en verde solo lo prueba si incluye el paso «Reemplazar los servidores y esperar»; los anteriores quedaban en verde sin comprobarlo.
    Primero compruebe que la imagen existe (ECR guarda las 10 más recientes). Si responde `ImageNotFoundException`, no siga con ese SHA:
    ```bash
    aws ecr describe-images --region us-east-2 --repository-name carsystem-api --image-ids imageTag=<SHA> --query 'imageDetails[0].[imagePushedAt,imageTags]' --output text
@@ -203,9 +209,9 @@ Mire en Actions qué paso falló (o en cuál se canceló):
 
 ### Activar las fotos en un entorno ya desplegado (ADR-008)
 El orden importa: con la imagen nueva y la base en la versión 5, la API no arranca.
-1. **Respaldo** de la base: `python -m scripts.respaldo`.
+1. **Versión actual y respaldo:** anote el SHA que está funcionando («Despliegue de rutina») y respalde la base: `python -m scripts.respaldo`.
 2. **Migración v6** con el dueño de las tablas (`python -m app.db.cargar`, por el túnel del paso 9 del runbook). La API anterior sigue funcionando con la versión 6.
-3. **Terraform:** `terraform plan -out plan.bin`; debe crear el bucket, su política y el permiso del rol, y cambiar la CSP de CloudFront y la plantilla de lanzamiento (dos variables y el límite de saltos de IMDS). No debe tocar RDS. Si no ha aplicado Terraform desde los cambios de gerencia (PR 17), también cambia la función de rutas de CloudFront (`carsystem-rutas`): es esperado. Luego `terraform apply plan.bin` y `rm plan.bin`: los servidores se reemplazan solos. **Espere a que termine ese reemplazo** antes de seguir; mientras esté en curso, *Desplegar* se detiene sin publicar nada. Repita hasta ver `Successful`. Si muestra `Failed`, `Cancelled` o un estado `Rollback…`, **no despliegue**: revise el motivo (sale junto al estado) y los logs del servidor, corrija y repita este paso:
+3. **Terraform:** `terraform plan -out plan.bin`; debe crear el bucket, su política y el permiso del rol, y cambiar la CSP de CloudFront y la plantilla de lanzamiento (dos variables y el límite de saltos de IMDS), y la espera del reemplazo en el Auto Scaling group (`instance_warmup`). No debe tocar RDS. Si no ha aplicado Terraform desde los cambios de gerencia (PR 17), también cambia la función de rutas de CloudFront (`carsystem-rutas`): es esperado. Luego `terraform apply plan.bin` y `rm plan.bin`: los servidores se reemplazan solos. **Espere a que termine ese reemplazo** antes de seguir; mientras esté en curso, *Desplegar* se detiene sin publicar nada. Repita hasta ver `Successful` y compruebe que el sitio responde. Si muestra `Failed`, `Cancelled` o un estado `Rollback…`, **no despliegue**: revise el motivo (sale junto al estado) y los logs del servidor, corrija y repita este paso:
    ```bash
    aws autoscaling describe-instance-refreshes --region us-east-2 --auto-scaling-group-name carsystem-api --max-records 1 --query 'InstanceRefreshes[0].[Status,StatusReason]' --output text
    ```
