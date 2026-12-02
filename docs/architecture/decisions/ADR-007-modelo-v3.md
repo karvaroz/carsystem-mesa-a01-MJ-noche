@@ -154,3 +154,27 @@ Cambios de esquema y de contrato de datos: requieren aprobación explícita (GOV
 - Esas solicitudes van a la bandeja para que un asesor confirme la compatibilidad.
 - `data/compatibilidades.csv` ya no se carga en la base; queda como referencia histórica.
 - La prueba `test_fi601_renault_va_a_la_bandeja` fija este comportamiento.
+
+## T-V3-08 aplicada en Supabase (2026-12-01, autorizada por el dueño)
+
+**Respaldos previos:** `pg_dump -Fc` del esquema `carsystem` y la exportación JSON de `scripts.respaldo`.
+- Se guardan fuera del repositorio, en la carpeta `respaldos/`, que está ignorada.
+- El `pg_dump` se restauró en una base local para comprobarlo: 35 tablas, versión 3.
+
+**Migración:** `python -m app.db.cargar` con el usuario dueño, `postgres`, por el pooler de sesión.
+- La versión pasó de 3 a 4.
+- Quedaron 39 tablas: las 4 nuevas tienen RLS y la política `api`.
+- `registrar_evento` es ejecutable por `carsystem_api`, que no puede insertar en `auditoria` directamente.
+- `anon` y `authenticated` no tienen permisos.
+
+**Datos que agregó la aplicación:**
+- reglas Taller 5 % y `margen_minimo` 20 %, vigentes desde 2026-01-01;
+- 3 preguntas en `conocimiento`;
+- las cifras de embudo de CMP-01 a CMP-05;
+- la campaña CMP-06.
+
+**Sin cambios:** las filas de v3 (productos 12, clientes 12, `hist_interacciones` 204…) y la auditoría previa (36 filas). Hay 2 filas nuevas en la auditoría, que registró el trigger de v3 al insertar las reglas.
+
+**Data API de Supabase:** con la clave publicable, el esquema `carsystem` responde PGRST106 («Invalid schema»), y `public` no tiene tablas.
+
+**Pendiente:** dar LOGIN con contraseña a `carsystem_api` y configurar `DATABASE_URL` con ese rol cuando se publique la rama.
