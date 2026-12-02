@@ -23,6 +23,107 @@ Alternativa con Docker y despliegue en AWS (guía y retiro): ver [docs/despliegu
 5. **Guías:** cada pantalla tiene un botón **Guía** (el catálogo, "¿Cómo funciona?"); se abre sola la primera vez.
 6. **Cuentas del equipo:** no hay registro abierto. Gerencia crea usuarios en *Gerencia › Usuarios*, con invitación por correo o contraseña; cada usuario puede recuperar su contraseña desde "¿Olvidó su contraseña?".
 
+## Qué decide la IA y qué no
+- Gemini clasifica la urgencia y redacta el borrador de la bandeja. El asesor lo revisa antes de enviarlo.
+- El precio siempre lo calcula la API. Un borrador que contenga cifras de dinero se descarta.
+- A Gemini no se le envían los campos de nombre, correo ni teléfono. Los correos y teléfonos que el cliente escriba en el mensaje se ocultan; un nombre escrito ahí sí llega.
+- Si Gemini falla, la bandeja sigue funcionando sin borrador.
+
+Más detalle en la [nota de IA](docs/nota-ia.md).
+
+## Tecnología
+
+| Capa | Herramientas |
+|---|---|
+| Interfaz | Next.js, React, TypeScript, Tailwind CSS y shadcn/ui, exportada como sitio estático |
+| API | Python, FastAPI, psycopg 3, Docker |
+| Base de datos | PostgreSQL 17, con reglas de negocio, auditoría y seguridad por fila (RLS) en la propia base |
+| IA y automatización | Gemini, Make (correos y WhatsApp) |
+| Infraestructura | AWS `us-east-2`, Terraform, GitHub Actions |
+| Pruebas | pytest, lint y tipos de la interfaz, `terraform validate` y tflint |
+
+## Infraestructura en la nube
+Todo corre en AWS. CloudFront es la única entrada pública: el balanceador, los servidores y la base están en subredes privadas. El código está en [`infra/`](infra/), el diseño en el [documento de arquitectura](docs/architecture/2026-12-01-aws-architecture-design.md) y la decisión en [ADR-006](docs/architecture/decisions/ADR-006-aws-terraform.md).
+
+```mermaid
+%%{init: {"flowchart": {"wrappingWidth": 320, "nodeSpacing": 35, "rankSpacing": 45}}}%%
+flowchart TB
+    USR["Navegador<br/>clientes, asesores y gerencia"]
+    INT["Make (agente de WhatsApp)<br/>y Power BI (indicadores)"]
+    CF["<b>CloudFront</b><br/>HTTPS y encabezados de seguridad"]
+    S3F[("<b>S3</b> privado<br/>interfaz estática")]
+
+    subgraph VPC["VPC · us-east-2 · zonas 2a y 2b"]
+        subgraph APP["Subredes privadas de aplicación"]
+            ALB["<b>ALB</b> interno"]
+            EC2["<b>EC2 Auto Scaling</b> · 1 a 2 t3.micro<br/>Docker con FastAPI"]
+        end
+        subgraph DAT["Subredes privadas de datos"]
+            RDS[("<b>RDS PostgreSQL 17</b><br/>una zona, sin ruta a Internet")]
+        end
+        subgraph PUB["Subredes públicas"]
+            NAT["<b>NAT Gateway</b> regional"]
+        end
+        IGW["<b>Internet Gateway</b>"]
+    end
+
+    SRV["<b>Servicios de AWS</b><br/>ECR · imagen Docker<br/>SSM · secretos y acceso sin SSH<br/>CloudWatch · logs"]
+    EXT["<b>Servicios externos</b><br/>Gemini · urgencia y borrador<br/>Make · envío de correos"]
+
+    USR -->|HTTPS| CF
+    INT -->|"HTTPS, /api/*"| CF
+    CF -->|"/* con OAC"| S3F
+    CF -->|"/api/* por VPC origin"| ALB
+    ALB -->|"puerto 8000"| EC2
+    EC2 -->|"5432, TLS verificado"| RDS
+    EC2 -->|"solo salida"| NAT
+    NAT --> IGW
+    IGW --> SRV
+    IGW --> EXT
+
+    classDef red fill:#6D3FC4,stroke:#4A2A8A,color:#fff
+    classDef computo fill:#B34A08,stroke:#7A3406,color:#fff
+    classDef datos fill:#2E5FD0,stroke:#1B3C8A,color:#fff
+    classDef archivos fill:#3F7A1D,stroke:#28500F,color:#fff
+    classDef otros fill:#4B5563,stroke:#1F2937,color:#fff
+    class CF,NAT,IGW,ALB red
+    class EC2 computo
+    class RDS datos
+    class S3F archivos
+    class USR,INT,EXT,SRV otros
+```
+
+El diagrama omite el endpoint de gateway de S3, que evita pasar por el NAT el tráfico de los servidores hacia S3.
+
+### Despliegue y monitoreo
+Un push nunca despliega. Una persona lanza el flujo [*Desplegar*](.github/workflows/desplegar.yml) sobre `main`, y este exige que el CI haya pasado para ese mismo commit. Terraform también se aplica a mano. Pasos y retiro: [docs/despliegue.md](docs/despliegue.md).
+
+```mermaid
+flowchart LR
+    DEV["Una persona<br/>lanza Desplegar"] --> GHA["<b>GitHub Actions</b>"]
+    GHA -->|"OIDC, sin claves permanentes"| ROL["<b>IAM</b><br/>rol de despliegue"]
+    ROL -->|"1 · imagen"| ECR["<b>ECR</b>"]
+    ROL -->|"2 · etiqueta"| SSM["<b>SSM</b>"]
+    ROL -->|"3 · interfaz"| S3["<b>S3</b> + invalidar CloudFront"]
+    ROL -->|"4 · instance refresh"| ASG["<b>EC2 Auto Scaling</b>"]
+
+    TF["<b>Terraform</b><br/>aplicado a mano"] -->|"estado con bloqueo"| EST[("<b>S3</b><br/>estado")]
+    CW["<b>CloudWatch</b><br/>alarmas de ALB, EC2 y RDS"] --> SNS["<b>SNS</b>"] --> MAIL["Correo del equipo"]
+    BUD["<b>AWS Budgets</b><br/>avisos al 50, 80 y 100 %"] --> MAIL
+```
+
+### Decisiones y sus costos
+
+| Decisión | Por qué | Qué se sacrifica |
+|---|---|---|
+| Un solo origen: CloudFront sirve la interfaz y `/api/*` | La sesión y la protección CSRF funcionan sin CORS, y nadie puede saltarse CloudFront | El tramo CloudFront → ALB va por HTTP dentro de la red de AWS hasta tener dominio y certificado propios |
+| RDS en una zona y un servidor mínimo | El proyecto usa los créditos del plan gratuito | No hay alta disponibilidad. Se activa cambiando variables de Terraform |
+| RDS en lugar de Aurora | Costo estimado de 14 USD al mes frente a 44 | Escalar la base exige cambiar de instancia |
+| Secretos en SSM Parameter Store | No tiene costo y los valores no quedan en el estado de Terraform | No hay rotación automática |
+| Reglas de negocio también en PostgreSQL | Un error de la API no puede vender por debajo del mínimo ni borrar la auditoría | Más lógica en SQL que mantener y probar |
+
+El costo estimado es de unos 80 USD al mes a precio de lista (diciembre de 2026). El entorno es temporal: se publica para la evaluación del bootcamp, hasta el 12 de diciembre de 2026, y después se destruye.
+
 ## Configuración (`.env`)
 | Variable | Para qué |
 |---|---|
@@ -39,6 +140,7 @@ Alternativa con Docker y despliegue en AWS (guía y retiro): ver [docs/despliegu
 | `frontend/` | Next.js + TypeScript + shadcn/ui; `out/` es la exportación que sirve la API |
 | `data/` | Los 9 CSV oficiales del expediente + compatibilidades normalizadas, conocimiento, campañas propias y metas |
 | `tests/` | `pytest`: flujo, seguridad, precio e indicadores |
+| `infra/` | Terraform: `bootstrap/` (estado remoto), `modules/` y `prod/` |
 | `docs/` | Diseño, ADR, modelo de amenazas, despliegue, nota de IA, aportes, evidencias |
 | `scripts/` | Alta de usuarios y respaldo/restauración |
 
@@ -53,3 +155,16 @@ cd frontend && npm ci && npm run build # recompilar la interfaz (actualiza front
 # después de cambiar la interfaz: npm run build y subir frontend/out (CI lo verifica)
 python -m scripts.respaldo --probar     # respaldo + prueba de restauración (SEC-07)
 ```
+
+## Seguridad
+- Los secretos van en `.env` (local) o en SSM Parameter Store (AWS), nunca en el repositorio.
+- La API se conecta a la base con el rol `carsystem_api`, que no puede cambiar el esquema ni borrar la auditoría.
+- Amenazas y controles: [modelo de amenazas](docs/security/threat-model.md).
+
+## Estado
+- [x] Cotización automática, bandeja, tablero y agente de WhatsApp
+- [x] Infraestructura en AWS con Terraform y primer despliegue
+- [ ] Fotos de productos y solicitudes, con subida directa a S3 (fase 2)
+- [ ] Retiro del entorno de AWS después de la evaluación
+
+El análisis del caso y los datos de origen están en [bootcamp_carsystem](https://github.com/karvaroz/bootcamp_carsystem).
