@@ -1,7 +1,9 @@
 "use client"
 
 import { useCallback, useMemo, useState } from "react"
+import type { DriveStep } from "driver.js"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { CargandoTabla, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
 import { BarraHerramientas, claseCampo } from "@/components/kpi"
 import { Pagina } from "@/components/pagina"
@@ -21,6 +23,10 @@ const ACCIONES: Record<string, string> = {
 }
 const CAMPOS: Record<string, string> = { precio_cop: "Precio", valor_cotizado: "Valor cotizado", valor_cop: "Valor", estado: "Estado", motivo: "Motivo", rol: "Rol", activo: "Activo", usuario: "Usuario", borrador: "Borrador", porcentaje: "Porcentaje" }
 const POR_PAGINA = 100
+const PASOS: DriveStep[] = [
+  { element: "#filtros-auditoria", popover: { title: "Filtre los eventos", description: "Por acción (p. ej. «Cambió un precio») o por usuario." } },
+  { element: "#tabla-auditoria", popover: { title: "Quién, qué y cuándo", description: "Cada fila muestra el valor anterior tachado y el nuevo. El registro no se puede editar ni borrar." } },
+]
 
 function valor(k: string, v: unknown) {
   if (v === null || v === undefined || v === "") return "—"
@@ -73,8 +79,8 @@ export default function Auditoria() {
 
   return (
     <Pagina titulo="Auditoría" migas={migas} descripcion="Registro de quién cambió qué y cuándo. No se puede editar ni borrar."
-      acciones={<Button variant="outline" onClick={() => { setMas([]); setFin(false); r.recargar() }}>Actualizar</Button>}>
-      <BarraHerramientas resultado={filas.length ? `${lista.length} de ${filas.length} eventos cargados` : undefined}>
+      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_auditoria" listo={filas.length > 0} /><Button variant="outline" onClick={() => { setMas([]); setFin(false); r.recargar() }}>Actualizar</Button></>}>
+      <BarraHerramientas id="filtros-auditoria" resultado={filas.length ? `${lista.length} de ${filas.length} eventos cargados` : undefined}>
         <select aria-label="Filtrar por acción" value={accion} onChange={(e) => setAccion(e.target.value)} className={claseCampo}>
           <option value="">Todas las acciones</option>
           {acciones.map((a) => <option key={a} value={a}>{ACCIONES[a] ?? a}</option>)}
@@ -88,12 +94,12 @@ export default function Auditoria() {
       {r.estado === "error" && <EstadoError mensaje={r.mensaje} reintentar={r.recargar} />}
       {"datos" in r && r.datos && lista.length === 0 && <EstadoVacio titulo="No hay eventos con esos filtros" />}
       {lista.length > 0 && (
-        <TablaDatos titulo="Eventos de auditoría" filas={lista} clave={(f) => f.id} columnas={[
+        <div id="tabla-auditoria"><TablaDatos titulo="Eventos de auditoría" filas={lista} clave={(f) => f.id} columnas={[
           { titulo: "Fecha", celda: (f) => <time dateTime={f.creado_en} className="whitespace-nowrap">{fecha(f.creado_en)}</time> },
           { titulo: "Usuario", celda: (f) => f.usuario ?? "sistema" },
           { titulo: "Acción", celda: (f) => <span><b>{ACCIONES[f.accion] ?? f.accion}</b><span className="block text-[11px] text-[#6d7d8d]">{f.tabla}{f.registro_id ? ` · ${f.registro_id}` : ""}</span></span> },
           { titulo: "Cambios", celda: (f) => <Cambios antes={f.antes} despues={f.despues} /> },
-        ]} />
+        ]} /></div>
       )}
       {filas.length >= POR_PAGINA && !fin && (
         <div className="mt-4 text-center"><Button variant="outline" onClick={cargarMas}>Cargar más eventos</Button></div>

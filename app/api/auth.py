@@ -2,8 +2,11 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.auth import restablecer
 from app.auth.seguridad import COOKIE_CSRF, COOKIE_SESION, cerrar_sesion, iniciar_sesion, usuario_actual
+from app.db.conexion import transaccion
 from app.deps import obtener_cfg, obtener_conn
+from app.integraciones import make
 
 router = APIRouter(prefix="/api/auth", tags=["autenticación"])
 
@@ -41,3 +44,47 @@ def logout(request: Request, response: Response, conn=Depends(obtener_conn), u=D
 @router.get("/yo")
 def yo(u=Depends(usuario_actual)):
     return {"usuario": u["usuario"], "rol": u["rol"]}
+
+
+class Olvido(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    usuario_o_correo: str = Field(min_length=1, max_length=120)
+
+
+RESPUESTA_OLVIDO = {"mensaje": "Si la cuenta existe y tiene correo, le enviamos un enlace que vence en 30 minutos."}
+
+
+@router.post("/olvide")
+def olvide(datos: Olvido, request: Request, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
+    """Siempre responde lo mismo: no revela si el usuario o el correo existen (SR-16)."""
+    ip = request.client.host if request.client else "?"
+    if not request.app.state.limitador.permitir(f"olvide:{ip}", 5, 600):
+        raise HTTPException(429, "Demasiadas solicitudes. Espere unos minutos.")
+    valor = datos.usuario_o_correo.strip().lower()
+    u = conn.execute("SELECT id, usuario, correo FROM usuarios WHERE activo = 1 AND (usuario = ? OR correo = ?)",
+                     (valor, valor)).fetchone()
+    if u is not None:
+        with transaccion(conn):
+            envio = restablecer.preparar_envio(conn, cfg, dict(u), "olvido")
+        restablecer.enviar(cfg, envio)
+    return RESPUESTA_OLVIDO
+
+
+class NuevaContrasena(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=20, max_length=200)
+    contrasena: str = Field(min_length=10, max_length=128)
+
+
+@router.post("/restablecer")
+def restablecer_contrasena(datos: NuevaContrasena, request: Request, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
+    ip = request.client.host if request.client else "?"
+    if not request.app.state.limitador.permitir(f"restablecer:{ip}", 10, 600):
+        raise HTTPException(429, "Demasiados intentos. Espere unos minutos.")
+    with transaccion(conn, inmediata=True):
+        u = restablecer.usar_enlace(conn, cfg, datos.token, datos.contrasena)
+    if u is None:
+        raise HTTPException(400, "El enlace no es válido, ya se usó o venció. Pida uno nuevo.")
+    if u["correo"]:
+        make.enviar(cfg, "contrasena_cambiada", {"correo": u["correo"], "usuario": u["usuario"]})
+    return {"mensaje": "Contraseña actualizada. Ya puede entrar.", "usuario": u["usuario"]}

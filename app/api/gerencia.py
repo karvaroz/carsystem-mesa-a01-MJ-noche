@@ -4,9 +4,11 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.auth import restablecer
 from app.auth.seguridad import hash_contrasena, requiere_rol
 from app.db.conexion import ahora, auditar, filas, transaccion
-from app.deps import obtener_conn
+from app.deps import obtener_cfg, obtener_conn
+from app.integraciones import make
 from app.reglas import rfm
 
 router = APIRouter(prefix="/api", tags=["gerencia"])
@@ -102,40 +104,69 @@ def cartera_rfm(conn=Depends(obtener_conn), u=Depends(gerencia)):
     return rfm.calcular(conn)
 
 
+CORREO = r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$"
+
+
 class UsuarioIn(Estricto):
     usuario: str = Field(pattern=r"^[a-z0-9._-]{3,30}$")
-    contrasena: str = Field(min_length=10, max_length=128)
     rol: Literal["asesor", "gerencia"]
+    correo: str | None = Field(None, max_length=120, pattern=CORREO)
+    # Sin contraseña y con correo: se envía una invitación para que el usuario la fije (24 h).
+    contrasena: str | None = Field(None, min_length=10, max_length=128)
 
 
 class UsuarioCambio(Estricto):
     rol: Literal["asesor", "gerencia"] | None = None
     activo: bool | None = None
+    correo: str | None = Field(None, max_length=120, pattern=CORREO)
     contrasena: str | None = Field(None, min_length=10, max_length=128)
+
+
+class Restablecer(Estricto):
+    modo: Literal["enlace", "temporal"]
+    contrasena: str | None = Field(None, min_length=10, max_length=128)
+
+
+def _correo_libre(conn, correo: str | None, excepto: int | None = None) -> None:
+    if correo and conn.execute("SELECT 1 FROM usuarios WHERE correo = ? AND id IS NOT ?", (correo, excepto)).fetchone():
+        raise HTTPException(409, "Ese correo ya pertenece a otro usuario.")
 
 
 @router.get("/usuarios")
 def usuarios(conn=Depends(obtener_conn), u=Depends(gerencia)):
-    return filas(conn.execute("SELECT id, usuario, rol, activo, bloqueado_hasta, creado_en FROM usuarios ORDER BY id").fetchall())
+    return filas(conn.execute("SELECT id, usuario, rol, correo, activo, bloqueado_hasta, creado_en FROM usuarios ORDER BY id").fetchall())
 
 
 @router.post("/usuarios", status_code=201)
-def crear_usuario(datos: UsuarioIn, conn=Depends(obtener_conn), u=Depends(gerencia)):
+def crear_usuario(datos: UsuarioIn, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg), u=Depends(gerencia)):
+    """Solo gerencia crea cuentas: no hay registro abierto."""
+    if not datos.contrasena and not datos.correo:
+        raise HTTPException(422, "Indique una contraseña o un correo para enviar la invitación.")
+    correo = datos.correo.lower() if datos.correo else None
     t = ahora()
     with transaccion(conn):
         if conn.execute("SELECT 1 FROM usuarios WHERE usuario = ?", (datos.usuario,)).fetchone():
             raise HTTPException(409, "Ese usuario ya existe.")
+        _correo_libre(conn, correo)
+        clave = hash_contrasena(datos.contrasena) if datos.contrasena else restablecer.contrasena_inutilizable()
         cur = conn.execute(
-            "INSERT INTO usuarios (usuario, hash_contrasena, rol, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?)",
-            (datos.usuario, hash_contrasena(datos.contrasena), datos.rol, t, t))
-        auditar(conn, u["id"], "crear_usuario", "usuarios", cur.lastrowid, None, {"usuario": datos.usuario, "rol": datos.rol})
-    return {"id": cur.lastrowid, "usuario": datos.usuario, "rol": datos.rol}
+            "INSERT INTO usuarios (usuario, hash_contrasena, rol, correo, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?, ?)",
+            (datos.usuario, clave, datos.rol, correo, t, t))
+        nuevo = {"id": cur.lastrowid, "usuario": datos.usuario, "correo": correo}
+        auditar(conn, u["id"], "crear_usuario", "usuarios", cur.lastrowid, None,
+                {"usuario": datos.usuario, "rol": datos.rol, "correo": correo, "invitacion": not datos.contrasena})
+        envio = None if datos.contrasena else restablecer.preparar_envio(conn, cfg, nuevo, "invitacion")
+    invitado = restablecer.enviar(cfg, envio)
+    if datos.contrasena and correo:
+        # Bienvenida sin la contraseña: esa se entrega por otro canal (formulario docente).
+        make.enviar(cfg, "bienvenida", {"correo": correo, "usuario": datos.usuario, "rol": datos.rol, "enlace": f"{cfg.app_url}/login/"})
+    return {"id": cur.lastrowid, "usuario": datos.usuario, "rol": datos.rol, "correo": correo, "invitacion_enviada": bool(invitado)}
 
 
 @router.patch("/usuarios/{uid}")
 def cambiar_usuario(uid: int, datos: UsuarioCambio, conn=Depends(obtener_conn), u=Depends(gerencia)):
     with transaccion(conn):
-        antes = conn.execute("SELECT usuario, rol, activo FROM usuarios WHERE id = ?", (uid,)).fetchone()
+        antes = conn.execute("SELECT usuario, rol, activo, correo FROM usuarios WHERE id = ?", (uid,)).fetchone()
         if antes is None:
             raise HTTPException(404, "Usuario no encontrado.")
         if uid == u["id"] and (datos.activo is False or datos.rol == "asesor"):
@@ -145,16 +176,42 @@ def cambiar_usuario(uid: int, datos: UsuarioCambio, conn=Depends(obtener_conn), 
             cambios["rol"] = datos.rol
         if datos.activo is not None:
             cambios["activo"] = int(datos.activo)
+        if datos.correo is not None:
+            cambios["correo"] = datos.correo.lower()
+            _correo_libre(conn, cambios["correo"], uid)
         if datos.contrasena:
             cambios["hash_contrasena"] = hash_contrasena(datos.contrasena)
         if cambios:
             sets = ", ".join(f"{k} = ?" for k in cambios)  # claves fijas del código
             conn.execute(f"UPDATE usuarios SET {sets}, actualizado_en = ? WHERE id = ?", (*cambios.values(), ahora(), uid))
-            if "activo" in cambios and not cambios["activo"]:
+            if ("activo" in cambios and not cambios["activo"]) or "hash_contrasena" in cambios:
                 conn.execute("DELETE FROM sesiones WHERE usuario_id = ?", (uid,))
             auditar(conn, u["id"], "cambiar_usuario", "usuarios", uid, dict(antes),
                     {k: v for k, v in cambios.items() if k != "hash_contrasena"} | ({"contrasena": "cambiada"} if datos.contrasena else {}))
     return {"id": uid}
+
+
+@router.post("/usuarios/{uid}/restablecer")
+def restablecer_usuario(uid: int, datos: Restablecer, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg), u=Depends(gerencia)):
+    """Gerencia envía un enlace al correo del usuario o fija una contraseña temporal. Cierra sus sesiones."""
+    with transaccion(conn):
+        objetivo = conn.execute("SELECT id, usuario, correo, activo FROM usuarios WHERE id = ?", (uid,)).fetchone()
+        if objetivo is None:
+            raise HTTPException(404, "Usuario no encontrado.")
+        if datos.modo == "enlace":
+            if not objetivo["correo"]:
+                raise HTTPException(409, "Ese usuario no tiene correo. Agregue uno o fije una contraseña temporal.")
+            envio = restablecer.preparar_envio(conn, cfg, dict(objetivo), "gerencia")
+            auditar(conn, u["id"], "enviar_restablecimiento", "usuarios", uid)
+        else:
+            if not datos.contrasena:
+                raise HTTPException(422, "Escriba la contraseña temporal (mínimo 10 caracteres).")
+            conn.execute("UPDATE usuarios SET hash_contrasena = ?, intentos_fallidos = 0, bloqueado_hasta = NULL, actualizado_en = ? WHERE id = ?",
+                         (hash_contrasena(datos.contrasena), ahora(), uid))
+            auditar(conn, u["id"], "contrasena_temporal", "usuarios", uid, None, {"contrasena": "cambiada"})
+            envio = ("contrasena_cambiada", {"correo": objetivo["correo"], "usuario": objetivo["usuario"]}) if objetivo["correo"] else None
+        conn.execute("DELETE FROM sesiones WHERE usuario_id = ?", (uid,))
+    return {"modo": datos.modo, "enviado": restablecer.enviar(cfg, envio)}
 
 
 @router.get("/auditoria")

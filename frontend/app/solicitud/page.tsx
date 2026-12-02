@@ -3,7 +3,9 @@
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { Suspense, useCallback, useMemo, useState } from "react"
+import type { DriveStep } from "driver.js"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { CargandoTarjetas } from "@/components/estados"
 import { Pagina } from "@/components/pagina"
 import { mensajeDe, useRecurso } from "@/components/recurso"
@@ -20,11 +22,16 @@ import { agregar, cambiarCantidad, MAX_ITEMS, quitar, useCesta, vaciar } from "@
 const ORIGENES = ["Cliente recurrente", "Publicación Instagram", "Pauta Instagram", "Publicación Facebook",
   "Perfil de Google", "Referido", "Difusión WhatsApp talleres", "Otro"]
 type Respuesta = { id: number; estado: string; mensaje: string; precio_total?: number; vigencia_hasta?: string; items?: ItemSolicitud[] }
+const PASOS: DriveStep[] = [
+  { element: "#seccion-paso-1", popover: { title: "1. Sus repuestos", description: "Lo que agregó desde el catálogo. Ajuste cantidades o agregue hasta 5 referencias." } },
+  { element: "#seccion-paso-2", popover: { title: "2. Su vehículo", description: "Con marca, línea y año confirmamos la compatibilidad al instante." } },
+  { element: "#seccion-paso-3", popover: { title: "3. Sus datos", description: "El correo es donde le llega la cotización. Si hay existencias, llega en segundos." } },
+]
 const cargarProductos = () => api<Producto[]>("GET", "/api/catalogo")
 
 function Paso({ n, titulo, children, descripcion }: { n: number; titulo: string; descripcion?: string; children: React.ReactNode }) {
   return (
-    <section aria-labelledby={`paso-${n}`} className="rounded-2xl border border-line bg-white p-5">
+    <section id={`seccion-paso-${n}`} aria-labelledby={`paso-${n}`} className="rounded-2xl border border-line bg-white p-5">
       <h2 id={`paso-${n}`} className="flex items-center gap-2.5 text-base font-bold text-navy">
         <span aria-hidden className="grid size-7 place-items-center rounded-full bg-navy text-xs text-white">{n}</span>{titulo}
       </h2>
@@ -134,7 +141,8 @@ function Formulario() {
 
   return (
     <Pagina titulo="Su cotización" migas={[{ texto: "Catálogo", href: "/" }, { texto: "Cotización" }]}
-      descripcion="Tres pasos. Si hay existencias, el precio le llega en segundos; si no, un asesor le responde.">
+      descripcion="Tres pasos. Si hay existencias, el precio le llega en segundos; si no, un asesor le responde."
+      acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_cotizacion" listo={false} />}>
       <form onSubmit={enviar} noValidate className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
         <div className="grid gap-5">
           <Paso n={1} titulo={`Repuestos (${cesta.length} de ${MAX_ITEMS})`} descripcion="El precio final se calcula según su tipo de cliente y las existencias.">

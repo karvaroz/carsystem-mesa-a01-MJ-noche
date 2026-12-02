@@ -153,7 +153,7 @@ def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_c
     if motivo is None:
         datos_envio = seguimiento.datos_respuesta(conn, sid)
         if datos.autoriza_seguimiento:
-            datos_envio["enlace_baja"] = seguimiento.enlace_baja(str(request.base_url), cfg, sid)
+            datos_envio["enlace_baja"] = seguimiento.enlace_baja(cfg, sid)
         if not make.enviar(cfg, "respuesta", datos_envio):
             conn.execute("UPDATE solicitudes SET envio_pendiente = 1 WHERE id = ?", (sid,))
     else:
@@ -162,8 +162,11 @@ def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_c
         if sugerencia:
             conn.execute("UPDATE solicitudes SET urgencia = ?, borrador_ia = ?, datos_faltantes = ? WHERE id = ?",
                          (sugerencia["urgencia"], sugerencia["borrador"], "; ".join(sugerencia["datos_faltantes"]), sid))
+        # Aviso a todo el personal activo con correo; el enlace lleva a la bandeja (no incluye datos del cliente).
+        destinatarios = [r["correo"] for r in conn.execute(
+            "SELECT correo FROM usuarios WHERE activo = 1 AND correo IS NOT NULL ORDER BY rol, usuario").fetchall()]
         make.enviar(cfg, "aviso_asesor", {"solicitud_id": sid, "urgencia": sugerencia["urgencia"] if sugerencia else None,
-                                          "motivo": motivo})
+                                          "motivo": motivo, "destinatarios": destinatarios, "enlace": f"{cfg.app_url}/bandeja/"})
     return _respuesta_publica(conn, sid)
 
 
@@ -272,7 +275,7 @@ def confirmar(sid: int, request: Request, datos: Confirmar | None = None, conn=D
         auditar(conn, u["id"], "confirmar_precio", "solicitudes", sid, None, {"valor_cotizado": total})
     envio = seguimiento.datos_respuesta(conn, sid, borrador)
     if s["autoriza_seguimiento"]:
-        envio["enlace_baja"] = seguimiento.enlace_baja(str(request.base_url), cfg, sid)
+        envio["enlace_baja"] = seguimiento.enlace_baja(cfg, sid)
     if not make.enviar(cfg, "respuesta", envio):
         conn.execute("UPDATE solicitudes SET envio_pendiente = 1 WHERE id = ?", (sid,))
     return {"precio_total": total, "vigencia_hasta": vigencia}

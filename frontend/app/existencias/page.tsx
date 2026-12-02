@@ -2,8 +2,10 @@
 
 import Link from "next/link"
 import { useMemo, useState } from "react"
+import type { DriveStep } from "driver.js"
 
 import { useAvisos } from "@/components/avisos"
+import { BotonGuia } from "@/components/boton-guia"
 import { CargandoTabla, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
 import { Insignia } from "@/components/insignia"
 import { BarraHerramientas, claseCampo, Kpi, Kpis } from "@/components/kpi"
@@ -20,6 +22,12 @@ type Fila = {
   sku: string; producto: string; categoria: string; marca: string; precio_cop: number; ubicacion: string
   existencias: number; stock_minimo: number; tiempo_reposicion_dias: number; reorden: boolean
 }
+const PASOS: DriveStep[] = [
+  { element: "#kpis-existencias", popover: { title: "Resumen del inventario", description: "Referencias, unidades, cuántas están en o bajo el mínimo y el valor a precio de lista." } },
+  { element: "#filtros-existencias", popover: { title: "Buscar y priorizar", description: "Filtre las que hay que reordenar. El orden por urgencia pone primero las de reposición más lenta." } },
+  { element: "#tabla-existencias", popover: { title: "Existencias frente al mínimo", description: "La barra compara el saldo con el mínimo. «+ Cotizar» agrega la referencia a una cotización para un cliente de mostrador." } },
+  { element: "#exportar-existencias", popover: { title: "Llévelo a Excel", description: "Exporta la vista filtrada en CSV para el pedido al proveedor." } },
+]
 type Orden = "urgencia" | "sku" | "existencias" | "reposicion"
 
 const cargar = () => api<Fila[]>("GET", "/api/existencias")
@@ -71,19 +79,20 @@ export default function Existencias() {
     <Pagina titulo="Existencias en bodega"
       descripcion={<>Saldo calculado desde los movimientos de inventario · Actualizado <span suppressHydrationWarning>{actualizado.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}</span></>}
       acciones={r.estado !== "sin_permiso" && <>
+        <BotonGuia pasos={PASOS} clave="carsystem_guia_existencias" listo={filas.length > 0} />
         <Button variant="outline" onClick={() => { r.recargar(); setActualizado(new Date()) }}>Actualizar</Button>
-        <Button variant="acento" onClick={exportar} disabled={!lista.length}>Exportar CSV</Button>
+        <Button id="exportar-existencias" variant="acento" onClick={exportar} disabled={!lista.length}>Exportar CSV</Button>
       </>}>
       {r.estado === "sin_permiso" ? <SinPermiso /> : (
         <>
-          <Kpis etiqueta="Resumen de inventario">
+          <Kpis etiqueta="Resumen de inventario" id="kpis-existencias">
             <Kpi etiqueta="Referencias" valor={filas.length ? numero(filas.length) : "—"} detalle="SKU activos en catálogo" />
             <Kpi etiqueta="Unidades en bodega" valor={filas.length ? numero(filas.reduce((s, f) => s + f.existencias, 0)) : "—"} detalle="Suma de existencias" />
             <Kpi etiqueta="Por reordenar" valor={filas.length ? numero(porReordenar) : "—"} detalle="En o bajo el mínimo" tono={porReordenar ? "alerta" : undefined} />
             <Kpi etiqueta="Valor inventario" valor={filas.length ? pesos(filas.reduce((s, f) => s + f.precio_cop * f.existencias, 0)) : "—"} detalle="Precio de lista × existencias" />
           </Kpis>
 
-          <BarraHerramientas resultado={filas.length ? `${lista.length} de ${filas.length} referencias` : undefined}>
+          <BarraHerramientas id="filtros-existencias" resultado={filas.length ? `${lista.length} de ${filas.length} referencias` : undefined}>
             <input type="search" value={texto} onChange={(e) => setTexto(e.target.value)} aria-label="Buscar existencias"
               placeholder="Buscar por SKU, producto o ubicación…" className={cn(claseCampo, "min-w-[190px] flex-1")} />
             <select aria-label="Filtrar por estado" value={estado} onChange={(e) => setEstado(e.target.value as typeof estado)} className={claseCampo}>
@@ -106,7 +115,7 @@ export default function Existencias() {
               accion={<Button variant="outline" onClick={() => { setTexto(""); setEstado("todos") }}>Limpiar filtros</Button>} />
           )}
           {lista.length > 0 && (
-            <TablaDatos titulo="Existencias por referencia" filas={lista} clave={(f) => f.sku}
+            <div id="tabla-existencias"><TablaDatos titulo="Existencias por referencia" filas={lista} clave={(f) => f.sku}
               claseFila={(f) => (f.reorden ? "border-[#f3dfb0] bg-[#fffdf7] md:bg-[#fffcf4] md:hover:bg-[#fff8e6]" : undefined)}
               columnas={[
                 { titulo: "SKU", celda: (f) => <span className="text-xs font-extrabold whitespace-nowrap text-navy">{f.sku}</span> },
@@ -123,7 +132,7 @@ export default function Existencias() {
                     else avisos.exito(`${f.producto} agregado a la cotización.`)
                   }}>+ Cotizar</Button>
                 ) },
-              ]} />
+              ]} /></div>
           )}
           <div className="mt-3.5 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-[#6d7d8d]">
             <span className="flex items-center gap-1.5"><i className="size-2 rounded-full bg-ok" /> Sobre el mínimo</span>

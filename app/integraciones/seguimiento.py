@@ -34,8 +34,8 @@ def programar(conn, cfg, solicitud_id: int) -> int:
     return 2
 
 
-def enlace_baja(base_url: str, cfg, solicitud_id: int) -> str:
-    return f"{base_url.rstrip('/')}/baja?token={firmar(cfg, f'baja:{solicitud_id}')}"
+def enlace_baja(cfg, solicitud_id: int) -> str:
+    return f"{cfg.app_url}/baja/?token={firmar(cfg, f'baja:{solicitud_id}')}"
 
 
 def datos_respuesta(conn, solicitud_id: int, borrador: str | None = None) -> dict:
@@ -52,7 +52,7 @@ def datos_respuesta(conn, solicitud_id: int, borrador: str | None = None) -> dic
     }
 
 
-def ciclo(cfg, base_url: str) -> dict:
+def ciclo(cfg) -> dict:
     """Una pasada: envía recordatorios vencidos y reintenta respuestas pendientes."""
     if not cfg.make_webhook_url:
         return {"recordatorios": 0, "reintentos": 0}
@@ -67,7 +67,7 @@ def ciclo(cfg, base_url: str) -> dict:
         for r in vencidos:
             ok = make.enviar(cfg, "recordatorio", {
                 "solicitud_id": r["solicitud_id"], "numero": r["numero"], "version_ab": r["version_ab"],
-                "nombre": r["nombre"], "correo": r["correo"], "enlace_baja": enlace_baja(base_url, cfg, r["solicitud_id"]),
+                "nombre": r["nombre"], "correo": r["correo"], "enlace_baja": enlace_baja(cfg, r["solicitud_id"]),
             })
             if ok:
                 conn.execute("UPDATE recordatorios SET enviado_en = ? WHERE id = ? AND enviado_en IS NULL", (ahora(), r["id"]))
@@ -83,10 +83,10 @@ def ciclo(cfg, base_url: str) -> dict:
     return {"recordatorios": enviados, "reintentos": reintentos}
 
 
-async def bucle(cfg, base_url: str, intervalo_s: int = 20) -> None:
+async def bucle(cfg, intervalo_s: int = 20) -> None:
     while True:
         try:
-            await asyncio.to_thread(ciclo, cfg, base_url)
+            await asyncio.to_thread(ciclo, cfg)
         except Exception:  # el bucle no debe morir por un error puntual; queda en el log
             log.exception("Fallo en el ciclo de seguimiento")
         await asyncio.sleep(intervalo_s)

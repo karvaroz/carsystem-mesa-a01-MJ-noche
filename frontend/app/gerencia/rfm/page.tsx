@@ -1,7 +1,9 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import type { DriveStep } from "driver.js"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { CargandoTabla, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
 import { Insignia } from "@/components/insignia"
 import { BarraHerramientas, claseCampo, Kpi, Kpis } from "@/components/kpi"
@@ -14,6 +16,11 @@ import { cn } from "@/lib/utils"
 type Fila = { cliente_id: string; nombre: string; segmento: string; condicion_pago: string; dias_desde_ultima: number; frecuencia: number; valor_cop: number; r: number; f: number; m: number; grupo: string }
 
 const cargar = () => api<Fila[]>("GET", "/api/rfm")
+const PASOS: DriveStep[] = [
+  { element: "#kpis-rfm", popover: { title: "Su cartera", description: "Campeones: compran seguido, hace poco y mucho. En riesgo: valiosos que dejaron de comprar; conviene contactarlos." } },
+  { element: "#filtros-rfm", popover: { title: "Filtre por grupo o segmento", description: "Por ejemplo: talleres en riesgo para una campaña de reactivación." } },
+  { element: "#tabla-rfm", popover: { title: "Puntajes R, F y M", description: "Cada barra va de 1 a 3: Recencia (última compra), Frecuencia (cuántas compras) y valor Monetario." } },
+]
 const GRUPOS = ["Campeón", "Leal", "Nuevo o reciente", "En riesgo", "Por reactivar"] as const
 const TONO: Record<string, "ok" | "info" | "alerta" | "peligro" | "neutro"> = {
   "Campeón": "ok", "Leal": "info", "Nuevo o reciente": "neutro", "En riesgo": "alerta", "Por reactivar": "peligro",
@@ -43,14 +50,15 @@ export default function Rfm() {
 
   return (
     <Pagina titulo="Cartera RFM" migas={migas}
-      descripcion="Clientes según Recencia (qué tan reciente fue su última compra), Frecuencia (cuántas veces compra) y valor Monetario. Cada uno de 1 a 3.">
-      <Kpis etiqueta="Resumen de la cartera">
+      descripcion="Clientes según Recencia (qué tan reciente fue su última compra), Frecuencia (cuántas veces compra) y valor Monetario. Cada uno de 1 a 3."
+      acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_rfm" listo={filas.length > 0} />}>
+      <Kpis etiqueta="Resumen de la cartera" id="kpis-rfm">
         <Kpi etiqueta="Clientes con compras" valor={filas.length || "—"} />
         <Kpi etiqueta="Campeones" valor={filas.filter((x) => x.grupo === "Campeón").length} detalle="Recientes, frecuentes y de alto valor" />
         <Kpi etiqueta="En riesgo" valor={filas.filter((x) => x.grupo === "En riesgo").length} detalle="Valiosos pero sin compras recientes" tono="alerta" />
         <Kpi etiqueta="Valor total" valor={filas.length ? pesos(valorTotal) : "—"} detalle="Histórico + ventas del MVP" />
       </Kpis>
-      <BarraHerramientas resultado={filas.length ? `${lista.length} de ${filas.length} clientes` : undefined}>
+      <BarraHerramientas id="filtros-rfm" resultado={filas.length ? `${lista.length} de ${filas.length} clientes` : undefined}>
         <select aria-label="Filtrar por grupo" value={grupo} onChange={(e) => setGrupo(e.target.value)} className={claseCampo}>
           <option value="">Todos los grupos</option>
           {GRUPOS.map((g) => <option key={g}>{g}</option>)}
@@ -65,7 +73,7 @@ export default function Rfm() {
       {r.estado === "error" && <EstadoError mensaje={r.mensaje} reintentar={r.recargar} />}
       {filas.length > 0 && lista.length === 0 && <EstadoVacio titulo="Ningún cliente en ese filtro" />}
       {lista.length > 0 && (
-        <TablaDatos titulo="Clientes por grupo RFM" filas={lista} clave={(x) => x.cliente_id} columnas={[
+        <div id="tabla-rfm"><TablaDatos titulo="Clientes por grupo RFM" filas={lista} clave={(x) => x.cliente_id} columnas={[
           { titulo: "Cliente", celda: (x) => <span><strong className="block">{x.nombre}</strong><span className="text-[11px] text-[#6d7d8d]">{x.cliente_id} · {x.segmento} · {x.condicion_pago}</span></span> },
           { titulo: "Última compra", celda: (x) => `hace ${x.dias_desde_ultima} días`, numerica: true },
           { titulo: "Compras", celda: (x) => x.frecuencia, numerica: true },
@@ -76,7 +84,7 @@ export default function Rfm() {
             </span>
           ) },
           { titulo: "Grupo", celda: (x) => <Insignia tono={TONO[x.grupo] ?? "neutro"}>{x.grupo}</Insignia> },
-        ]} />
+        ]} /></div>
       )}
       <p className="mt-3.5 text-[11px] text-[#6d7d8d]">Solo gerencia ve esta cartera (SEC-13). Los puntajes se calculan por terciles entre los clientes con compras.</p>
     </Pagina>

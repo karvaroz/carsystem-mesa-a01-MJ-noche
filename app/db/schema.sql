@@ -11,12 +11,24 @@ CREATE TABLE IF NOT EXISTS usuarios (
   usuario TEXT NOT NULL UNIQUE,
   hash_contrasena TEXT NOT NULL,
   rol TEXT NOT NULL CHECK (rol IN ('asesor', 'gerencia')),
+  correo TEXT,
   activo INTEGER NOT NULL DEFAULT 1,
   intentos_fallidos INTEGER NOT NULL DEFAULT 0,
   bloqueado_hasta TEXT,
   creado_en TEXT NOT NULL,
   actualizado_en TEXT NOT NULL
 );
+
+-- Enlaces de restablecimiento o invitación: solo se guarda el hash del token, de un solo uso y con vencimiento.
+CREATE TABLE IF NOT EXISTS restablecimientos (
+  token_hash TEXT PRIMARY KEY,
+  usuario_id INTEGER NOT NULL REFERENCES usuarios (id),
+  motivo TEXT NOT NULL CHECK (motivo IN ('olvido', 'invitacion', 'gerencia')),
+  creado_en TEXT NOT NULL,
+  expira_en TEXT NOT NULL,
+  usado_en TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_restab_usuario ON restablecimientos (usuario_id, creado_en);
 
 CREATE TABLE IF NOT EXISTS sesiones (
   token_hash TEXT PRIMARY KEY,

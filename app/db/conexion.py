@@ -40,6 +40,16 @@ def transaccion(conn: sqlite3.Connection, inmediata: bool = False):
 
 def crear_esquema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA.read_text(encoding="utf-8"))
+    migrar(conn)
+
+
+def migrar(conn: sqlite3.Connection) -> None:
+    """Migraciones aditivas para bases creadas con una versión anterior (sin pérdida de datos)."""
+    columnas = {c[1] for c in conn.execute("PRAGMA table_info(usuarios)")}
+    if "correo" not in columnas:  # versión 1 → 2: correo del personal
+        conn.execute("ALTER TABLE usuarios ADD COLUMN correo TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_usuarios_correo ON usuarios (correo) WHERE correo IS NOT NULL")
+    conn.execute("INSERT OR REPLACE INTO meta (clave, valor) VALUES ('version_esquema', '2')")
 
 
 def auditar(conn, usuario_id, accion: str, tabla: str, registro_id, antes=None, despues=None) -> None:

@@ -1,0 +1,29 @@
+# Correos con Make (ADR-003)
+
+La API **no envía correos**: hace `POST` al webhook de Make (`MAKE_WEBHOOK_URL`) con un JSON que siempre trae el campo `tipo`. En Make se arma **un solo escenario**:
+
+1. **Webhooks › Custom webhook** (copie su URL en `MAKE_WEBHOOK_URL`).
+2. **Router** con una ruta por `tipo` (filtro: `tipo` = valor).
+3. En cada ruta, un módulo de correo: **Gmail › Send an email**, **Microsoft 365 Email**, o **HTTP › Make a request** a la API de un proveedor (por ejemplo Resend). Plan gratuito de Make: 2 escenarios activos y unos 1.000 créditos al mes.
+4. **Duplicados:** si Make tarda o falla, la API reintenta las respuestas pendientes. Para no enviar dos veces, guarde `solicitud_id` + `tipo` en un *Data store* y filtre los repetidos.
+
+`APP_URL` define el dominio de todos los enlaces (nunca se toma del encabezado Host).
+
+## Tipos de envío
+
+| `tipo` | Para | Cuándo | Campos |
+|---|---|---|---|
+| `respuesta` | Cliente | Precio automático o confirmado por el asesor | `correo`, `nombre`, `solicitud_id`, `precio_total`, `vigencia_hasta`, `items[] {sku, producto, cantidad, precio_unitario}`, `mensaje` (texto del asesor), `enlace_baja` (si autorizó seguimiento) |
+| `recordatorio` | Cliente | Seguimiento 1 y 2 (solo con autorización) | `correo`, `nombre`, `solicitud_id`, `numero`, `version_ab` (A/B), `enlace_baja` |
+| `aviso_asesor` | Personal | Nueva solicitud en la bandeja | `destinatarios[]` (correos del personal activo), `solicitud_id`, `urgencia`, `motivo`, `enlace` (a la bandeja). **Sin datos del cliente.** |
+| `alerta_roas` | Gerencia | ROAS de una campaña de pauta bajo `ROAS_UMBRAL` | `campana`, `nombre`, `roas`, `umbral` (el destinatario se configura en Make) |
+| `invitacion` | Nuevo usuario | Gerencia lo crea sin contraseña | `correo`, `usuario`, `enlace` (fijar contraseña), `vence_en_minutos` (1440) |
+| `bienvenida` | Nuevo usuario | Gerencia lo crea con contraseña | `correo`, `usuario`, `rol`, `enlace` (ingreso). **Nunca incluye la contraseña.** |
+| `restablecer_contrasena` | Usuario | "¿Olvidó su contraseña?" o gerencia envía enlace | `correo`, `usuario`, `enlace`, `vence_en_minutos` (30 por olvido, 1440 por gerencia) |
+| `contrasena_cambiada` | Usuario | Tras restablecer o fijar una temporal | `correo`, `usuario` (aviso de seguridad: "si no fue usted, avise a gerencia") |
+
+## Textos sugeridos
+
+- **invitacion:** "Hola {{usuario}}, gerencia de Carsystem le creó una cuenta. Fije su contraseña aquí (vence en 24 horas): {{enlace}}"
+- **restablecer_contrasena:** "Recibimos un pedido para cambiar su contraseña. Use este enlace en los próximos {{vence_en_minutos}} minutos: {{enlace}}. Si no fue usted, ignore este correo."
+- **contrasena_cambiada:** "La contraseña de {{usuario}} se cambió. Si no fue usted, avise de inmediato a gerencia."
