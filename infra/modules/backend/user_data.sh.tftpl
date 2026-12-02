@@ -25,7 +25,8 @@ if [ -z "$IMAGEN" ] || [ "$IMAGEN" = "pendiente" ]; then
   exit 1
 fi
 # Los secretos indispensables no pueden seguir con el valor provisional.
-for NOMBRE in DATABASE_URL SECRET_KEY; do
+# KPI_TOKEN también: sin él /api/kpi/* quedaría abierto (app/api/kpi.py).
+for NOMBRE in DATABASE_URL SECRET_KEY KPI_TOKEN; do
   if jq -e --arg n "$PREFIJO$NOMBRE" '.[] | select(.[0] == $n and .[1] == "pendiente")' <<<"$PARAMETROS" >/dev/null; then
     echo "ERROR: el parámetro $PREFIJO$NOMBRE sigue en 'pendiente'; la API no arranca sin él." >&2
     exit 1
