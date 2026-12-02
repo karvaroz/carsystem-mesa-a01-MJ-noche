@@ -13,14 +13,16 @@ import { api } from "@/lib/api"
 import { ErrorFoto, MAX_FOTOS, subirFoto, type EntidadFoto, type Foto } from "@/lib/fotos"
 
 /** Foto que avisa si no carga: la URL vence a los 15 minutos. Con una URL nueva vuelve a intentarlo. */
-function Imagen({ url, alt, className }: { url: string; alt: string; className: string }) {
+function Imagen({ url, alt, className, alFallar }: { url: string; alt: string; className: string; alFallar?: (url: string) => void }) {
   const [fallida, setFallida] = useState("")
-  if (fallida === url) return <span className="grid size-full place-items-center p-1 text-center text-[10px] text-[#5b6b7b]">No se pudo cargar. Actualice la página.</span>
-  return <Image src={url} alt={alt} fill className={className} onError={() => setFallida(url)} />
+  if (fallida === url) return <span className="grid size-full place-items-center p-1 text-center text-[10px] text-[#5b6b7b]">No se pudo cargar</span>
+  return <Image src={url} alt={alt} fill className={className} onError={() => { setFallida(url); alFallar?.(url) }} />
 }
 
 /** Fotos en grande. */
-function Visor({ fotos, nombre, abierto, cerrar }: { fotos: Foto[]; nombre: string; abierto: boolean; cerrar: () => void }) {
+function Visor({ fotos, nombre, abierto, cerrar, alFallar }: {
+  fotos: Foto[]; nombre: string; abierto: boolean; cerrar: () => void; alFallar?: (url: string) => void
+}) {
   return (
     <Dialog open={abierto} onOpenChange={(o) => { if (!o) cerrar() }}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
@@ -30,7 +32,7 @@ function Visor({ fotos, nombre, abierto, cerrar }: { fotos: Foto[]; nombre: stri
         </DialogHeader>
         {fotos.map((f, i) => (
           <div key={f.id} className="relative h-[60vh] rounded-lg bg-muted/50">
-            <Imagen url={f.url} alt={`${nombre}, foto ${i + 1}`} className="object-contain" />
+            <Imagen url={f.url} alt={`${nombre}, foto ${i + 1}`} className="object-contain" alFallar={alFallar} />
           </div>
         ))}
       </DialogContent>
@@ -63,6 +65,7 @@ export function Fotos({ entidad, entidadId, nombre, fotos = [], puedeBorrar, alC
   const { confirmar, dialogo } = useConfirmar()
   const entrada = useRef<HTMLInputElement>(null)
   const [subiendo, setSubiendo] = useState(false)
+  const [fallida, setFallida] = useState("")
   const [abierto, setAbierto] = useState(false)
 
   async function subir(archivo: File) {
@@ -90,7 +93,7 @@ export function Fotos({ entidad, entidadId, nombre, fotos = [], puedeBorrar, alC
         <div key={f.id} className="grid gap-1">
           <button type="button" onClick={() => setAbierto(true)} aria-label={`Ver foto ${i + 1} de ${nombre}`}
             className="relative size-20 overflow-hidden rounded-lg border border-line bg-muted/50">
-            <Imagen url={f.url} alt="" className="object-cover" />
+            <Imagen url={f.url} alt="" className="object-cover" alFallar={setFallida} />
           </button>
           {puedeBorrar && <Button size="sm" variant="ghost" aria-label={`Eliminar foto ${i + 1} de ${nombre}`} onClick={() => borrar(f, i + 1)}>Eliminar</Button>}
         </div>
@@ -103,7 +106,9 @@ export function Fotos({ entidad, entidadId, nombre, fotos = [], puedeBorrar, alC
       {fotos.length < MAX_FOTOS
         ? <Button size="sm" variant="outline" disabled={subiendo} onClick={() => entrada.current?.click()}>{subiendo ? "Subiendo…" : "Agregar foto"}</Button>
         : <p className="text-xs text-[#6d7d8d]">Máximo {MAX_FOTOS} fotos.</p>}
-      <Visor fotos={fotos} nombre={nombre} abierto={abierto} cerrar={() => setAbierto(false)} />
+      {/* Pide URL nuevas sin recargar la página: no se pierden borradores ni precios sin guardar. */}
+      {fotos.some((f) => f.url === fallida) && <Button size="sm" variant="outline" onClick={alCambiar}>Recargar fotos</Button>}
+      <Visor fotos={fotos} nombre={nombre} abierto={abierto} cerrar={() => setAbierto(false)} alFallar={setFallida} />
       {dialogo}
     </div>
   )
