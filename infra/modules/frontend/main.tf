@@ -63,6 +63,24 @@ data "aws_iam_policy_document" "bucket" {
       values   = [aws_cloudfront_distribution.this.arn]
     }
   }
+
+  # Con ListBucket, S3 responde 404 (y no 403) a las claves inexistentes.
+  statement {
+    sid       = "ListadoSoloDesdeCloudFront"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.frontend.arn]
+
+    principals {
+      type        = "Service"
+      identifiers = ["cloudfront.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "AWS:SourceArn"
+      values   = [aws_cloudfront_distribution.this.arn]
+    }
+  }
 }
 
 resource "aws_s3_bucket_policy" "frontend" {
@@ -208,12 +226,8 @@ resource "aws_cloudfront_distribution" "this" {
     response_headers_policy_id = aws_cloudfront_response_headers_policy.seguridad.id
   }
 
-  custom_error_response {
-    error_code            = 404
-    response_code         = 404
-    response_page_path    = "/404.html"
-    error_caching_min_ttl = 10
-  }
+  # Sin página de error personalizada a propósito: CloudFront la aplica a toda la
+  # distribución y reemplazaría los errores JSON de la API (404, 403 SIN_PERMISO).
 
   restrictions {
     geo_restriction {

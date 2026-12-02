@@ -102,7 +102,7 @@ flowchart LR
 - `frontend/out/` (Next.js exportado, `trailingSlash: true`) se sube a un **bucket S3 privado** (`carsystem-frontend-<sufijo>`), con bloqueo de acceso público y cifrado SSE-S3.
 - **CloudFront** lo sirve con **Origin Access Control**; solo la distribución puede leer el bucket.
 - **CloudFront Function** en `viewer-request`: si la ruta termina en `/`, agrega `index.html` (p. ej. `/login/` → `/login/index.html`). Sin esto, las rutas del export no cargan desde S3.
-- Página de error 404 → `/404.html`.
+- No hay página de error personalizada: CloudFront la aplica a toda la distribución y ocultaría los errores JSON de la API; las páginas estáticas inexistentes reciben el 404 de S3.
 - El contenedor nginx de `docker-compose.yml` sigue para el uso local; en AWS lo reemplazan S3 + CloudFront.
 
 ### 5.3 Mismo origen para la API
