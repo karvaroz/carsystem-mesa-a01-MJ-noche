@@ -19,7 +19,7 @@ jobs:
   desplegar:
     name: Desplegar a AWS (us-east-2)
     runs-on: ubuntu-latest
-    timeout-minutes: 45 # hasta 25 son la espera del reemplazo de servidores
+    timeout-minutes: 50 # hasta 30 son la espera del reemplazo de servidores
     # No se pide el entorno fuera de main ni antes de configurar la variable.
     if: github.ref == 'refs/heads/main' && vars.AWS_ROLE_ARN != ''
     environment: produccion

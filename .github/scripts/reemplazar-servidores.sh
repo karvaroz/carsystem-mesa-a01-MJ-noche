@@ -6,7 +6,7 @@
 set -euo pipefail
 
 INTERVALO_S=${INTERVALO_S:-20}
-LIMITE_S=${LIMITE_S:-1500} # 25 minutos; menor que timeout-minutes del flujo
+LIMITE_S=${LIMITE_S:-1800} # 30 minutos, por si hay dos servidores; menor que timeout-minutes del flujo
 
 comprobar() {
   local activos
@@ -23,7 +23,9 @@ reemplazar() {
   local id datos estado avance motivo anterior=""
   # Primero arranca el servidor nuevo y solo después se quita el anterior (igual que en Terraform). Sin esto,
   # AWS usa 90 % y, con un solo servidor, lo termina antes de que el nuevo funcione.
-  id=$(aws autoscaling start-instance-refresh --auto-scaling-group-name "$ASG_NOMBRE" --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200}' --query InstanceRefreshId --output text)
+  # InstanceWarmup 420: mayor que el periodo de gracia del grupo (300 s). Hasta que este termina, AWS no actúa sobre la
+  # salud que informa el ALB; con esperas iguales podría dar por bueno un servidor que no responde.
+  id=$(aws autoscaling start-instance-refresh --auto-scaling-group-name "$ASG_NOMBRE" --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200,"InstanceWarmup":420}' --query InstanceRefreshId --output text)
   echo "Reemplazo $id iniciado."
 
   while [ "$SECONDS" -lt "$LIMITE_S" ]; do
