@@ -1,6 +1,7 @@
 """Autenticación, sesiones, roles, CSRF y límites de peticiones (SR-01, SR-02, SR-03, SR-10, SR-11)."""
 import hashlib
 import hmac
+import ipaddress
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -13,6 +14,25 @@ from app.deps import obtener_conn
 COOKIE_SESION = "carsystem_sesion"
 COOKIE_CSRF = "carsystem_csrf"
 MIN_LONGITUD_CONTRASENA = 10  # DD-07 (valor por defecto hasta que el dueño decida)
+
+
+def ip_cliente(request: Request, cfg) -> str:
+    """IP real del visitante. CloudFront-Viewer-Address ("ip:puerto", IPv6 sin corchetes) solo se acepta
+    si la conexión llega desde una red de cfg.redes_proxy (el ALB); en otro caso un cliente podría falsificarla."""
+    if not request.client:
+        return "?"
+    origen = request.client.host
+    try:
+        confiable = any(ipaddress.ip_address(origen) in ipaddress.ip_network(r) for r in cfg.redes_proxy)
+    except ValueError:
+        return origen
+    valor = request.headers.get("cloudfront-viewer-address", "")
+    if confiable and valor:
+        try:
+            return str(ipaddress.ip_address(valor.rsplit(":", 1)[0]))
+        except ValueError:
+            pass
+    return origen
 
 
 def _iso(dt: datetime) -> str:

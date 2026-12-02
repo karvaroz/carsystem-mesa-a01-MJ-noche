@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.api.catalogo import compatibilidades_que_aplican
-from app.auth.seguridad import requiere_rol, verificar_firma
+from app.auth.seguridad import ip_cliente, requiere_rol, verificar_firma
 from app.db.conexion import ahora, auditar, filas, transaccion
 from app.deps import obtener_cfg, obtener_conn
 from app.agente.servicio import asignar_codigo, whatsapp_url
@@ -133,7 +133,7 @@ def _aplicar_precio(conn, cfg, solicitud_id: int, segmento: str) -> tuple[int, s
 @router.post("/solicitudes", status_code=201)
 def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg),
                     idempotency_key: str | None = Header(None, max_length=64)):
-    ip = request.client.host if request.client else "?"
+    ip = ip_cliente(request, cfg)
     if not request.app.state.limitador.permitir(f"sol:{ip}", cfg.limite_solicitudes_10min, 600):
         raise HTTPException(429, "Demasiadas solicitudes. Intente más tarde.")
     if idempotency_key:
