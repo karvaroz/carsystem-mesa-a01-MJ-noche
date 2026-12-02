@@ -25,6 +25,7 @@
 | Usuarios | `/gerencia/usuarios` | gerencia | `/api/usuarios` | … | Contraseña con la política de [DD-07] |
 | Auditoría | `/gerencia/auditoria` | gerencia | `GET /api/auditoria` | … | — |
 | Resultados | `/gerencia/` | gerencia | `GET /api/resultados` | … | — |
+| Indicadores | `/indicadores/` | público | `GET /api/kpi/publico` | Tarjetas de carga · «Sin datos» por indicador · mensaje y reintento · tarjetas y tablas | Sin datos personales |
 | Cambiar mi contraseña | `/cuenta` | asesor, gerencia | `POST /api/auth/contrasena` | … · … · … · "Contraseña actualizada" | Contraseña con la política de [DD-07] |
 
 Un asesor que abre una ruta de `/gerencia/*` recibe 403 de la API; la interfaz muestra "No tienes permiso".

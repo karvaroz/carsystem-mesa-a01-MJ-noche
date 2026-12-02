@@ -102,3 +102,57 @@ def test_kpi_token(cfg, enviados):
     with TestClient(app) as c:
         assert c.get("/api/kpi").status_code == 401
         assert c.get("/api/kpi", params={"token": "t0k3n"}).status_code == 200
+
+
+def test_registro_de_accesos_no_guarda_el_token():
+    """uvicorn escribe la dirección completa; en AWS ese registro va a CloudWatch."""
+    import logging
+    import app.main  # noqa: F401  instala el filtro al importar, como hace uvicorn
+    reg = logging.getLogger("uvicorn.access")
+
+    def linea(ruta):
+        r = reg.makeRecord(reg.name, logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', ("127.0.0.1:1", "GET", ruta, "1.1", 200), None)
+        filtrado = reg.filter(r)
+        assert filtrado
+        return (filtrado if isinstance(filtrado, logging.LogRecord) else r).getMessage()
+
+    assert "s3creto" not in linea("/api/kpi?token=s3creto")
+    ultima = linea("/api/kpi/solicitudes?a=1&token=s3creto&b=2")
+    assert "s3creto" not in ultima and "a=1" in ultima and "b=2" in ultima
+    assert "/api/catalogo?marca=Mazda" in linea("/api/catalogo?marca=Mazda")
+
+
+def test_indicadores_publicos_sin_token_ni_datos_personales(cfg, enviados):
+    import dataclasses
+    from fastapi.testclient import TestClient
+    from app.main import crear_app
+    app = crear_app(dataclasses.replace(cfg, kpi_token="t0k3n"), seguimiento_activo=False)
+    with TestClient(app) as c:
+        r = c.get("/api/kpi/publico")
+        assert r.status_code == 200
+        d = r.json()
+        assert set(d) == {"generado_en", "indicadores", "segmentos", "campanas"}
+        assert [i["id"] for i in d["indicadores"]] == ["KPI-01", "KPI-02", "KPI-03", "KPI-04"]
+        assert all(set(i) == {"id", "nombre", "linea_base", "valor_actual", "meta", "sentido", "n"} for i in d["indicadores"])
+        assert d["segmentos"] == [{"segmento": "Taller", "linea_base": 48.1, "valor_actual": None, "cerradas": 0},
+                                  {"segmento": "Particular", "linea_base": 42.9, "valor_actual": None, "cerradas": 0}]
+        # El dueño aprobó publicar inversión y ventas por campaña (2026-12-02): es un proyecto educativo.
+        cmp2 = next(x for x in d["campanas"] if x["campana_id"] == "CMP-02")
+        assert cmp2["inversion_cop"] == 850000 and cmp2["valor_ventas_cop"] == 1539000 and cmp2["roas"] == 1.81
+        assert set(cmp2) == {"campana_id", "nombre", "tipo", "inversion_cop", "embudo", "valor_ventas_cop", "roas",
+                             "costo_por_venta_cop", "conversion_pct", "talleres", "ventas_recuperadas"}
+        # Lo demás sigue cerrado.
+        assert c.get("/api/kpi").status_code == 401 and c.get("/api/kpi/solicitudes").status_code == 401
+
+
+def test_indicadores_publicos_se_calculan_una_vez_por_minuto(cliente, monkeypatch):
+    """Endpoint abierto a internet: muchas visitas no deben repetir las consultas a la base."""
+    from app.api import kpi
+    reloj = [1000.0]
+    monkeypatch.setattr(kpi, "_reloj", lambda: reloj[0])
+    n = lambda: cliente.get("/api/kpi/publico").json()["indicadores"][0]["n"]
+    assert n() == 0
+    cliente.post("/api/solicitudes", json=solicitud())
+    assert n() == 0
+    reloj[0] += 61
+    assert n() == 1
