@@ -42,6 +42,7 @@ module "datos" {
   sg_app_id          = module.backend.sg_app_id
   proteccion_borrado = var.proteccion_borrado
   multi_az           = var.rds_multi_az
+  dias_respaldo      = var.rds_dias_respaldo
 }
 
 module "frontend" {

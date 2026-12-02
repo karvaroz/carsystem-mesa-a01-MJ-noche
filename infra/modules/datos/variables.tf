@@ -30,3 +30,9 @@ variable "zona" {
   type        = string
   default     = "us-east-2a"
 }
+
+variable "dias_respaldo" {
+  description = "Días de respaldos automáticos de RDS. El plan gratuito de AWS rechaza 7 (FreeTierRestrictionError); con plan pagado use 7 (diseño §5.6)."
+  type        = number
+  default     = 1
+}
