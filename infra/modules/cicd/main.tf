@@ -59,6 +59,8 @@ data "aws_iam_policy_document" "despliegue" {
       "ecr:UploadLayerPart",
       "ecr:CompleteLayerUpload",
       "ecr:PutImage",
+      # docker push comprueba el manifiesto recién subido (HEAD); sin esto ECR responde 403 al final del push.
+      "ecr:BatchGetImage",
     ]
     resources = [var.arn_ecr]
   }
