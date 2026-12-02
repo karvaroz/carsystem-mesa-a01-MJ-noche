@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils"
 const CLIENTE = [
   { href: "/", texto: "Catálogo" },
   { href: "/solicitud/", texto: "Solicitar ayuda" },
+  { href: "/indicadores/", texto: "Indicadores" },
 ]
 const EQUIPO = [
   { href: "/", texto: "Catálogo" },

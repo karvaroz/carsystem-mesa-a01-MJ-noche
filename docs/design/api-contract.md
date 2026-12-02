@@ -40,6 +40,7 @@
 | `GET /api/auditoria` | **gerencia** | auditoria | → lista paginada | SEC-06 |
 | `GET /api/kpi` | powerbi (lectura, [DD-11]) | solicitudes, cierres, recordatorios, campanas, hist_* | → `{indicadores:[{id, nombre, linea_base, meta, valor_actual}], por_canal, por_segmento, por_campana:[{roas, costo_por_venta, embudo}]}` **sin datos personales** | R2-11, KPI-01…09 |
 | `GET /api/kpi/solicitudes` | powerbi | solicitudes, cierres | → filas sin nombre ni correo: `{id, canal, segmento, campana, first_message_at, price_sent_at, estado}` | R1-10, H4 |
+| `GET /api/kpi/publico` | público | Igual que `/api/kpi` | → `{generado_en, indicadores (KPI-01…04), segmentos, campanas}`: solo agregados, con inversión y ventas por campaña, **sin datos personales**. Se recalcula como máximo una vez por minuto. Aprobado por el dueño el 2026-12-02 (proyecto educativo) | R2-11 |
 | `GET /api/salud` | público | — | → `{ok: true}` (sin versión ni detalles) | R2-16 |
 
 ## Integraciones salientes (solo desde la API)
