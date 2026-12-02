@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useMemo, useState } from "react"
 import type { DriveStep } from "driver.js"
 
@@ -14,7 +15,7 @@ import { Pagina } from "@/components/pagina"
 import { useManejarError, useRecurso } from "@/components/recurso"
 import { useSesion } from "@/components/sesion"
 import { useAvisoSinGuardar } from "@/components/sin-guardar"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -96,6 +97,7 @@ export default function Bandeja() {
       try {
         const res = await api<{ precio_total: number; correo_enviado: boolean }>("POST", `/api/solicitudes/${s.id}/confirmar`, { borrador: borrador(s), total_esperado: precio.precio_total })
         if (res.correo_enviado) avisos.exito(`#${s.id}: enviamos el precio de ${pesos(res.precio_total)} a ${s.correo}.`)
+        else if (!s.correo) avisos.exito(`#${s.id}: precio confirmado en ${pesos(res.precio_total)}. El cliente no tiene correo: déselo usted por ${s.canal}.`)
         else avisos.error(`#${s.id}: precio confirmado en ${pesos(res.precio_total)}, pero el correo NO ha salido. Escríbale a ${s.correo ?? "su contacto"}.`)
       } finally { setEnvio(null) }
     })
@@ -127,7 +129,7 @@ export default function Bandeja() {
 
   return (
     <Pagina titulo="Bandeja del asesor" descripcion="Atienda primero lo urgente y lo más antiguo. El precio lo calcula el sistema; usted lo revisa antes de enviarlo."
-      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_bandeja" automatica={"datos" in r && !!r.datos} /><Button variant="outline" onClick={r.recargar}>Actualizar</Button></>}>
+      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_bandeja" automatica={"datos" in r && !!r.datos} /><Link href="/cotizar/" className={buttonVariants({ variant: "acento" })}>Registrar pedido</Link><Button variant="outline" onClick={r.recargar}>Actualizar</Button></>}>
       {r.estado === "sin_permiso" ? <SinPermiso /> : (
         <>
           <Kpis etiqueta="Resumen de la bandeja" id="kpis-bandeja">
@@ -276,12 +278,13 @@ export default function Bandeja() {
                   <p className="flex items-baseline justify-between rounded-lg bg-muted/60 p-3">Total con IVA <b className="text-xl text-navy">{pesos(envio.precio.precio_total)}</b></p>
                   <p className="text-xs text-[#6d7d8d]">Después de confirmar no se puede cambiar. Válido hasta {fecha(envio.precio.vigencia_hasta)}</p>
                   <blockquote className="max-h-32 overflow-y-auto border-l-4 border-line pl-3 text-xs break-words whitespace-pre-wrap">{borrador(envio.s)}</blockquote>
-                  {!envio.precio.correo_configurado && <p role="note" className="rounded-lg bg-[#fff5d9] px-3 py-2 text-xs font-semibold text-[#8a5d00]">El envío automático de correos no está configurado: al confirmar tendrá que escribirle usted a {envio.s.correo}.</p>}
+                  {!envio.s.correo && <p role="note" className="rounded-lg bg-[#fff5d9] px-3 py-2 text-xs font-semibold text-[#8a5d00]">El cliente no tiene correo: al confirmar, dele el precio usted por {envio.s.canal}.</p>}
+                  {envio.s.correo && !envio.precio.correo_configurado && <p role="note" className="rounded-lg bg-[#fff5d9] px-3 py-2 text-xs font-semibold text-[#8a5d00]">El envío automático de correos no está configurado: al confirmar tendrá que escribirle usted a {envio.s.correo}.</p>}
                 </div>
               )}
               <DialogFooter>
                 <Button variant="outline" onClick={() => setEnvio(null)} disabled={ocupado !== null}>Volver</Button>
-                <Button variant="acento" onClick={enviarPrecio} disabled={ocupado !== null}>{ocupado !== null ? "Enviando…" : envio?.precio.correo_configurado ? "Enviar precio" : "Confirmar precio"}</Button>
+                <Button variant="acento" onClick={enviarPrecio} disabled={ocupado !== null}>{ocupado !== null ? "Enviando…" : envio?.s.correo && envio.precio.correo_configurado ? "Enviar precio" : "Confirmar precio"}</Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>

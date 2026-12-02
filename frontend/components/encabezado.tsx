@@ -19,12 +19,16 @@ const CLIENTE = [
 const EQUIPO = [
   { href: "/", texto: "Catálogo" },
   { href: "/bandeja/", texto: "Bandeja" },
+  { href: "/cotizar/", texto: "Registrar pedido", ancho: true }, // en el teléfono se abre desde la bandeja
   { href: "/existencias/", texto: "Existencias" },
 ]
 const GERENCIA = [
   { href: "/gerencia/", texto: "Resultados" },
   { href: "/gerencia/precios/", texto: "Precios y reglas" },
+  { href: "/gerencia/clientes/", texto: "Clientes" },
   { href: "/gerencia/rfm/", texto: "Cartera RFM" },
+  { href: "/gerencia/campanas/", texto: "Campañas" },
+  { href: "/gerencia/conocimiento/", texto: "Preguntas de la IA" },
   { href: "/gerencia/usuarios/", texto: "Usuarios" },
   { href: "/gerencia/auditoria/", texto: "Auditoría" },
 ]
@@ -68,7 +72,7 @@ export function Encabezado() {
             {enlaces.map((e) => (
               <Link key={e.href} href={e.href} aria-current={activo(e.href) ? "page" : undefined}
                 className={cn("relative rounded-lg px-2 py-2.5 whitespace-nowrap md:px-2.5 md:py-2 hover:bg-muted hover:text-navy",
-                  activo(e.href) && "text-navy after:absolute after:inset-x-2.5 after:-bottom-0.5 after:h-[3px] after:rounded after:bg-amber")}>
+                  "ancho" in e && "hidden md:block", activo(e.href) && "text-navy after:absolute after:inset-x-2.5 after:-bottom-0.5 after:h-[3px] after:rounded after:bg-amber")}>
                 {e.texto}
               </Link>
             ))}

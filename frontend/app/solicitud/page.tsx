@@ -16,11 +16,9 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
-import { api, ApiError, fecha, pesos, type ItemSolicitud, type Producto } from "@/lib/api"
+import { api, ApiError, fecha, ORIGENES, pesos, type ItemSolicitud, type Producto } from "@/lib/api"
 import { campanaRecordada, agregar, cambiarCantidad, MAX_ITEMS, quitar, recordarCampana, useCesta, vaciar } from "@/lib/cotizacion"
 
-const ORIGENES = ["Cliente recurrente", "Publicación Instagram", "Pauta Instagram", "Publicación Facebook",
-  "Perfil de Google", "Referido", "Difusión WhatsApp talleres", "Otro"]
 type Respuesta = { id: number; estado: string; mensaje: string; correo_enviado?: boolean; whatsapp_url?: string | null; precio_total?: number; vigencia_hasta?: string; items?: ItemSolicitud[] }
 const PASOS: DriveStep[] = [
   { element: "#seccion-paso-1", popover: { title: "1. Sus repuestos", description: "Lo que agregó desde el catálogo. Ajuste cantidades o agregue hasta 5 referencias." } },

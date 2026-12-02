@@ -326,7 +326,7 @@ def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, t
             return _respuesta_fija(f"Tu cotización {s['codigo']} ya fue atendida por {s['vendedor'] or 'nuestro equipo'}. "
                                    f"Para una nueva compra, arma otra cotización en {catalogo}")
         if s["estado"] != "precio_enviado":
-            return _respuesta_fija(f"Un asesor está revisando tu cotización {s['codigo']} y te escribe pronto por correo.")
+            return _respuesta_fija(f"Un asesor está revisando tu cotización {s['codigo']} y te responde pronto.")
         if len(texto) > MAX_MENSAJE:
             return _respuesta_fija("Tu mensaje es muy largo. ¿Me lo resumes en pocas líneas?")
         inicio_dia = datetime.now(horario.BOGOTA).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)

@@ -66,6 +66,15 @@ export type Producto = {
   fotos?: Foto[] // falta mientras responde una API anterior a ADR-008 (despliegue en curso)
 }
 
+/** Respuestas a «¿Cómo nos conoció?»: las mismas que acepta la API (app/api/solicitudes.py). */
+export const ORIGENES = ["Cliente recurrente", "Publicación Instagram", "Pauta Instagram", "Publicación Facebook",
+  "Perfil de Google", "Referido", "Difusión WhatsApp talleres", "Otro"]
+
+export type Cliente = {
+  id: string; nombre: string; segmento: "Taller" | "Particular"; ciudad: string | null
+  condicion_pago: string; dias_credito: number; tiene_correo: number
+}
+
 export type ItemSolicitud = {
   sku: string
   producto: string

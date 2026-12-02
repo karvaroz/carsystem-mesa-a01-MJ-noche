@@ -41,9 +41,9 @@ Carga inicial: un movimiento `saldo_inicial` por SKU con `stock_fisico` (K-5) �
 
 | Tabla | Columnas clave | Restricciones | Acceso |
 |---|---|---|---|
-| `campanas` | `campana_id` PK (CMP-##), `nombre`, `canal`, `tipo`, fechas, `inversion_cop`, métricas del CSV | `inversion_cop >= 0` | Lectura: gerencia y `/api/kpi` (agregado). Escritura: solo por archivo versionado (`campanas.csv` más `data/campanas_propias.csv` con el código del lanzamiento, NEG-01), cargado al arrancar; sin endpoint de escritura |
+| `campanas` | `campana_id` PK (CMP-##), `nombre`, `canal`, `tipo`, fechas, `inversion_cop`, métricas del CSV | `inversion_cop >= 0` | Lectura: gerencia y `/api/kpi` (agregado). Escritura: gerencia desde `/gerencia/campanas` (v7), solo campañas propias; las del expediente y sus métricas no se editan |
 | `reglas_precio` | `id`, `tipo` (`segmento`, `oferta`, `margen_minimo`), `segmento` nulo, `porcentaje`, `vigente_desde`, `vigente_hasta`, auditoría | `porcentaje` entre 0 y 100 | Lectura: sistema y gerencia. Escritura: **solo gerencia** (SEC-02) |
-| `conocimiento` | `id`, `pregunta`, `respuesta`, `version`, `activo` | — | Lectura: sistema (Gemini). Escritura: solo por archivo versionado (`data/conocimiento.csv`, de Contenidos B-02) cargado al arrancar; sin endpoint de escritura |
+| `conocimiento` | `id`, `pregunta`, `respuesta`, `version`, `activo` | — | Lectura: sistema (Gemini). Escritura: gerencia desde `/gerencia/conocimiento` (v7); `data/conocimiento.csv` solo carga las primeras |
 | `prompts` | `id`, `nombre`, `version`, `texto`, `activo` | UNIQUE (`nombre`, `version`) | Lectura: sistema. Escritura: solo por archivo versionado (`app/ia/prompts/*.md`) cargado al arrancar (NEG-06); sin endpoint de escritura |
 | `usuarios` | `id`, `usuario` UNIQUE, `hash_contrasena`, `rol` (asesor/gerencia), `activo`, `intentos_fallidos`, `bloqueado_hasta`, auditoría | `rol` en la lista | Solo gerencia. **El hash nunca sale por la API** |
 | `sesiones` | `id` (token aleatorio, guardado como hash), `usuario_id` FK, `creada_en`, `expira_en` | — | Solo el sistema |

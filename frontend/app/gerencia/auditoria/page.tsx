@@ -20,6 +20,8 @@ const ACCIONES: Record<string, string> = {
   cambiar_precio: "Cambió un precio", crear_regla: "Creó una regla de precio", editar_regla: "Editó una regla de precio",
   entrada_stock: "Registró una entrada de mercancía", conteo_stock: "Registró un conteo físico",
   editar_borrador: "Editó una respuesta", confirmar_precio: "Confirmó un precio", cierre_ganada: "Cerró una venta", cierre_perdida: "Cerró como perdida",
+  registrar_solicitud: "Registró una cotización", cambiar_cliente: "Corrigió un cliente", agregar_correo_cliente: "Agregó el correo de un cliente", crear_campana: "Creó una campaña", editar_campana: "Editó una campaña",
+  crear_pregunta: "Agregó una pregunta de la IA", editar_pregunta: "Editó una pregunta de la IA",
   subir_foto: "Agregó una foto", eliminar_foto: "Eliminó una foto",
   correo_manual: "Escribió al cliente por su cuenta", baja_seguimiento: "Cliente se dio de baja",
   compra_whatsapp: "Compra confirmada por WhatsApp", reasignar_vendedor: "Reasignó el vendedor", cambiar_vendedor: "Cambió un vendedor",
@@ -30,6 +32,7 @@ const TECNICAS: Record<string, string> = { INSERT: "Se creó", UPDATE: "Se modif
 const OBJETOS: Record<string, string> = {
   solicitudes: "Solicitud", productos: "Producto", existencias: "Existencias de", reglas_precio: "Regla de precio", usuarios: "Usuario n.º",
   sesiones: "Usuario n.º", cierres: "Cierre", conteos_inventario: "Conteo", vendedores: "Vendedor", imagenes: "Foto n.º",
+  clientes: "Cliente", campanas: "Campaña", conocimiento: "Pregunta n.º",
 }
 const CAMPOS: Record<string, string> = {
   precio_cop: "Precio", valor_cotizado: "Valor cotizado", valor_cop: "Valor", estado: "Estado", motivo: "Motivo", rol: "Rol", activo: "Activo", usuario: "Usuario",
@@ -38,6 +41,7 @@ const CAMPOS: Record<string, string> = {
   ubicacion: "Ubicación", stock_minimo: "Mínimo", costo_promedio_cop: "Costo promedio", tiempo_reposicion_dias: "Reposición (días)", canal: "Canal", codigo: "Código",
   mensaje_cliente: "Mensaje", motivo_bandeja: "Por qué fue a la bandeja", vehiculo_marca: "Marca del vehículo", vehiculo_linea: "Línea", vehiculo_anio: "Año",
   resultado: "Resultado", stock_fisico: "Contado", stock_registrado: "Registrado", diferencia: "Diferencia", fecha_conteo: "Fecha del conteo", especificacion: "Especificación",
+  ciudad: "Ciudad", dias_credito: "Días de crédito", fecha_inicio: "Empieza", fecha_fin: "Termina", objetivo: "Objetivo", inversion_cop: "Inversión", pregunta: "Pregunta", respuesta: "Respuesta",
   vendedor: "Vendedor", vendedor_id: "Vendedor n.º", entidad: "Foto de", entidad_id: "Referencia o solicitud",
   garantia_meses: "Garantía (meses)", compatibilidad_texto: "Compatibilidad", referencia_fabricante: "Ref. del fabricante",
 }
@@ -52,7 +56,7 @@ const FILTROS = { accion: "", usuario: "", dia_desde: "", dia_hasta: "", detalle
 
 function valor(k: string, v: unknown) {
   if (v === null || v === undefined || v === "") return "—"
-  if (typeof v === "number" && /precio|valor|costo/.test(k)) return pesos(v)
+  if (typeof v === "number" && /precio|valor|costo|inversion/.test(k)) return pesos(v)
   if (typeof v === "boolean" || (k === "activo" && typeof v === "number")) return v ? "Sí" : "No"
   const s = VALORES[String(v)] ?? String(v)
   return s.length > 60 ? s.slice(0, 60) + "…" : s

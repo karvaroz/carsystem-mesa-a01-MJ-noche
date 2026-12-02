@@ -7,7 +7,8 @@
 // Páginas del export. rutas.test.mjs falla si no coincide con frontend/out.
 // Al agregar una página hay que aplicar Terraform ANTES de publicar el frontend.
 var PAGINAS = [
-  "/", "/baja", "/bandeja", "/cuenta", "/existencias", "/gerencia", "/gerencia/auditoria", "/gerencia/precios",
+  "/", "/baja", "/bandeja", "/cotizar", "/cuenta", "/existencias", "/gerencia", "/gerencia/auditoria",
+  "/gerencia/campanas", "/gerencia/clientes", "/gerencia/conocimiento", "/gerencia/precios",
   "/gerencia/rfm", "/gerencia/usuarios", "/indicadores", "/login", "/olvide", "/restablecer", "/solicitud"
 ];
 
