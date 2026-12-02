@@ -33,5 +33,10 @@ def test_todo_reemplazo_de_servidores_conserva_el_anterior():
         lineas = [x for x in (RAIZ / ruta).read_text(encoding="utf-8").splitlines() if "autoscaling start-instance-refresh" in x]
         assert lineas and all(x.count("autoscaling start-instance-refresh") == x.count(preferencias) for x in lineas), ruta
     # La espera tras arrancar debe superar el periodo de gracia: antes de que termine, AWS no mira la salud que informa el ALB.
-    gracia = re.search(r"health_check_grace_period\s*=\s*(\d+)", (RAIZ / "infra/modules/backend/main.tf").read_text(encoding="utf-8"))
+    terraform = (RAIZ / "infra/modules/backend/main.tf").read_text(encoding="utf-8")
+    gracia = re.search(r"health_check_grace_period\s*=\s*(\d+)", terraform)
     assert gracia and int(gracia.group(1)) + 60 <= 420
+    # El reemplazo que inicia `terraform apply` usa los mismos valores.
+    bloque = re.search(r"instance_refresh \{.*?preferences \{(.*?)\}", terraform, re.DOTALL)
+    assert bloque and dict(re.findall(r"(\w+)\s*=\s*(\d+)", bloque.group(1))) == {
+        "min_healthy_percentage": "100", "max_healthy_percentage": "200", "instance_warmup": "420"}
