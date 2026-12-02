@@ -57,10 +57,18 @@ def datos_respuesta(conn, solicitud_id: int, borrador: str | None = None, cfg=No
 
 
 def ciclo(cfg) -> dict:
-    """Una pasada: envía recordatorios vencidos y reintenta respuestas pendientes."""
+    """Una pasada: envía recordatorios vencidos y reintenta respuestas pendientes.
+
+    Con varios procesos (1–2 servidores detrás del ALB) solo uno envía a la vez: un bloqueo consultivo de PostgreSQL,
+    por sesión y por esquema. Quien no lo obtiene omite la pasada (omitido=True) y lo intenta en la siguiente.
+    """
     if not cfg.make_webhook_url:
-        return {"recordatorios": 0, "reintentos": 0}
+        return {"recordatorios": 0, "reintentos": 0, "omitido": False}
     conn = conectar(cfg)
+    clave = "hashtext(current_schema() || ':seguimiento')"
+    if not conn.execute(f"SELECT pg_try_advisory_lock({clave})").fetchone()[0]:
+        conn.close()
+        return {"recordatorios": 0, "reintentos": 0, "omitido": True}
     enviados = reintentos = 0
     try:
         vencidos = conn.execute(
@@ -83,8 +91,11 @@ def ciclo(cfg) -> dict:
                 conn.execute("UPDATE solicitudes SET envio_pendiente = false WHERE solicitud_id = ?", (p["id"],))
                 reintentos += 1
     finally:
-        conn.close()
-    return {"recordatorios": enviados, "reintentos": reintentos}
+        try:
+            conn.execute(f"SELECT pg_advisory_unlock({clave})")  # al cerrar la sesión también se libera
+        finally:
+            conn.close()
+    return {"recordatorios": enviados, "reintentos": reintentos, "omitido": False}
 
 
 async def bucle(cfg, intervalo_s: int = 20) -> None:
