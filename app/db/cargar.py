@@ -35,7 +35,8 @@ def _insertar(conn, tabla: str, filas: list[dict], columnas: list[str]) -> None:
     marcas = ", ".join("?" for _ in columnas)
     conn.executemany(
         f"INSERT INTO {tabla} ({', '.join(columnas)}) VALUES ({marcas})",  # nombres fijos del código
-        [[f.get(c) for c in columnas] for f in filas],
+        # Celdas vacías del CSV → NULL (PostgreSQL no acepta '' en columnas numéricas, SQLite sí).
+        [[(f.get(c) or None) for c in columnas] for f in filas],
     )
 
 
@@ -43,7 +44,7 @@ def cargar(cfg: Config) -> bool:
     """Devuelve True si cargó datos, False si ya estaban cargados."""
     conn = conectar(cfg)
     try:
-        crear_esquema(conn)
+        crear_esquema(conn, cfg.db_schema)
         if conn.execute("SELECT 1 FROM meta WHERE clave = 'csv_cargados'").fetchone():
             return False
         t = ahora()

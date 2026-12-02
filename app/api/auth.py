@@ -64,7 +64,8 @@ def olvide(datos: Olvido, request: Request, conn=Depends(obtener_conn), cfg=Depe
     u = conn.execute("SELECT id, usuario, correo FROM usuarios WHERE activo = 1 AND (usuario = ? OR correo = ?)",
                      (valor, valor)).fetchone()
     if u is not None:
-        with transaccion(conn):
+        # Bloqueo de escritura: dos pedidos simultáneos no dejan dos enlaces válidos (como en /restablecer).
+        with transaccion(conn, inmediata=True):
             envio = restablecer.preparar_envio(conn, cfg, dict(u), "olvido")
         restablecer.enviar(cfg, envio)
     return RESPUESTA_OLVIDO

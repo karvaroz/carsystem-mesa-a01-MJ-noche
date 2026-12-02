@@ -1,16 +1,43 @@
 # Alternativa con contenedores. El arranque oficial sigue siendo iniciar.bat / iniciar.sh (R1-04).
 #   docker compose up --build
 #   docker compose exec backend python -m scripts.crear_usuario --si-no-hay
+# Base (ADR-005): si .env define DATABASE_URL (Supabase), el backend usa esa; si no, el PostgreSQL local "postgres".
+# Pruebas del backend: docker compose --profile pruebas up -d postgres-pruebas
 services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: carsystem
+      POSTGRES_PASSWORD: carsystem  # solo local: el puerto se publica únicamente en 127.0.0.1
+      POSTGRES_DB: carsystem
+    ports:
+      - "127.0.0.1:54320:5432"
+    volumes:
+      - pgdatos:/var/lib/postgresql/data  # volumen nuevo: "datos" guardaba carsystem.db de la versión SQLite
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U carsystem -d carsystem"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+  postgres-pruebas:
+    profiles: ["pruebas"]
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: pruebas
+      POSTGRES_DB: carsystem_pruebas
+    ports:
+      - "127.0.0.1:54333:5432"
   backend:
     build: .
     env_file:
       - path: .env
         required: false
     environment:
-      CARSYSTEM_DB: /datos/carsystem.db
-    volumes:
-      - datos:/datos
+      DATABASE_URL: ${DATABASE_URL:-postgresql://carsystem:carsystem@postgres:5432/carsystem?sslmode=disable}
+    depends_on:
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
   frontend:
     build: ./frontend
@@ -20,4 +47,4 @@ services:
       - backend
     restart: unless-stopped
 volumes:
-  datos:
+  pgdatos:

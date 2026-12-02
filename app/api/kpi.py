@@ -77,13 +77,14 @@ def calcular(conn, cfg) -> dict:
 
     rec = filas(conn.execute(
         "SELECT r.solicitud_id, r.version_ab, MAX(r.recuperada) AS recuperada, s.estado FROM recordatorios r"
-        " JOIN solicitudes s ON s.id = r.solicitud_id WHERE r.enviado_en IS NOT NULL GROUP BY r.solicitud_id").fetchall())
+        " JOIN solicitudes s ON s.id = r.solicitud_id WHERE r.enviado_en IS NOT NULL"
+        " GROUP BY r.solicitud_id, r.version_ab, s.estado").fetchall())
     cruzada = {r[0] for r in conn.execute("SELECT DISTINCT solicitud_id FROM solicitud_items WHERE es_venta_cruzada = 1")}
 
     segmentos = {}
     for seg in ("Taller", "Particular"):
         h = conn.execute(
-            "SELECT COUNT(*), SUM(h.estado = 'Ganada') FROM hist_cotizaciones h JOIN clientes c ON c.cliente_id = h.cliente_id"
+            "SELECT COUNT(*), SUM(CASE WHEN h.estado = 'Ganada' THEN 1 ELSE 0 END) FROM hist_cotizaciones h JOIN clientes c ON c.cliente_id = h.cliente_id"
             " WHERE c.segmento = ?", (seg,)).fetchone()
         cs = [s for s in cerradas if s["segmento"] == seg]
         segmentos[seg] = {"linea_base": _pct(h[1] or 0, h[0]), "valor_actual": _pct(sum(s["estado"] == "ganada" for s in cs), len(cs)),

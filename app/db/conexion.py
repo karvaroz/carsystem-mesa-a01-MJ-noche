@@ -1,55 +1,156 @@
-"""Acceso a SQLite. Solo la API abre la base (R2-05); todas las consultas son parametrizadas (SR-04)."""
+"""Acceso a PostgreSQL (Supabase u otro) con psycopg 3 (ADR-005).
+
+Solo la API abre la base (R2-05); todas las consultas son parametrizadas (SR-04).
+`Conexion` conserva la forma de uso de sqlite3 que tiene el resto del código: marcadores `?`,
+filas accesibles por nombre o por posición, `executemany`, y transacciones explícitas.
+"""
 import json
-import sqlite3
+import os
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+import psycopg
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict
+
 from app.config import Config
 
 SCHEMA = Path(__file__).with_name("schema.sql")
+# Clave del bloqueo de escritura global (equivale a BEGIN IMMEDIATE de SQLite).
+_BLOQUEO_ESCRITURA = 360_001
+_HOSTS_LOCALES = {"", "localhost", "127.0.0.1", "::1"}
+_COLUMNAS_DINERO = [("productos", "precio_cop"), ("existencias", "costo_promedio_cop"), ("campanas", "inversion_cop"),
+                    ("campanas", "valor_ventas_con_origen_cop"), ("solicitudes", "valor_cotizado"),
+                    ("solicitud_items", "precio_unitario"), ("cierres", "valor_cop"), ("hist_ventas", "valor_cop")]
 
 
 def ahora() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def conectar(cfg: Config) -> sqlite3.Connection:
-    # Una conexión por petición; FastAPI puede abrirla en un hilo del pool y usarla en otro,
-    # pero nunca en dos a la vez, por eso se desactiva la verificación de hilo.
-    conn = sqlite3.connect(cfg.db_path, timeout=10, isolation_level=None, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+def _a_psycopg(consulta: str) -> str:
+    """Convierte los marcadores `?` (fuera de literales) a `%s` y escapa cada `%` literal como `%%`.
+
+    Solo reconoce literales con comilla simple. No use en consultas con `?` comentarios `--` o identificadores
+    entre comillas dobles que contengan apóstrofos, literales E'...' o $$...$$, ni los operadores JSON ?, ?| y ?&:
+    para eso, arme la consulta con psycopg.sql (Composable), que pasa sin traducir."""
+    salida, en_literal = [], False
+    for ch in consulta:
+        if ch == "'":
+            en_literal = not en_literal  # '' dentro de un literal alterna dos veces: queda igual
+            salida.append(ch)
+        elif ch == "%":
+            salida.append("%%")
+        elif ch == "?" and not en_literal:
+            salida.append("%s")
+        else:
+            salida.append(ch)
+    return "".join(salida)
+
+
+class Fila(dict):
+    """Fila accesible por nombre de columna o por posición, como sqlite3.Row."""
+
+    def __getitem__(self, clave):
+        if isinstance(clave, int):
+            return list(self.values())[clave]
+        return super().__getitem__(clave)
+
+
+def _fila_factory(cursor):
+    nombres = [c.name for c in cursor.description or []]
+    return lambda valores: Fila(zip(nombres, valores))
+
+
+class Conexion:
+    def __init__(self, conn: psycopg.Connection):
+        self._conn = conn
+
+    def execute(self, consulta, parametros=()):
+        if isinstance(consulta, sql.Composable):  # identificadores armados con psycopg.sql: ya vienen en su forma final
+            return self._conn.execute(consulta, tuple(parametros) or None)
+        return self._conn.execute(_a_psycopg(consulta), tuple(parametros))
+
+    def executemany(self, consulta: str, lista) -> None:
+        with self._conn.cursor() as cur:
+            cur.executemany(_a_psycopg(consulta), [tuple(p) for p in lista])
+
+    def executescript(self, script: str) -> None:
+        """DDL sin parámetros, en una sola llamada (protocolo simple de PostgreSQL)."""
+        self._conn.execute(script.encode("utf-8"))
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+def conectar(cfg: Config) -> Conexion:
+    if not cfg.database_url:
+        raise RuntimeError("Falta DATABASE_URL en .env (ver .env.example y ADR-005).")
+    # Una conexión por petición, en modo autocommit; las escrituras de varios pasos usan transaccion().
+    # Fuera de la máquina local se exige TLS si la URL no dice otra cosa. "require" cifra pero no verifica el
+    # certificado; para verificarlo, ponga sslmode=verify-full y sslrootcert con el CA de Supabase en la URL.
+    info = conninfo_to_dict(cfg.database_url)
+    host = str(info.get("host") or info.get("hostaddr") or "")
+    extra = {}
+    # PGSSLMODE del entorno, si existe, manda (puede ser más estricto, p. ej. verify-full).
+    if "sslmode" not in info and not os.environ.get("PGSSLMODE") and host not in _HOSTS_LOCALES and not host.startswith("/"):
+        extra["sslmode"] = "require"
+    conn = psycopg.connect(cfg.database_url, autocommit=True, row_factory=_fila_factory, connect_timeout=10, **extra)
+    # SET en la sesión y no el parámetro de arranque "options", que el pooler de Supabase puede no reenviar.
+    conn.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(cfg.db_schema)))
+    return Conexion(conn)
 
 
 @contextmanager
-def transaccion(conn: sqlite3.Connection, inmediata: bool = False):
-    """BEGIN IMMEDIATE toma el bloqueo de escritura al inicio: evita que dos cierres
-    descuenten las mismas existencias a la vez."""
-    conn.execute("BEGIN IMMEDIATE" if inmediata else "BEGIN")
-    try:
+def transaccion(conn: Conexion, inmediata: bool = False):
+    """Con inmediata=True toma un bloqueo de escritura global al inicio, como BEGIN IMMEDIATE en SQLite:
+    evita que dos cierres descuenten las mismas existencias a la vez. Se libera al terminar la transacción."""
+    with conn._conn.transaction():
+        if inmediata:
+            conn.execute("SELECT pg_advisory_xact_lock(?)", (_BLOQUEO_ESCRITURA,))
         yield conn
-    except BaseException:
-        conn.execute("ROLLBACK")
-        raise
-    else:
-        conn.execute("COMMIT")
 
 
-def crear_esquema(conn: sqlite3.Connection) -> None:
+def crear_esquema(conn: Conexion, esquema: str) -> None:
+    conn.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(esquema)))
     conn.executescript(SCHEMA.read_text(encoding="utf-8"))
     migrar(conn)
+    proteger_esquema(conn, esquema)
 
 
-def migrar(conn: sqlite3.Connection) -> None:
-    """Migraciones aditivas para bases creadas con una versión anterior (sin pérdida de datos)."""
-    columnas = {c[1] for c in conn.execute("PRAGMA table_info(usuarios)")}
-    if "correo" not in columnas:  # versión 1 → 2: correo del personal
-        conn.execute("ALTER TABLE usuarios ADD COLUMN correo TEXT")
+def migrar(conn: Conexion) -> None:
+    """Migraciones aditivas e idempotentes para bases creadas con una versión anterior (sin pérdida de datos)."""
+    conn.execute("ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS correo TEXT")  # versión 1 → 2: correo del personal
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_usuarios_correo ON usuarios (correo) WHERE correo IS NOT NULL")
-    conn.execute("INSERT OR REPLACE INTO meta (clave, valor) VALUES ('version_esquema', '2')")
+    # Dinero en BIGINT también en tablas creadas antes de ese cambio. Solo se altera lo que no lo es: así no se toma
+    # un bloqueo exclusivo en cada arranque ni falla si una vista futura usa la columna.
+    for tabla, columna in _COLUMNAS_DINERO:
+        tipo = conn.execute("SELECT data_type FROM information_schema.columns WHERE table_schema = current_schema()"
+                            " AND table_name = ? AND column_name = ?", (tabla, columna)).fetchone()
+        if tipo and tipo[0] != "bigint":
+            conn.execute(sql.SQL("ALTER TABLE {} ALTER COLUMN {} TYPE BIGINT").format(sql.Identifier(tabla), sql.Identifier(columna)))
+    conn.execute("INSERT INTO meta (clave, valor) VALUES ('version_esquema', '2')"
+                 " ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor")
+
+
+def proteger_esquema(conn: Conexion, esquema: str) -> None:
+    """Defensa en profundidad frente a la Data API de Supabase: RLS activado sin políticas en cada tabla y sin
+    permisos para los roles anon/authenticated (si existen). La API entra como dueña de las tablas y no la afecta RLS."""
+    conn.execute(sql.SQL("""
+DO $$
+DECLARE t record; r text;
+BEGIN
+  FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = {esq} LOOP
+    EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', {esq}, t.tablename);
+  END LOOP;
+  FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA %I FROM %I', {esq}, r);
+      EXECUTE format('REVOKE ALL ON SCHEMA %I FROM %I', {esq}, r);
+    END IF;
+  END LOOP;
+END $$""").format(esq=sql.Literal(esquema)))
 
 
 def auditar(conn, usuario_id, accion: str, tabla: str, registro_id, antes=None, despues=None) -> None:

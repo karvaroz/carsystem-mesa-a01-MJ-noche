@@ -15,9 +15,10 @@ from app.db.conexion import ahora, auditar, conectar
 
 def crear(conn, usuario: str, rol: str, contrasena: str, correo: str | None = None) -> None:
     t = ahora()
-    cur = conn.execute("INSERT INTO usuarios (usuario, hash_contrasena, rol, correo, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?, ?)",
+    cur = conn.execute("INSERT INTO usuarios (usuario, hash_contrasena, rol, correo, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?, ?)"
+                       " RETURNING id",
                        (usuario, hash_contrasena(contrasena), rol, correo.lower() if correo else None, t, t))
-    auditar(conn, None, "crear_usuario_consola", "usuarios", cur.lastrowid, None, {"usuario": usuario, "rol": rol})
+    auditar(conn, None, "crear_usuario_consola", "usuarios", cur.fetchone()["id"], None, {"usuario": usuario, "rol": rol})
 
 
 def pedir_contrasena(usuario: str) -> str:

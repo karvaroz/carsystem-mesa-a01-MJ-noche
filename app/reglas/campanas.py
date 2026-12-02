@@ -11,7 +11,7 @@ def metricas(conn) -> list[dict]:
     resultado = []
     for c in conn.execute("SELECT * FROM campanas ORDER BY campana_id").fetchall():
         mvp = conn.execute(
-            "SELECT COUNT(*) AS solicitudes, SUM(s.estado = 'ganada') AS ventas, COALESCE(SUM(ci.valor_cop), 0) AS valor"
+            "SELECT COUNT(*) AS solicitudes, SUM(CASE WHEN s.estado = 'ganada' THEN 1 ELSE 0 END) AS ventas, COALESCE(SUM(ci.valor_cop), 0)::BIGINT AS valor"
             " FROM solicitudes s LEFT JOIN cierres ci ON ci.solicitud_id = s.id AND ci.resultado = 'ganada'"
             " WHERE s.campana_id = ?", (c["campana_id"],)).fetchone()
         contactos = (c["contactos_registrados"] or 0) + (mvp["solicitudes"] or 0)
