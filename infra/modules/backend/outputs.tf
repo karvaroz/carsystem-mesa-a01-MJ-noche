@@ -37,3 +37,28 @@ output "grupo_logs" {
   description = "Nombre del grupo de CloudWatch Logs de la API."
   value       = aws_cloudwatch_log_group.api.name
 }
+
+output "arn_ecr" {
+  description = "ARN del repositorio ECR de la API."
+  value       = aws_ecr_repository.api.arn
+}
+
+output "arn_asg" {
+  description = "ARN del Auto Scaling group."
+  value       = aws_autoscaling_group.api.arn
+}
+
+output "sufijo_arn_alb" {
+  description = "Sufijo del ARN del ALB (dimensión LoadBalancer de CloudWatch)."
+  value       = aws_lb.this.arn_suffix
+}
+
+output "sufijo_arn_grupo_destino" {
+  description = "Sufijo del ARN del target group (dimensión TargetGroup de CloudWatch)."
+  value       = aws_lb_target_group.api.arn_suffix
+}
+
+output "arn_parametro_imagen" {
+  description = "ARN del parámetro SSM con la etiqueta de la imagen (/carsystem/prod/app/imagen)."
+  value       = aws_ssm_parameter.imagen.arn
+}

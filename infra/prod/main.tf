@@ -53,4 +53,23 @@ module "frontend" {
   sg_alb_id = module.backend.sg_alb_id
 }
 
-# La tarea 8 agrega aquí los módulos de observabilidad e iam.
+module "observabilidad" {
+  source = "../modules/observabilidad"
+
+  correo_alertas           = var.correo_alertas
+  sufijo_arn_alb           = module.backend.sufijo_arn_alb
+  sufijo_arn_grupo_destino = module.backend.sufijo_arn_grupo_destino
+  nombre_asg               = module.backend.nombre_asg
+  identificador_rds        = module.datos.identificador_rds
+}
+
+module "cicd" {
+  source = "../modules/cicd"
+
+  repo_github          = var.repo_github
+  arn_ecr              = module.backend.arn_ecr
+  arn_parametro_imagen = module.backend.arn_parametro_imagen
+  arn_bucket_frontend  = module.frontend.arn_bucket_frontend
+  arn_distribucion     = module.frontend.arn_distribucion
+  arn_asg              = module.backend.arn_asg
+}

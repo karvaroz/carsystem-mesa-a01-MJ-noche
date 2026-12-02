@@ -67,3 +67,13 @@ output "bucket_frontend" {
   description = "Bucket S3 del frontend."
   value       = module.frontend.bucket_frontend
 }
+
+output "arn_rol_despliegue" {
+  description = "ARN del rol OIDC de despliegue (lo asumen los jobs de CI)."
+  value       = module.cicd.arn_rol_despliegue
+}
+
+output "topico_alertas" {
+  description = "ARN del tópico SNS de alertas."
+  value       = module.observabilidad.topico_alertas
+}
