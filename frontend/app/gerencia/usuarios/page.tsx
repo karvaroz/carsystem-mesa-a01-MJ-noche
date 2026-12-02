@@ -20,13 +20,14 @@ import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { api, fecha } from "@/lib/api"
 
-type Fila = { id: number; usuario: string; rol: "asesor" | "gerencia"; correo: string | null; activo: number; bloqueado_hasta: string | null; creado_en: string }
+type Fila = { id: number; usuario: string; rol: "asesor" | "gerencia"; correo: string | null; activo: number; bloqueado_hasta: string | null; creado_en: string; invitacion_pendiente: number }
 const cargar = () => api<Fila[]>("GET", "/api/usuarios")
+const SIN_CORREO = "El correo no salió: el envío de correos no está disponible ahora. Desde Acciones puede fijarle una contraseña temporal."
 const CORREO = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/
 const VACIO = { usuario: "", correo: "", rol: "asesor", modo: "invitacion" as "invitacion" | "contrasena", contrasena: "" }
 const PASOS: DriveStep[] = [
   { element: "#tabla-usuarios", popover: { title: "Cuentas del equipo", description: "Solo gerencia crea y administra cuentas. No existe registro abierto." } },
-  { element: "#acciones-usuario", popover: { title: "Acciones por usuario", description: "Restablecer la contraseña (enlace por correo o temporal), cambiar el correo, o activar y desactivar la cuenta." } },
+  { element: "#acciones-usuario", popover: { title: "Acciones por usuario", description: "Restablecer la contraseña (enlace por correo o temporal), cambiar el correo o el rol, o activar y desactivar la cuenta." } },
   { element: "#form-nuevo-usuario", popover: { title: "Nuevo usuario", description: "Con correo, la persona recibe una invitación para fijar su propia contraseña: usted nunca la conoce." } },
 ]
 
@@ -43,7 +44,7 @@ export default function Usuarios() {
   const [restablecer, setRestablecer] = useState<{ f: Fila; modo: "enlace" | "temporal"; contrasena: string } | null>(null)
   const [editarCorreo, setEditarCorreo] = useState<{ f: Fila; correo: string } | null>(null)
   const [ocupado, setOcupado] = useState(false)
-  const migas = [{ texto: "Gerencia" }, { texto: "Usuarios" }]
+  const migas = [{ texto: "Gerencia", href: "/gerencia/" }, { texto: "Usuarios" }]
 
   async function crear(e: React.FormEvent) {
     e.preventDefault()
@@ -60,9 +61,9 @@ export default function Usuarios() {
         usuario: nuevo.usuario, rol: nuevo.rol, correo: nuevo.correo || null,
         contrasena: nuevo.modo === "contrasena" ? nuevo.contrasena : null,
       })
-      avisos.exito(nuevo.modo === "invitacion"
-        ? (res.invitacion_enviada ? `Invitación enviada a ${nuevo.correo}. El enlace vence en 24 horas.` : "Usuario creado, pero el correo no salió (revise Make). Reenvíe el enlace desde Acciones.")
-        : `Usuario ${nuevo.usuario} creado. Entregue la contraseña por un canal seguro, nunca en el repositorio.`)
+      if (nuevo.modo === "invitacion" && !res.invitacion_enviada) avisos.error(`Usuario ${nuevo.usuario} creado. ${SIN_CORREO}`)
+      else avisos.exito(nuevo.modo === "invitacion" ? `Invitación enviada a ${nuevo.correo}. El enlace vence en 24 horas.`
+        : `Usuario ${nuevo.usuario} creado. Entréguele la contraseña por un canal seguro.`)
       setNuevo(VACIO)
       r.recargar()
     } catch (ex) { manejar(ex) } finally { setEnviando(false) }
@@ -84,15 +85,31 @@ export default function Usuarios() {
     })
   }
 
+  function cambiarRol(f: Fila) {
+    const rol = f.rol === "gerencia" ? "asesor" : "gerencia"
+    confirmar({
+      titulo: `¿Cambiar a ${f.usuario} a ${rol === "gerencia" ? "Gerencia" : "Asesor"}?`,
+      descripcion: rol === "gerencia" ? "Podrá ver resultados y cartera, cambiar precios y existencias, y administrar usuarios." : "Solo verá la bandeja y las existencias. El cambio aplica de inmediato.",
+      accion: "Cambiar rol",
+      peligro: rol === "gerencia",
+      alConfirmar: async () => {
+        try {
+          await api("PATCH", `/api/usuarios/${f.id}`, { rol })
+          avisos.exito(`${f.usuario} ahora es ${rol === "gerencia" ? "Gerencia" : "Asesor"}.`)
+          r.recargar()
+        } catch (e) { manejar(e) }
+      },
+    })
+  }
+
   async function guardarRestablecer() {
     if (!restablecer) return
     setOcupado(true)
     try {
       const res = await api<{ enviado: boolean }>("POST", `/api/usuarios/${restablecer.f.id}/restablecer`,
         restablecer.modo === "enlace" ? { modo: "enlace" } : { modo: "temporal", contrasena: restablecer.contrasena })
-      avisos.exito(restablecer.modo === "enlace"
-        ? (res.enviado ? `Enlace enviado a ${restablecer.f.correo}. Vence en 24 horas.` : "El enlace se creó, pero el correo no salió (revise Make).")
-        : `Contraseña temporal fijada para ${restablecer.f.usuario}. Sus sesiones abiertas se cerraron.`)
+      if (restablecer.modo === "enlace" && !res.enviado) avisos.error(SIN_CORREO)
+      else avisos.exito(restablecer.modo === "enlace" ? `Enlace enviado a ${restablecer.f.correo}. Vence en 24 horas.` : `Contraseña temporal fijada para ${restablecer.f.usuario}. Sus sesiones abiertas se cerraron.`)
       setRestablecer(null)
       r.recargar()
     } catch (e) { manejar(e) } finally { setOcupado(false) }
@@ -115,20 +132,21 @@ export default function Usuarios() {
 
   return (
     <Pagina titulo="Usuarios" migas={migas} descripcion="Cuentas del equipo. Solo gerencia las crea; las contraseñas se guardan cifradas y nunca se muestran."
-      acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_usuarios" listo={filas.length > 0} />}>
+      acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_usuarios" />}>
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
         <section aria-label="Lista de usuarios" id="tabla-usuarios">
           {r.estado === "cargando" && !filas.length && <CargandoTabla filas={3} />}
           {r.estado === "error" && <EstadoError mensaje={r.mensaje} reintentar={r.recargar} />}
           {filas.length > 0 && (
             <TablaDatos titulo="Usuarios del equipo" filas={filas} clave={(f) => f.id} columnas={[
-              { titulo: "Usuario", celda: (f) => (
+              { titulo: "Usuario", anchoMovil: true, celda: (f) => (
                 <span><strong className="block text-navy">{f.usuario}{yo?.usuario === f.usuario && <span className="ml-1 text-[11px] font-normal text-[#6d7d8d]">(usted)</span>}</strong>
                   <span className="text-[11px] text-[#6d7d8d]">{f.correo ?? "Sin correo"}</span></span>
               ) },
               { titulo: "Rol", celda: (f) => (f.rol === "gerencia" ? "Gerencia" : "Asesor") },
               { titulo: "Estado", celda: (f) => f.bloqueado_hasta && new Date(f.bloqueado_hasta) > new Date()
                 ? <Insignia tono="alerta">Bloqueado hasta {fecha(f.bloqueado_hasta)}</Insignia>
+                : f.activo && f.invitacion_pendiente ? <Insignia tono="alerta">Sin contraseña aún</Insignia>
                 : <Insignia tono={f.activo ? "ok" : "neutro"}>{f.activo ? "Activo" : "Inactivo"}</Insignia> },
               { titulo: "Creado", celda: (f) => fecha(f.creado_en) },
               { titulo: "Acciones", sinEtiquetaMovil: true, celda: (f) => (
@@ -137,9 +155,10 @@ export default function Usuarios() {
                     <Button size="sm" variant="outline" id={f.id === filas[0].id ? "acciones-usuario" : undefined} aria-label={`Acciones para ${f.usuario}`}>Acciones ▾</Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem onSelect={() => setRestablecer({ f, modo: f.correo ? "enlace" : "temporal", contrasena: "" })}>Restablecer contraseña</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setRestablecer({ f, modo: f.correo ? "enlace" : "temporal", contrasena: "" })}>{f.invitacion_pendiente ? "Reenviar invitación o fijar contraseña" : "Restablecer contraseña"}</DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => setEditarCorreo({ f, correo: f.correo ?? "" })}>{f.correo ? "Cambiar correo" : "Agregar correo"}</DropdownMenuItem>
                     {yo?.usuario !== f.usuario && <>
+                      <DropdownMenuItem onSelect={() => cambiarRol(f)}>Cambiar a {f.rol === "gerencia" ? "Asesor" : "Gerencia"}</DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem onSelect={() => alternar(f)} variant={f.activo ? "destructive" : "default"}>{f.activo ? "Desactivar" : "Activar"}</DropdownMenuItem>
                     </>}
@@ -163,7 +182,7 @@ export default function Usuarios() {
           <div className="grid gap-1.5"><Label htmlFor="rol">Rol</Label>
             <NativeSelect id="rol" className="w-full" value={nuevo.rol} onChange={(e) => setNuevo({ ...nuevo, rol: e.target.value })}>
               <NativeSelectOption value="asesor">Asesor: bandeja y existencias</NativeSelectOption>
-              <NativeSelectOption value="gerencia">Gerencia: además precios, RFM, usuarios y auditoría</NativeSelectOption>
+              <NativeSelectOption value="gerencia">Gerencia: además resultados, precios, existencias, cartera, usuarios y auditoría</NativeSelectOption>
             </NativeSelect></div>
           <fieldset className="grid gap-2">
             <legend className="mb-1 text-sm font-medium">¿Cómo entra por primera vez?</legend>

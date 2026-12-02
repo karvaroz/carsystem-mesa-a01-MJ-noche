@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useState } from "react"
 import type { DriveStep } from "driver.js"
 
 import { BotonGuia } from "@/components/boton-guia"
@@ -15,61 +15,92 @@ import { api, fecha, pesos } from "@/lib/api"
 type Fila = { id: number; creado_en: string; usuario: string | null; accion: string; tabla: string; registro_id: string | null; antes: string | null; despues: string | null }
 
 const ACCIONES: Record<string, string> = {
-  login: "Inició sesión", bloqueo_login: "Bloqueo por intentos fallidos", cambiar_precio: "Cambió un precio",
-  crear_regla: "Creó una regla de precio", editar_regla: "Editó una regla de precio", confirmar_precio: "Envió un precio",
-  editar_borrador: "Editó un borrador", cierre_ganada: "Cerró una venta", cierre_perdida: "Cerró como perdida",
+  login: "Inició sesión", bloqueo_login: "Bloqueo por intentos fallidos", cambiar_contrasena: "Cambió su contraseña",
+  restablecer_contrasena: "Fijó su contraseña con un enlace", enviar_restablecimiento: "Envió un enlace de contraseña", contrasena_temporal: "Fijó una contraseña temporal",
+  cambiar_precio: "Cambió un precio", crear_regla: "Creó una regla de precio", editar_regla: "Editó una regla de precio",
+  entrada_stock: "Registró una entrada de mercancía", conteo_stock: "Registró un conteo físico",
+  editar_borrador: "Editó una respuesta", confirmar_precio: "Confirmó un precio", cierre_ganada: "Cerró una venta", cierre_perdida: "Cerró como perdida",
+  correo_manual: "Escribió al cliente por su cuenta", baja_seguimiento: "Cliente se dio de baja",
+  compra_whatsapp: "Compra confirmada por WhatsApp", reasignar_vendedor: "Reasignó el vendedor", cambiar_vendedor: "Cambió un vendedor",
   crear_usuario: "Creó un usuario", crear_usuario_consola: "Creó un usuario (consola)", cambiar_usuario: "Cambió un usuario",
-  baja_seguimiento: "Cliente se dio de baja",
 }
-const CAMPOS: Record<string, string> = { precio_cop: "Precio", valor_cotizado: "Valor cotizado", valor_cop: "Valor", estado: "Estado", motivo: "Motivo", rol: "Rol", activo: "Activo", usuario: "Usuario", borrador: "Borrador", porcentaje: "Porcentaje" }
-const POR_PAGINA = 100
+/** Filas que registró la base sin una acción de la aplicación: cargas, llegada de solicitudes o cambios hechos por fuera. */
+const TECNICAS: Record<string, string> = { INSERT: "Se creó", UPDATE: "Se modificó", DELETE: "Se eliminó" }
+const OBJETOS: Record<string, string> = {
+  solicitudes: "Solicitud", productos: "Producto", existencias: "Existencias de", reglas_precio: "Regla de precio", usuarios: "Usuario n.º",
+  sesiones: "Usuario n.º", cierres: "Cierre", conteos_inventario: "Conteo", vendedores: "Vendedor", imagenes: "Foto n.º",
+}
+const CAMPOS: Record<string, string> = {
+  precio_cop: "Precio", valor_cotizado: "Valor cotizado", valor_cop: "Valor", estado: "Estado", motivo: "Motivo", rol: "Rol", activo: "Activo", usuario: "Usuario",
+  borrador: "Respuesta", porcentaje: "Porcentaje", segmento: "Segmento", sku: "SKU", tipo: "Tipo", vigente_desde: "Desde", vigente_hasta: "Hasta", correo: "Correo",
+  contrasena: "Contraseña", invitacion: "Con invitación", existencias: "Existencias", nota: "Motivo", nombre: "Nombre", categoria: "Categoría", marca: "Marca",
+  ubicacion: "Ubicación", stock_minimo: "Mínimo", costo_promedio_cop: "Costo promedio", tiempo_reposicion_dias: "Reposición (días)", canal: "Canal", codigo: "Código",
+  mensaje_cliente: "Mensaje", motivo_bandeja: "Por qué fue a la bandeja", vehiculo_marca: "Marca del vehículo", vehiculo_linea: "Línea", vehiculo_anio: "Año",
+  resultado: "Resultado", stock_fisico: "Contado", stock_registrado: "Registrado", diferencia: "Diferencia", fecha_conteo: "Fecha del conteo", especificacion: "Especificación",
+  vendedor: "Vendedor", vendedor_id: "Vendedor n.º", entidad: "Foto de", entidad_id: "Referencia o solicitud",
+  garantia_meses: "Garantía (meses)", compatibilidad_texto: "Compatibilidad", referencia_fabricante: "Ref. del fabricante",
+}
+const VALORES: Record<string, string> = { en_bandeja: "en bandeja", precio_enviado: "con precio", margen_minimo: "margen mínimo" }
+const POR_PAGINA = 50
 const PASOS: DriveStep[] = [
-  { element: "#filtros-auditoria", popover: { title: "Filtre los eventos", description: "Por acción (p. ej. «Cambió un precio») o por usuario." } },
-  { element: "#tabla-auditoria", popover: { title: "Quién, qué y cuándo", description: "Cada fila muestra el valor anterior tachado y el nuevo. El registro no se puede editar ni borrar." } },
+  { element: "#filtros-auditoria", popover: { title: "Filtre los eventos", description: "Por acción, persona o fecha. La búsqueda recorre todo el registro, no solo lo que ve." } },
+  { element: "#tabla-auditoria", popover: { title: "Quién, qué y cuándo", description: "Una fila por acción, con el valor anterior tachado y el nuevo. El registro no se puede editar ni borrar." } },
+  { element: "#detalle-auditoria", popover: { title: "Registro técnico", description: "Muestra también cada cambio de fila que guardó la base de datos." } },
 ]
+const FILTROS = { accion: "", usuario: "", dia_desde: "", dia_hasta: "", detalle: false }
 
 function valor(k: string, v: unknown) {
   if (v === null || v === undefined || v === "") return "—"
-  if (typeof v === "number" && /precio|valor/.test(k)) return pesos(v)
+  if (typeof v === "number" && /precio|valor|costo/.test(k)) return pesos(v)
   if (typeof v === "boolean" || (k === "activo" && typeof v === "number")) return v ? "Sí" : "No"
-  const s = String(v)
+  const s = VALORES[String(v)] ?? String(v)
   return s.length > 60 ? s.slice(0, 60) + "…" : s
 }
 
-function Cambios({ antes, despues }: { antes: string | null; despues: string | null }) {
-  const a = antes ? (JSON.parse(antes) as Record<string, unknown>) : {}
-  const d = despues ? (JSON.parse(despues) as Record<string, unknown>) : {}
-  const claves = [...new Set([...Object.keys(a), ...Object.keys(d)])].filter((k) => !["creado_en", "actualizado_en", "actualizado_por", "id"].includes(k))
+/** Solo lo que cambió. Sin valor anterior (altas), lo que trae contenido y una persona reconoce. */
+function Cambios({ f, detalle }: { f: Fila; detalle: boolean }) {
+  const a = f.antes ? (JSON.parse(f.antes) as Record<string, unknown>) : null
+  const d = f.despues ? (JSON.parse(f.despues) as Record<string, unknown>) : {}
+  const claves = Object.keys(f.accion === "DELETE" && a ? a : d).filter((k) =>
+    (detalle || k in CAMPOS) && (a && f.accion !== "DELETE" ? valor(k, a[k]) !== valor(k, d[k]) : valor(k, (a ?? d)[k]) !== "—"))
+  // La base no guarda contraseñas en la auditoría: un cambio por fuera de la aplicación llega sin diferencias visibles.
+  if (!claves.length && f.tabla === "usuarios" && f.accion === "UPDATE" && JSON.stringify(a) === JSON.stringify(d))
+    return <span className="font-semibold text-[#8a5d00]">Sin diferencias visibles: pudo ser un acceso antiguo o una contraseña cambiada fuera de la aplicación.</span>
   if (!claves.length) return <span className="text-[#6d7d8d]">—</span>
   return (
-    <ul className="grid gap-0.5 text-xs">
+    <ul className="grid gap-0.5 text-xs break-words">
       {claves.map((k) => (
-        <li key={k}><b>{CAMPOS[k] ?? k}:</b> {k in a && <><s className="text-[#6d7d8d]">{valor(k, a[k])}</s> → </>}{valor(k, d[k])}</li>
+        <li key={k}><b>{CAMPOS[k] ?? k}:</b> {a && (k in a || f.accion === "UPDATE") && <><s className="text-[#6d7d8d]">{valor(k, a[k])}</s>{f.accion !== "DELETE" && " → "}</>}{f.accion !== "DELETE" && valor(k, d[k])}</li>
       ))}
     </ul>
   )
 }
 
+const objeto = (f: Fila) => f.accion === "login" ? null : `${OBJETOS[f.tabla] ?? f.tabla} ${f.tabla === "solicitudes" ? "#" : ""}${f.registro_id ?? ""}`
+
 export default function Auditoria() {
   const manejar = useManejarError()
-  const cargar = useCallback(() => api<Fila[]>("GET", `/api/auditoria?limite=${POR_PAGINA}`), [])
-  const r = useRecurso(cargar)
+  const [filtro, setFiltro] = useState(FILTROS)
   const [mas, setMas] = useState<Fila[]>([])
   const [fin, setFin] = useState(false)
-  const [accion, setAccion] = useState("")
-  const [usuario, setUsuario] = useState("")
-  const base = useMemo(() => ("datos" in r && r.datos) || [], [r])
-  const filas = useMemo(() => [...base, ...mas.filter((m) => !base.some((b) => b.id === m.id))], [base, mas])
-  const lista = filas.filter((f) => (!accion || f.accion === accion) && (!usuario || (f.usuario ?? "sistema") === usuario))
-  const usuarios = [...new Set(filas.map((f) => f.usuario ?? "sistema"))]
-  const acciones = [...new Set(filas.map((f) => f.accion))]
-  const migas = [{ texto: "Gerencia" }, { texto: "Auditoría" }]
+  const pedir = useCallback((desde?: number) => {
+    const q = new URLSearchParams({ limite: String(POR_PAGINA) })
+    for (const [k, v] of Object.entries(filtro)) if (v) q.set(k, String(v))
+    if (desde) q.set("desde", String(desde))
+    return api<Fila[]>("GET", `/api/auditoria?${q}`)
+  }, [filtro])
+  const cargar = useCallback(() => pedir(), [pedir])
+  const r = useRecurso(cargar)
+  const usuarios = useRecurso(cargarUsuarios)
+  const base = ("datos" in r && r.datos) || []
+  const filas = [...base, ...mas]
+  const migas = [{ texto: "Gerencia", href: "/gerencia/" }, { texto: "Auditoría" }]
+  const cambiar = (c: Partial<typeof FILTROS>) => { setMas([]); setFin(false); setFiltro({ ...filtro, ...c }) }
+  const filtrado = Object.values(filtro).some(Boolean)
 
   async function cargarMas() {
-    const ultimo = filas[filas.length - 1]
-    if (!ultimo) return
     try {
-      const nuevas = await api<Fila[]>("GET", `/api/auditoria?limite=${POR_PAGINA}&desde=${ultimo.id}`)
+      const nuevas = await pedir(filas[filas.length - 1].id)
       setMas((m) => [...m, ...nuevas])
       if (nuevas.length < POR_PAGINA) setFin(true)
     } catch (e) { manejar(e) }
@@ -78,32 +109,39 @@ export default function Auditoria() {
   if (r.estado === "sin_permiso") return <Pagina titulo="Auditoría" migas={migas}><SinPermiso /></Pagina>
 
   return (
-    <Pagina titulo="Auditoría" migas={migas} descripcion="Registro de quién cambió qué y cuándo. No se puede editar ni borrar."
-      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_auditoria" listo={filas.length > 0} /><Button variant="outline" onClick={() => { setMas([]); setFin(false); r.recargar() }}>Actualizar</Button></>}>
-      <BarraHerramientas id="filtros-auditoria" resultado={filas.length ? `${lista.length} de ${filas.length} eventos cargados` : undefined}>
-        <select aria-label="Filtrar por acción" value={accion} onChange={(e) => setAccion(e.target.value)} className={claseCampo}>
+    <Pagina titulo="Auditoría" migas={migas} descripcion="Quién hizo qué y cuándo. No se puede editar ni borrar."
+      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_auditoria" /><Button variant="outline" onClick={() => { setMas([]); setFin(false); r.recargar() }}>Actualizar</Button></>}>
+      <BarraHerramientas id="filtros-auditoria">
+        <select aria-label="Filtrar por acción" value={filtro.accion} onChange={(e) => cambiar({ accion: e.target.value })} className={`${claseCampo} max-w-full`}>
           <option value="">Todas las acciones</option>
-          {acciones.map((a) => <option key={a} value={a}>{ACCIONES[a] ?? a}</option>)}
+          {Object.entries(ACCIONES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}
         </select>
-        <select aria-label="Filtrar por usuario" value={usuario} onChange={(e) => setUsuario(e.target.value)} className={claseCampo}>
+        <select aria-label="Filtrar por usuario" value={filtro.usuario} onChange={(e) => cambiar({ usuario: e.target.value })} className={claseCampo}>
           <option value="">Todos los usuarios</option>
-          {usuarios.map((u) => <option key={u}>{u}</option>)}
+          {(("datos" in usuarios && usuarios.datos) || []).map((u) => <option key={u.usuario}>{u.usuario}</option>)}
+          <option value="sistema">sistema</option>
         </select>
+        <label className="flex items-center gap-1.5 text-xs text-[#526477]">Desde <input type="date" value={filtro.dia_desde} max={filtro.dia_hasta || undefined} onChange={(e) => cambiar({ dia_desde: e.target.value })} className={claseCampo} /></label>
+        <label className="flex items-center gap-1.5 text-xs text-[#526477]">Hasta <input type="date" value={filtro.dia_hasta} min={filtro.dia_desde || undefined} onChange={(e) => cambiar({ dia_hasta: e.target.value })} className={claseCampo} /></label>
+        <label id="detalle-auditoria" className="flex min-h-10 items-center gap-1.5 text-xs text-[#526477]"><input type="checkbox" className="size-4 accent-navy" checked={filtro.detalle} onChange={(e) => cambiar({ detalle: e.target.checked })} /> Registro técnico</label>
+        {filtrado && <Button variant="ghost" onClick={() => cambiar(FILTROS)}>Limpiar</Button>}
       </BarraHerramientas>
-      {r.estado === "cargando" && !filas.length && <CargandoTabla />}
+      {r.estado === "cargando" && !base.length && <CargandoTabla />}
       {r.estado === "error" && <EstadoError mensaje={r.mensaje} reintentar={r.recargar} />}
-      {"datos" in r && r.datos && lista.length === 0 && <EstadoVacio titulo="No hay eventos con esos filtros" />}
-      {lista.length > 0 && (
-        <div id="tabla-auditoria"><TablaDatos titulo="Eventos de auditoría" filas={lista} clave={(f) => f.id} columnas={[
-          { titulo: "Fecha", celda: (f) => <time dateTime={f.creado_en} className="whitespace-nowrap">{fecha(f.creado_en)}</time> },
+      {r.estado === "listo" && filas.length === 0 && <EstadoVacio titulo="No hay eventos con esos filtros" />}
+      {filas.length > 0 && (
+        <div id="tabla-auditoria" aria-busy={r.estado === "cargando"}><TablaDatos titulo="Eventos de auditoría" filas={filas} clave={(f) => f.id} columnas={[
+          { titulo: "Acción", anchoMovil: true, celda: (f) => <span><b>{ACCIONES[f.accion] ?? TECNICAS[f.accion] ?? f.accion}</b>{objeto(f) && <span className="block text-[11px] text-[#6d7d8d]">{objeto(f)}</span>}</span> },
           { titulo: "Usuario", celda: (f) => f.usuario ?? "sistema" },
-          { titulo: "Acción", celda: (f) => <span><b>{ACCIONES[f.accion] ?? f.accion}</b><span className="block text-[11px] text-[#6d7d8d]">{f.tabla}{f.registro_id ? ` · ${f.registro_id}` : ""}</span></span> },
-          { titulo: "Cambios", celda: (f) => <Cambios antes={f.antes} despues={f.despues} /> },
+          { titulo: "Fecha", celda: (f) => <time dateTime={f.creado_en} className="whitespace-nowrap">{fecha(f.creado_en)}</time> },
+          { titulo: "Cambios", anchoMovil: true, celda: (f) => <Cambios f={f} detalle={filtro.detalle} /> },
         ]} /></div>
       )}
-      {filas.length >= POR_PAGINA && !fin && (
+      {base.length >= POR_PAGINA && !fin && (
         <div className="mt-4 text-center"><Button variant="outline" onClick={cargarMas}>Cargar más eventos</Button></div>
       )}
     </Pagina>
   )
 }
+
+function cargarUsuarios() { return api<{ usuario: string }[]>("GET", "/api/usuarios") }

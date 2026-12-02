@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.agente.servicio import sembrar_vendedores
-from app.api import agente, auth, catalogo, gerencia, imagenes, kpi, solicitudes
+from app.api import agente, auth, catalogo, gerencia, imagenes, inventario, kpi, resultados, solicitudes
 from app.auth.seguridad import LimitadorPG
 from app.config import Config, cargar_config
 from app.db.conexion import VERSION, conectar, version_esquema
@@ -113,14 +113,21 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
             mensaje = "Los datos no cumplen una regla del negocio."
         return JSONResponse({"error": {"codigo": "CONFLICTO", "mensaje": mensaje}}, status_code=409)
 
+    @app.exception_handler(psycopg.DataError)
+    async def dato_imposible(request: Request, exc: psycopg.DataError):
+        # Valores que pasan la forma pero la base no puede guardar (carácter nulo, número fuera de rango).
+        # Con ruta y traza: también llega aquí un error de una consulta propia (división por cero, conversión).
+        logging.getLogger("carsystem").error("Dato rechazado por la base en %s %s", request.method, request.url.path, exc_info=exc)
+        return JSONResponse({"error": {"codigo": "VALIDACION", "mensaje": "Revise los datos enviados."}}, status_code=422)
+
     @app.exception_handler(Exception)
     async def error_interno(request: Request, exc: Exception):
         logging.getLogger("carsystem").exception("Error no controlado")
         return JSONResponse({"error": {"codigo": "ERROR_INTERNO", "mensaje": "Ocurrió un error. Intente de nuevo."}},
                             status_code=500)
 
-    for r in (catalogo.router, solicitudes.router, gerencia.router, kpi.router, auth.router, agente.router, agente.gestion,
-              imagenes.router):
+    for r in (catalogo.router, solicitudes.router, gerencia.router, inventario.router, resultados.router, kpi.router, auth.router,
+              agente.router, agente.gestion, imagenes.router):
         app.include_router(r)
 
     @app.get("/api/salud")

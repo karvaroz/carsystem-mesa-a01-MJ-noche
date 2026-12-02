@@ -10,12 +10,12 @@ import { useSesion } from "@/components/sesion"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { api } from "@/lib/api"
+import { api, type Rol, type Usuario } from "@/lib/api"
 
 /** Solo rutas internas: evita redirecciones abiertas a otros sitios. */
-function destino(): string {
+function destino(rol: Rol): string {
   const s = new URLSearchParams(window.location.search).get("siguiente") ?? ""
-  return s.startsWith("/") && !s.startsWith("//") && !s.startsWith("/login") ? s : "/bandeja/"
+  return s.startsWith("/") && !s.startsWith("//") && !s.startsWith("/login") ? s : rol === "gerencia" ? "/gerencia/" : "/bandeja/"
 }
 
 export default function Login() {
@@ -28,7 +28,7 @@ export default function Login() {
   const [enviando, setEnviando] = useState(false)
 
   useEffect(() => {
-    if (!cargando && usuario) router.replace(destino())
+    if (!cargando && usuario) router.replace(destino(usuario.rol))
   }, [cargando, usuario, router])
 
   async function entrar(e: React.FormEvent) {
@@ -36,9 +36,9 @@ export default function Login() {
     setError("")
     setEnviando(true)
     try {
-      await api("POST", "/api/auth/login", { usuario: nombre, contrasena })
+      const u = await api<Usuario>("POST", "/api/auth/login", { usuario: nombre, contrasena })
       refrescar()
-      router.push(destino())
+      router.push(destino(u.rol))
     } catch (ex) {
       setContrasena("")
       setError(mensajeDe(ex))

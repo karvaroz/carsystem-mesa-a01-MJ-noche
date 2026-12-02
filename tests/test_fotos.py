@@ -128,6 +128,15 @@ def test_fotos_de_solicitud_solo_para_el_personal(c, s3):
     assert [f["id"] for s in abiertas if str(s["id"]) == sid for f in s["fotos"]] == [i]
 
 
+def test_solicitud_cerrada_no_firma_fotos(c, s3, cfg):
+    sid = c.post("/api/solicitudes", json=solicitud()).json()["id"]
+    h = entrar(c, "asesor1")
+    assert confirmar(c, h, subir(c, s3, h, entidad="solicitudes", entidad_id=str(sid))).status_code == 200
+    assert c.post(f"/api/solicitudes/{sid}/cierre", headers=h, json={"resultado": "perdida", "motivo": "Precio"}).status_code == 201
+    cerradas = c.get("/api/bandeja?estado=cerradas").json()
+    assert [s["fotos"] for s in cerradas if s["id"] == sid] == [[]]
+
+
 def test_permisos_y_csrf(c, s3):
     ha = entrar(c, "asesor1")
     assert pedir(c, ha).status_code == 403  # las de productos, solo gerencia

@@ -1,34 +1,24 @@
-"""Existencias (asesor y gerencia) y funciones solo de gerencia: precios, reglas, RFM, usuarios y auditoría (SEC-02, SEC-13)."""
+"""Funciones solo de gerencia: precios, reglas, RFM, usuarios y auditoría (SEC-02, SEC-13)."""
+from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.auth import restablecer
-from app.auth.seguridad import hash_contrasena, requiere_rol
+from app.auth.seguridad import ContrasenaNueva, hash_contrasena, requiere_rol
 from app.db.conexion import ahora, auditar, filas, transaccion
 from app.deps import obtener_cfg, obtener_conn
 from app.integraciones import make
-from app.reglas import rfm
+from app.reglas import auditoria as consulta_auditoria
+from app.reglas import precio, rfm
 
 router = APIRouter(prefix="/api", tags=["gerencia"])
-personal = requiere_rol("asesor", "gerencia")
 gerencia = requiere_rol("gerencia")
 
 
 class Estricto(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-
-@router.get("/existencias")
-def existencias(conn=Depends(obtener_conn), u=Depends(personal)):
-    rows = filas(conn.execute(
-        "SELECT p.sku, p.nombre AS producto, p.categoria, p.marca, p.precio_cop, e.ubicacion, COALESCE(s.saldo, 0) AS existencias,"
-        " e.stock_minimo, e.tiempo_reposicion_dias FROM productos p JOIN existencias e ON e.sku = p.sku"
-        " LEFT JOIN saldo_actual s ON s.sku = p.sku ORDER BY p.sku").fetchall())
-    for r in rows:
-        r["reorden"] = r["existencias"] <= r["stock_minimo"]  # NEG-14, BR-05
-    return rows
 
 
 @router.get("/productos")
@@ -63,10 +53,27 @@ class Regla(Estricto):
     vigente_hasta: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     activo: bool = True
 
+    @field_validator("vigente_desde", "vigente_hasta")
+    @classmethod
+    def _dia_real(cls, v: str | None) -> str | None:
+        if v:
+            try:
+                date.fromisoformat(v)
+            except ValueError:
+                raise ValueError("Esa fecha no existe.") from None
+        return v
 
-def _vigencia_valida(datos) -> None:
-    """hasta ≥ desde (o ≥ hoy si no hay desde): v3 exige vigente_hasta > vigente_desde."""
+
+def _regla_valida(conn, datos) -> None:
+    """Segmento con segmento, referencia que existe y, si la oferta queda activa, con fecha final.
+    hasta ≥ desde (o ≥ hoy si no hay desde): v3 exige vigente_hasta > vigente_desde."""
     from datetime import datetime, timezone
+    if datos.tipo == "segmento" and not datos.segmento:
+        raise HTTPException(422, "Una regla de segmento necesita el segmento.")
+    if datos.sku and conn.execute("SELECT 1 FROM productos WHERE sku = ?", (datos.sku,)).fetchone() is None:
+        raise HTTPException(422, f"La referencia {datos.sku} no existe. Revise el SKU.")
+    if datos.tipo == "oferta" and datos.activo and not datos.vigente_hasta:
+        raise HTTPException(422, "Una oferta es temporal: indique hasta qué día aplica.")
     desde = datos.vigente_desde or datetime.now(timezone.utc).date().isoformat()
     if datos.vigente_hasta and datos.vigente_hasta < desde:
         raise HTTPException(422, "La fecha final de la vigencia es anterior a la inicial (o ya pasó).")
@@ -76,25 +83,30 @@ def _fin_exclusivo(dia: str | None) -> str | None:
     """'Hasta el 31' incluye todo el 31: se guarda el instante 1 a las 00:00 UTC (v3 exige vigente_hasta > vigente_desde)."""
     if not dia:
         return None
-    from datetime import date, timedelta
+    from datetime import timedelta
     return (date.fromisoformat(dia) + timedelta(days=1)).isoformat() + "T00:00:00Z"
+
+
+# Vigencias como 'AAAA-MM-DD' (la interfaz las reenvía al editar). El margen mínimo lo fija MARGEN_MINIMO_PCT al preparar
+# la base: aquí se muestra (GET /margen-minimo) pero no se edita.
+REGLAS = ("SELECT regla_id AS id, tipo, segmento, sku, porcentaje, (vigente_desde AT TIME ZONE 'UTC')::date AS vigente_desde,"
+          " ((vigente_hasta AT TIME ZONE 'UTC') - interval '1 day')::date AS vigente_hasta, activo, actualizado_en, actualizado_por"
+          " FROM reglas_precio WHERE tipo <> 'margen_minimo'")
 
 
 @router.get("/reglas-precio")
 def reglas(conn=Depends(obtener_conn), u=Depends(gerencia)):
-    # Mismo contrato que antes: vigencias como 'AAAA-MM-DD' (la interfaz las reenvía al editar). El margen mínimo
-    # lo fija MARGEN_MINIMO_PCT al preparar la base, no esta pantalla.
-    return filas(conn.execute(
-        "SELECT regla_id AS id, tipo, segmento, sku, porcentaje, (vigente_desde AT TIME ZONE 'UTC')::date AS vigente_desde,"
-        " ((vigente_hasta AT TIME ZONE 'UTC') - interval '1 day')::date AS vigente_hasta, activo, actualizado_en, actualizado_por"
-        " FROM reglas_precio WHERE tipo <> 'margen_minimo' ORDER BY regla_id").fetchall())
+    return filas(conn.execute(REGLAS + " ORDER BY regla_id").fetchall())
+
+
+@router.get("/margen-minimo")
+def margen_minimo(conn=Depends(obtener_conn), cfg=Depends(obtener_cfg), u=Depends(gerencia)):
+    return {"porcentaje": precio.margen_minimo(conn, cfg)}
 
 
 @router.post("/reglas-precio", status_code=201)
 def crear_regla(datos: Regla, conn=Depends(obtener_conn), u=Depends(gerencia)):
-    if datos.tipo == "segmento" and not datos.segmento:
-        raise HTTPException(422, "Una regla de segmento necesita el segmento.")
-    _vigencia_valida(datos)
+    _regla_valida(conn, datos)
     t = ahora()
     with transaccion(conn, usuario_id=u["id"]):
         cur = conn.execute(
@@ -109,12 +121,12 @@ def crear_regla(datos: Regla, conn=Depends(obtener_conn), u=Depends(gerencia)):
 
 @router.put("/reglas-precio/{rid}")
 def editar_regla(rid: int, datos: Regla, conn=Depends(obtener_conn), u=Depends(gerencia)):
-    _vigencia_valida(datos)
     with transaccion(conn, usuario_id=u["id"]):
         # El margen mínimo no se edita desde esta pantalla (lo fija MARGEN_MINIMO_PCT al preparar la base).
-        antes = conn.execute("SELECT * FROM reglas_precio WHERE regla_id = ? AND tipo <> 'margen_minimo'", (rid,)).fetchone()
+        antes = conn.execute(REGLAS + " AND regla_id = ?", (rid,)).fetchone()
         if antes is None:
             raise HTTPException(404, "Regla no encontrada.")
+        _regla_valida(conn, datos)
         conn.execute(
             "UPDATE reglas_precio SET tipo = ?, segmento = ?, sku = ?, porcentaje = ?,"
             " vigente_desde = COALESCE(?::date::timestamptz, vigente_desde), vigente_hasta = ?,"
@@ -138,19 +150,19 @@ class UsuarioIn(Estricto):
     rol: Literal["asesor", "gerencia"]
     correo: str | None = Field(None, max_length=120, pattern=CORREO)
     # Sin contraseña y con correo: se envía una invitación para que el usuario la fije (24 h).
-    contrasena: str | None = Field(None, min_length=10, max_length=128)
+    contrasena: ContrasenaNueva | None = None
 
 
 class UsuarioCambio(Estricto):
     rol: Literal["asesor", "gerencia"] | None = None
     activo: bool | None = None
     correo: str | None = Field(None, max_length=120, pattern=CORREO)
-    contrasena: str | None = Field(None, min_length=10, max_length=128)
+    contrasena: ContrasenaNueva | None = None
 
 
 class Restablecer(Estricto):
     modo: Literal["enlace", "temporal"]
-    contrasena: str | None = Field(None, min_length=10, max_length=128)
+    contrasena: ContrasenaNueva | None = None
 
 
 def _correo_libre(conn, correo: str | None, excepto: int | None = None) -> None:
@@ -160,7 +172,13 @@ def _correo_libre(conn, correo: str | None, excepto: int | None = None) -> None:
 
 @router.get("/usuarios")
 def usuarios(conn=Depends(obtener_conn), u=Depends(gerencia)):
-    return filas(conn.execute("SELECT usuario_id AS id, usuario, rol, correo, activo, bloqueado_hasta, creado_en FROM usuarios ORDER BY usuario_id").fetchall())
+    # Invitación pendiente: se creó con enlace y nadie ha fijado todavía una contraseña (enlace usado, temporal o cambio propio).
+    return filas(conn.execute(
+        "SELECT u.usuario_id AS id, u.usuario, u.rol, u.correo, u.activo, u.bloqueado_hasta, u.creado_en,"
+        " (EXISTS (SELECT 1 FROM restablecimientos r WHERE r.usuario_id = u.usuario_id AND r.motivo = 'invitacion')"
+        "  AND NOT EXISTS (SELECT 1 FROM auditoria a WHERE a.tabla = 'usuarios' AND a.registro_id = u.usuario_id::text"
+        "   AND (a.accion IN ('restablecer_contrasena', 'contrasena_temporal', 'cambiar_contrasena') OR jsonb_exists(a.despues, 'contrasena'))))"
+        " AS invitacion_pendiente FROM usuarios u ORDER BY u.usuario_id").fetchall())
 
 
 @router.post("/usuarios", status_code=201)
@@ -214,6 +232,8 @@ def cambiar_usuario(uid: int, datos: UsuarioCambio, conn=Depends(obtener_conn), 
             conn.execute(f"UPDATE usuarios SET {sets} WHERE usuario_id = ?", (*cambios.values(), uid))
             if ("activo" in cambios and not cambios["activo"]) or "hash_contrasena" in cambios:
                 conn.execute("DELETE FROM sesiones WHERE usuario_id = ?", (uid,))
+            if "hash_contrasena" in cambios:
+                restablecer.anular_enlaces(conn, uid)
             auditar(conn, u["id"], "cambiar_usuario", "usuarios", uid, dict(antes),
                     {k: v for k, v in cambios.items() if k != "hash_contrasena"} | ({"contrasena": "cambiada"} if datos.contrasena else {}))
     return {"id": uid}
@@ -237,6 +257,7 @@ def restablecer_usuario(uid: int, datos: Restablecer, conn=Depends(obtener_conn)
                 raise HTTPException(422, "Escriba la contraseña temporal (mínimo 10 caracteres).")
             conn.execute("UPDATE usuarios SET hash_contrasena = ?, intentos_fallidos = 0, bloqueado_hasta = NULL WHERE usuario_id = ?",
                          (hash_contrasena(datos.contrasena), uid))
+            restablecer.anular_enlaces(conn, uid)
             auditar(conn, u["id"], "contrasena_temporal", "usuarios", uid, None, {"contrasena": "cambiada"})
             envio = ("contrasena_cambiada", {"correo": objetivo["correo"], "usuario": objetivo["usuario"]}) if objetivo["correo"] else None
         conn.execute("DELETE FROM sesiones WHERE usuario_id = ?", (uid,))
@@ -245,11 +266,10 @@ def restablecer_usuario(uid: int, datos: Restablecer, conn=Depends(obtener_conn)
 
 @router.get("/auditoria")
 def auditoria(limite: int = Query(50, ge=1, le=200), desde: int | None = Query(None, ge=1),
+              accion: str | None = Query(None, max_length=60), usuario: str | None = Query(None, max_length=60),
+              dia_desde: date | None = None, dia_hasta: date | None = None, detalle: bool = False,
               conn=Depends(obtener_conn), u=Depends(gerencia)):
-    sql = ("SELECT a.auditoria_id AS id, a.usuario_id, a.accion, a.tabla, a.registro_id, a.antes::text AS antes,"
-           " a.despues::text AS despues, a.creado_en, us.usuario FROM auditoria a LEFT JOIN usuarios us ON us.usuario_id = a.usuario_id")
-    params: list = []
-    if desde:
-        sql += " WHERE a.auditoria_id < ?"
-        params.append(desde)
-    return filas(conn.execute(sql + " ORDER BY a.auditoria_id DESC LIMIT ?", (*params, limite)).fetchall())
+    """Una entrada por acción; detalle=true agrega el registro técnico fila por fila."""
+    return filas(consulta_auditoria.consultar(
+        conn, limite, desde, accion, usuario, dia_desde.isoformat() if dia_desde else None,
+        dia_hasta.isoformat() if dia_hasta else None, detalle))
