@@ -24,7 +24,7 @@
 |---|---|---|---|---|
 | `GET /api/catalogo?marca&linea&anio&q` | público | productos, compatibilidades, saldo_actual | Filtros → lista `{sku, producto, categoria, precio_cop, disponible: bool, requiere_asesor}` (sin cantidades exactas) | R1-05, R5-03 |
 | `GET /api/catalogo/{sku}` | público | productos, compatibilidades, saldo_actual | → ficha con compatibilidades | R1-05 |
-| `POST /api/solicitudes` | público | clientes, solicitudes, solicitud_items, campanas | `{nombre, correo, tipo_cliente, canal, items:[{sku,cantidad}], vehiculo{marca,linea,anio}, mensaje, acepta_ley_1581: true, autoriza_seguimiento, campana?}` → 201 `{id, estado, precio?, vigencia_hasta?}` | R1-06, R1-07, NEG-01, SEC-05 |
+| `POST /api/solicitudes` | público | clientes, solicitudes, solicitud_items, campanas | `{nombre, correo, tipo_cliente, canal, items:[{sku,cantidad}], vehiculo{marca,linea,anio}, mensaje, acepta_ley_1581: true, autoriza_seguimiento, campana?}` (`campana`: `CMP-01` o `WA-CMP01`; un código desconocido se ignora) → 201 `{id, estado, precio?, vigencia_hasta?}` | R1-06, R1-07, NEG-01, SEC-05 |
 | `POST /api/seguimiento/baja` | público (token firmado del correo) | solicitudes | `{token}` → 200 | SEC-11 |
 | `POST /api/auth/login` | público | usuarios, sesiones | `{usuario, contrasena}` → 200 + cookie | SEC-01 |
 | `POST /api/auth/logout` | asesor, gerencia | sesiones | → 204 | SEC-01 |
@@ -38,7 +38,7 @@
 | `GET /api/rfm` | **gerencia** | hist_ventas, clientes | → segmentos RFM por cliente | NEG-11, SEC-13 |
 | `GET/POST/PATCH /api/usuarios` | **gerencia** | usuarios, auditoria | Alta, baja y cambio de rol (sin exponer el hash) | SEC-01, SEC-02 |
 | `GET /api/auditoria` | **gerencia** | auditoria | → lista paginada | SEC-06 |
-| `GET /api/kpi` | powerbi (lectura, [DD-11]) | solicitudes, cierres, recordatorios, campanas, hist_* | → `{indicadores:[{id, nombre, linea_base, meta, valor_actual}], por_canal, por_segmento, por_campana:[{roas, costo_por_venta, embudo}]}` **sin datos personales** | R2-11, KPI-01…09 |
+| `GET /api/kpi` | powerbi (lectura, [DD-11]) | solicitudes, cierres, recordatorios, campanas, hist_* | → `{indicadores:[{id, nombre, linea_base, meta, valor_actual}], por_canal, por_segmento, por_campana:[{embudo:{contactos, cotizaciones, ventas}, talleres, conversion_pct, costo_por_venta_cop, roas, ventas_recuperadas}]}` **sin datos personales** | R2-11, KPI-01…09 |
 | `GET /api/kpi/solicitudes` | powerbi | solicitudes, cierres | → filas sin nombre ni correo: `{id, canal, segmento, campana, first_message_at, price_sent_at, estado}` | R1-10, H4 |
 | `GET /api/salud` | público | — | → `{ok: true}` (sin versión ni detalles) | R2-16 |
 

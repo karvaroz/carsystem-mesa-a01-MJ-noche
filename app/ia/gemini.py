@@ -10,6 +10,8 @@ from pathlib import Path
 
 import httpx
 
+from app.agente import montos
+
 log = logging.getLogger("carsystem.gemini")
 PROMPT = Path(__file__).with_name("prompts") / "borrador_v1.md"
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
@@ -22,8 +24,16 @@ ESQUEMA = {
     },
     "required": ["urgencia", "borrador", "datos_faltantes"],
 }
-# Cifras que parecen precio o descuento: "$", "COP", miles con punto, 4+ dígitos o porcentajes.
-_PARECE_PRECIO = re.compile(r"\$|\bcop\b|\d{1,3}(?:\.\d{3})+|\d{4,}|\d+\s*%|pesos", re.IGNORECASE)
+# Además de los montos que reconoce app/agente/montos.py: cantidades en palabras, miles con separador y enteros de 4+
+# dígitos. Un año de vehículo (1950–2039) no es un precio, salvo que siga una moneda, unidad o decimal ("2000 c/u").
+_PARECE_PRECIO = re.compile(
+    r"\$|€|usd|\bcop(?![a-záéíóúñ])|cop\b|pesos|d[oó]lares|\beuros?\b|\blucas\b|\d\s*%|por\s*ciento|\bmil\b(?!\s+(?:gracias|disculpas))|\d\s*mil\b|mill[oó]n"
+    r"|\d{1,3}(?:\.\d{3})+|\d{1,3}(?:[,\s]\d{3})+(?!\d)"
+    r"|(?<!\d)(?!(?:19[5-9]|20[0-3])\d(?!\d|[.,]\d|\s*(?:c/u|/\s*u|cada|(?:la|por)\s+unidad|k\b)))\d{4,}", re.IGNORECASE)
+
+
+def _menciona_precio(texto: str) -> bool:
+    return bool(_PARECE_PRECIO.search(texto) or montos.extraer(texto))
 
 
 def _correo_o_telefono(texto: str) -> str:
@@ -46,7 +56,7 @@ def validar_salida(datos: dict) -> dict | None:
     if not isinstance(datos, dict) or datos.get("urgencia") not in ("alta", "media", "baja"):
         return None
     borrador = datos.get("borrador")
-    if not isinstance(borrador, str) or not borrador.strip() or _PARECE_PRECIO.search(borrador):
+    if not isinstance(borrador, str) or not borrador.strip() or _menciona_precio(borrador):
         return None
     faltantes = [str(x)[:120] for x in datos.get("datos_faltantes") or [] if isinstance(x, str)][:10]
     return {"urgencia": datos["urgencia"], "borrador": borrador.strip()[:2000], "datos_faltantes": faltantes}
