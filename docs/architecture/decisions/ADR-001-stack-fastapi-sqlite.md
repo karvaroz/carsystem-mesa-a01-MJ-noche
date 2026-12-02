@@ -1,6 +1,6 @@
 # ADR-001 · Stack: FastAPI + SQLite + páginas servidas por la API
 
-**Estado:** Aceptado por el dueño el 2026-12-01 (respuesta K-3) · **Contexto:** DESIGN-MVP-01
+**Estado:** Aceptado por el dueño el 2026-12-01 (respuesta K-3); **la base SQLite queda reemplazada por PostgreSQL en [ADR-005](ADR-005-postgres-supabase.md)** · **Contexto:** DESIGN-MVP-01
 
 ## Contexto
 La guía pide FastAPI (o Express), SQLite, una interfaz servida por la API, un solo proceso y arranque con un comando en un portátil Windows que ya tendrá Python y Power BI Desktop (2.md, 5.md).

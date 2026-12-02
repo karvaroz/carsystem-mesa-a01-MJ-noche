@@ -135,10 +135,10 @@ def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_c
         cur = conn.execute(
             "INSERT INTO solicitudes (cliente_id, canal, origen, campana_id, estado, motivo_bandeja, mensaje_cliente,"
             " vehiculo_marca, vehiculo_linea, vehiculo_anio, first_message_at, autoriza_seguimiento, idempotency_key,"
-            " creado_en, actualizado_en) VALUES (?, ?, ?, ?, 'nueva', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " creado_en, actualizado_en) VALUES (?, ?, ?, ?, 'nueva', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
             (cliente_id, datos.canal, datos.origen, campana, motivo, datos.mensaje, v.marca, v.linea, v.anio, t,
              int(datos.autoriza_seguimiento), idempotency_key, t, t))
-        sid = cur.lastrowid
+        sid = cur.fetchone()["id"]
         conn.executemany("INSERT INTO solicitud_items (solicitud_id, sku, cantidad) VALUES (?, ?, ?)",
                          [(sid, i.sku, i.cantidad) for i in datos.items])
         if motivo is None:
@@ -307,7 +307,7 @@ def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obte
                 conn.executemany(
                     "INSERT INTO solicitud_items (solicitud_id, sku, cantidad, precio_unitario, es_venta_cruzada) VALUES (?, ?, ?, ?, 1)",
                     [(sid, l.sku, l.cantidad, l.precio_unitario) for l in lineas])
-            items = filas(conn.execute("SELECT sku, SUM(cantidad) AS cantidad, SUM(cantidad * precio_unitario) AS valor"
+            items = filas(conn.execute("SELECT sku, SUM(cantidad) AS cantidad, SUM(cantidad * precio_unitario)::BIGINT AS valor"
                                        " FROM solicitud_items WHERE solicitud_id = ? GROUP BY sku", (sid,)).fetchall())
             for it in items:
                 saldo = conn.execute("SELECT COALESCE(SUM(cantidad), 0) FROM movimientos_stock WHERE sku = ?",
@@ -316,11 +316,12 @@ def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obte
                     raise HTTPException(409, f"No hay existencias suficientes de {it['sku']} (quedan {saldo}).")
             valor = sum(it["valor"] for it in items)
         cur = conn.execute("INSERT INTO cierres (solicitud_id, resultado, motivo, valor_cop, usuario_id, creado_en)"
-                           " VALUES (?, ?, ?, ?, ?, ?)", (sid, datos.resultado, datos.motivo, valor, u["id"], t))
+                           " VALUES (?, ?, ?, ?, ?, ?) RETURNING id", (sid, datos.resultado, datos.motivo, valor, u["id"], t))
+        cierre_id = cur.fetchone()["id"]
         if datos.resultado == "ganada":
             for it in items:
                 conn.execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, cierre_id, usuario_id, creado_en)"
-                             " VALUES (?, 'salida_venta', ?, ?, ?, ?)", (it["sku"], -it["cantidad"], cur.lastrowid, u["id"], t))
+                             " VALUES (?, 'salida_venta', ?, ?, ?, ?)", (it["sku"], -it["cantidad"], cierre_id, u["id"], t))
                 r = conn.execute("SELECT s.unidades, e.stock_minimo FROM saldo_actual s JOIN existencias e ON e.sku = s.sku"
                                  " WHERE s.sku = ?", (it["sku"],)).fetchone()
                 if r["unidades"] <= r["stock_minimo"]:

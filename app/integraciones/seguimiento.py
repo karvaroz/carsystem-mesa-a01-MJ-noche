@@ -28,7 +28,8 @@ def programar(conn, cfg, solicitud_id: int) -> int:
     base = datetime.now(timezone.utc)
     for numero in (1, 2):
         conn.execute(
-            "INSERT OR IGNORE INTO recordatorios (solicitud_id, numero, version_ab, programado_para) VALUES (?, ?, ?, ?)",
+            "INSERT INTO recordatorios (solicitud_id, numero, version_ab, programado_para) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT (solicitud_id, numero) DO NOTHING",
             (solicitud_id, numero, version, _iso(base + timedelta(minutes=cfg.seguimiento_minutos * numero))),
         )
     return 2

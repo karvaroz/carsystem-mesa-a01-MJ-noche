@@ -1,6 +1,6 @@
 # Modelo de datos — DESIGN-MVP-01
 
-**Estado:** PROPUESTO · **Motor:** SQLite, un archivo `carsystem.db` ([ADR-001](adr/ADR-001-stack-fastapi-sqlite.md)) · **Base:** propuesta §4.5, adaptada de PostgreSQL a SQLite.
+**Estado:** PROPUESTO · **Motor:** PostgreSQL (Supabase), esquema `carsystem` ([ADR-005](../architecture/decisions/ADR-005-postgres-supabase.md); antes SQLite, ADR-001) · **Base:** propuesta §4.5, adaptada de PostgreSQL a SQLite.
 
 ## Convenciones
 

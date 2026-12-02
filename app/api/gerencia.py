@@ -77,11 +77,12 @@ def crear_regla(datos: Regla, conn=Depends(obtener_conn), u=Depends(gerencia)):
     with transaccion(conn):
         cur = conn.execute(
             "INSERT INTO reglas_precio (tipo, segmento, sku, porcentaje, vigente_desde, vigente_hasta, activo, creado_en,"
-            " actualizado_en, actualizado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " actualizado_en, actualizado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
             (datos.tipo, datos.segmento, datos.sku, datos.porcentaje, datos.vigente_desde, datos.vigente_hasta,
              int(datos.activo), t, t, u["id"]))
-        auditar(conn, u["id"], "crear_regla", "reglas_precio", cur.lastrowid, None, datos.model_dump())
-    return {"id": cur.lastrowid}
+        regla_id = cur.fetchone()["id"]
+        auditar(conn, u["id"], "crear_regla", "reglas_precio", regla_id, None, datos.model_dump())
+    return {"id": regla_id}
 
 
 @router.put("/reglas-precio/{rid}")
@@ -128,7 +129,7 @@ class Restablecer(Estricto):
 
 
 def _correo_libre(conn, correo: str | None, excepto: int | None = None) -> None:
-    if correo and conn.execute("SELECT 1 FROM usuarios WHERE correo = ? AND id IS NOT ?", (correo, excepto)).fetchone():
+    if correo and conn.execute("SELECT 1 FROM usuarios WHERE correo = ? AND id IS DISTINCT FROM ?", (correo, excepto)).fetchone():
         raise HTTPException(409, "Ese correo ya pertenece a otro usuario.")
 
 
@@ -150,17 +151,19 @@ def crear_usuario(datos: UsuarioIn, conn=Depends(obtener_conn), cfg=Depends(obte
         _correo_libre(conn, correo)
         clave = hash_contrasena(datos.contrasena) if datos.contrasena else restablecer.contrasena_inutilizable()
         cur = conn.execute(
-            "INSERT INTO usuarios (usuario, hash_contrasena, rol, correo, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO usuarios (usuario, hash_contrasena, rol, correo, creado_en, actualizado_en) VALUES (?, ?, ?, ?, ?, ?)"
+            " RETURNING id",
             (datos.usuario, clave, datos.rol, correo, t, t))
-        nuevo = {"id": cur.lastrowid, "usuario": datos.usuario, "correo": correo}
-        auditar(conn, u["id"], "crear_usuario", "usuarios", cur.lastrowid, None,
+        usuario_id = cur.fetchone()["id"]
+        nuevo = {"id": usuario_id, "usuario": datos.usuario, "correo": correo}
+        auditar(conn, u["id"], "crear_usuario", "usuarios", usuario_id, None,
                 {"usuario": datos.usuario, "rol": datos.rol, "correo": correo, "invitacion": not datos.contrasena})
         envio = None if datos.contrasena else restablecer.preparar_envio(conn, cfg, nuevo, "invitacion")
     invitado = restablecer.enviar(cfg, envio)
     if datos.contrasena and correo:
         # Bienvenida sin la contraseña: esa se entrega por otro canal (formulario docente).
         make.enviar(cfg, "bienvenida", {"correo": correo, "usuario": datos.usuario, "rol": datos.rol, "enlace": f"{cfg.app_url}/login/"})
-    return {"id": cur.lastrowid, "usuario": datos.usuario, "rol": datos.rol, "correo": correo, "invitacion_enviada": bool(invitado)}
+    return {"id": usuario_id, "usuario": datos.usuario, "rol": datos.rol, "correo": correo, "invitacion_enviada": bool(invitado)}
 
 
 @router.patch("/usuarios/{uid}")

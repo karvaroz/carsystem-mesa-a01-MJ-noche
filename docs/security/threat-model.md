@@ -4,8 +4,8 @@
 
 ## 1. Alcance
 
-- **Activos:** precios y reglas (integridad del negocio); existencias; datos de clientes (nombre, correo, autorización Ley 1581); credenciales del personal; claves de Gemini y Make; la base `carsystem.db`.
-- **Límites de confianza:** navegador ↔ API (internet o red local); API ↔ Gemini y Make (internet, salida); Power BI ↔ `/api/kpi`; archivo `.env` y base en el portátil o la VM.
+- **Activos:** precios y reglas (integridad del negocio); existencias; datos de clientes (nombre, correo, autorización Ley 1581); credenciales del personal; claves de Gemini y Make; la base PostgreSQL en Supabase y su `DATABASE_URL`.
+- **Límites de confianza:** navegador ↔ API (internet o red local); API ↔ Gemini y Make (internet, salida); Power BI ↔ `/api/kpi`; archivo `.env` en el portátil o la VM; API ↔ PostgreSQL de Supabase (internet, TLS); Data API de Supabase (pública con la clave publicable, ADR-005).
 - **Datos:** ficticios [H: PDF p. 4], pero se tratan como reales porque el diseño debe servir con clientes reales (definición de MVP, 1.md).
 - **Nivel ASVS 5.0.0 propuesto: L1.** Motivo: datos personales básicos sin pagos ni datos sensibles, y un MVP de 6 horas. **Lo decide el dueño (DD-10)**, con nombre y fecha.
 - **Capítulos que no aplican:** V5 (no hay carga de archivos), V9 (no se usan tokens autocontenidos como JWT), V10 (sin OAuth/OIDC) y V17 (sin WebRTC).
@@ -26,6 +26,7 @@
 | TH-10 | Tampering | CSRF: un sitio externo hace que el navegador de gerencia cambie precios | Baja / Alta |
 | TH-11 | Tampering | XSS: el mensaje del cliente se muestra sin escapar en la bandeja | Media / Alta |
 | TH-12 | Info. disclosure / pérdida | Base expuesta o perdida sin respaldo | Baja / Alta |
+| TH-13 | Info. disclosure / tampering | Tablas leídas o modificadas por la Data API de Supabase con la clave publicable, o `DATABASE_URL` filtrada | Media / Alta |
 | TH-13 | Info. disclosure | Mensajes de seguimiento sin autorización, o sin baja (Ley 1581) | Media / Media |
 | TH-14 | Elevación | Usuarios de prueba con contraseña por defecto o publicados en el repositorio | Media / Alta |
 
@@ -36,7 +37,7 @@
 | SR-01 | Las contraseñas se guardan con un hash lento y con sal (bcrypt o argon2) y nunca salen por la API | TH-01, TH-14 | 6.2, 11.4 | `usuarios.hash_contrasena` | Prueba: el hash no aparece en `GET /usuarios` |
 | SR-02 | El login bloquea temporalmente tras intentos fallidos y responde igual si falla el usuario o la contraseña | TH-01 | 6.3 | `usuarios.intentos_fallidos`, login | Prueba: el 6.º intento devuelve 429 o bloqueo |
 | SR-03 | Cada endpoint verifica el rol en el servidor; solo gerencia cambia precios, reglas y usuarios y ve RFM | TH-02 | 8.2, 8.3 | Columna Rol de api-contract | Pruebas: asesor → 403 en `PUT /precio` y `GET /rfm` (control verificable por el jurado) |
-| SR-04 | Todo acceso a la base usa consultas parametrizadas y las entradas se validan con esquemas estrictos | TH-03 | 1.2, 2.2 | Pydantic + `?` de sqlite3 | Prueba: `marca = "' OR 1=1 --"` no devuelve todo |
+| SR-04 | Todo acceso a la base usa consultas parametrizadas y las entradas se validan con esquemas estrictos | TH-03 | 1.2, 2.2 | Pydantic + parámetros de psycopg (`?` → `%s`) | Prueba: `marca = "' OR 1=1 --"` no devuelve todo |
 | SR-05 | Gemini no recibe ni fija precios; su salida se valida contra un esquema y un asesor la confirma; los precios los calcula `reglas/precio` | TH-04 | 2.3, 15.3 | BR-01, `POST /confirmar` | Tres ataques de inyección resistidos (NEG-09) |
 | SR-06 | Los secretos viven solo en variables de entorno o `.env` ignorado por git; el `.pbix` no contiene claves | TH-05 | 13.3 | `.env.example`, DD-11 | Revisión: `git grep` sin claves; el `.pbix` se abre sin pedir clave |
 | SR-07 | `/api/kpi` y los errores no devuelven datos personales, trazas ni SQL | TH-06 | 13.4, 16.5, 14.2 | Forma de error común; esquema de `/kpi` | Prueba: la respuesta no contiene "@" ni nombres |
@@ -46,6 +47,7 @@
 | SR-11 | Las sesiones usan cookie `HttpOnly`, `Secure` y `SameSite`, con token CSRF en las peticiones que cambian datos | TH-10 | 3.3, 7.2, 3.5 | Reglas comunes de api-contract | Prueba: un POST sin token devuelve 403 |
 | SR-12 | Todo texto del usuario se escapa al mostrarse, con CSP restrictiva | TH-11 | 1.1, 3.2, 3.4 | Plantillas con escape automático; CSP | Prueba: `<script>` en el mensaje se ve como texto |
 | SR-13 | La base no se publica; hay respaldo y restauración probados; HTTPS si es pública | TH-12 | 12.2, 14.2 | T-17, ADR-002 | Prueba de restauración (SEC-07) |
+| SR-14 | Las tablas viven en el esquema `carsystem` (no expuesto por la Data API), con RLS activado sin políticas y sin permisos para `anon`/`authenticated`; `DATABASE_URL` solo en el servidor, con TLS; nada de Supabase con prefijo `NEXT_PUBLIC_` | TH-13 | 13.3, 14.2 | ADR-005, `proteger_esquema` | Prueba `test_tablas_con_rls_y_fuera_de_public`; consulta a la Data API con la clave publicable sin filas |
 | SR-14 | El seguimiento exige autorización aparte, permite baja con token firmado y envía como máximo 2 mensajes | TH-13 | 14.2 | BR-06, `recordatorios` | Prueba: sin autorización, 0 envíos; nunca un 3.º |
 | SR-15 | No existen contraseñas por defecto; los usuarios de prueba se crean al instalar con contraseñas que se entregan por el formulario docente | TH-14 | 6.2, 13.3 | Script de alta de usuarios | Revisión: el repositorio no tiene credenciales |
 

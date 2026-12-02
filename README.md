@@ -9,6 +9,7 @@ Catálogo de repuestos con cotización automática, bandeja del asesor con borra
 | Linux / macOS | `./iniciar.sh` |
 
 Requisitos: Python 3.11 o superior. **No hace falta Node.js**: la interfaz ya está compilada en `frontend/out/`.
+Base de datos PostgreSQL ([ADR-005](docs/architecture/decisions/ADR-005-postgres-supabase.md)): ponga en `.env` la `DATABASE_URL` de Supabase (Connect → Session pooler). Sin ella, el script levanta un PostgreSQL local con Docker.
 La primera vez el script crea `.env` desde `.env.example` y pide las contraseñas de los usuarios `gerencia` y `asesor`.
 Luego abra **http://127.0.0.1:8000** (equipo: `/login/`, documentación de la API: `/api/docs`).
 
@@ -46,7 +47,8 @@ Cada pull request y cada push a `main` ejecutan [.github/workflows/ci.yml](.gith
 
 ## Desarrollo
 ```
-.venv/bin/python -m pytest -q          # pruebas del backend
+docker compose --profile pruebas up -d postgres-pruebas  # PostgreSQL local de pruebas (puerto 54333)
+.venv/bin/python -m pytest -q          # pruebas del backend (nunca contra Supabase)
 cd frontend && npm ci && npm run build # recompilar la interfaz (actualiza frontend/out)
 # después de cambiar la interfaz: npm run build y subir frontend/out (CI lo verifica)
 python -m scripts.respaldo --probar     # respaldo + prueba de restauración (SEC-07)

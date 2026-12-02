@@ -1,5 +1,6 @@
 """Configuración leída de variables de entorno o de un archivo .env (nunca versionado)."""
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +19,13 @@ def _cargar_env(ruta: Path) -> None:
         os.environ.setdefault(clave.strip(), valor.strip())
 
 
+def _esquema(nombre: str) -> str:
+    """El esquema se usa como identificador SQL: solo minúsculas, dígitos y guion bajo (ADR-005)."""
+    if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", nombre):
+        raise ValueError(f"DB_SCHEMA inválido: {nombre!r} (use minúsculas, dígitos y _; p. ej. carsystem)")
+    return nombre
+
+
 def _int(nombre: str, defecto: int) -> int:
     valor = os.environ.get(nombre, "").strip()
     return int(valor) if valor else defecto
@@ -30,7 +38,8 @@ def _float_o_none(nombre: str) -> float | None:
 
 @dataclass(frozen=True)
 class Config:
-    db_path: Path
+    database_url: str
+    db_schema: str
     data_dir: Path
     secret_key: str
     gemini_api_key: str
@@ -59,7 +68,10 @@ def cargar_config() -> Config:
 
         secret = secrets.token_urlsafe(32)
     return Config(
-        db_path=Path(os.environ.get("CARSYSTEM_DB", str(RAIZ / "carsystem.db"))),
+        # PostgreSQL (Supabase u otro). Secreto del servidor: nunca con prefijo NEXT_PUBLIC_ (ADR-005).
+        database_url=os.environ.get("DATABASE_URL", "").strip(),
+        # Esquema propio, fuera de "public", que la Data API de Supabase expone a la clave publicable.
+        db_schema=_esquema(os.environ.get("DB_SCHEMA", "").strip() or "carsystem"),
         data_dir=Path(os.environ.get("CARSYSTEM_DATA", str(RAIZ / "data"))),
         secret_key=secret,
         gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),

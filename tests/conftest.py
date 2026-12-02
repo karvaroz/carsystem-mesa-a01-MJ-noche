@@ -1,6 +1,10 @@
 import dataclasses
+import os
+import uuid
 
+import psycopg
 import pytest
+from psycopg import sql
 from fastapi.testclient import TestClient
 
 from app.auth.seguridad import hash_contrasena
@@ -12,13 +16,22 @@ from app.main import crear_app
 CONTRASENA = "contrasena-segura-1"
 
 
+# PostgreSQL local de pruebas, nunca la base desplegada (ADR-005):
+#   docker compose --profile pruebas up -d postgres-pruebas
+URL_PRUEBAS = os.environ.get("TEST_DATABASE_URL", "postgresql://postgres:pruebas@127.0.0.1:54333/carsystem_pruebas")
+
+
 @pytest.fixture
-def cfg(tmp_path, monkeypatch):
+def cfg(monkeypatch):
     for var in ("GEMINI_API_KEY", "MAKE_WEBHOOK_URL", "KPI_TOKEN", "ROAS_UMBRAL"):
         monkeypatch.setenv(var, "")
     base = cargar_config()
-    return dataclasses.replace(base, db_path=tmp_path / "test.db", make_webhook_url="http://make.invalid/hook",
-                               gemini_api_key="", kpi_token="", roas_umbral=None, https=False)
+    esquema = f"prueba_{uuid.uuid4().hex[:12]}"  # una base vacía por prueba, como el archivo temporal de SQLite
+    yield dataclasses.replace(base, database_url=URL_PRUEBAS, db_schema=esquema,
+                              make_webhook_url="http://make.invalid/hook", gemini_api_key="", kpi_token="",
+                              roas_umbral=None, https=False)
+    with psycopg.connect(URL_PRUEBAS, autocommit=True) as conn:
+        conn.execute(sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(esquema)))
 
 
 @pytest.fixture

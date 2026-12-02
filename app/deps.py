@@ -1,4 +1,4 @@
-"""Dependencias compartidas: una conexión SQLite por petición (los endpoints corren en hilos)."""
+"""Dependencias compartidas: una conexión a PostgreSQL por petición (los endpoints corren en hilos)."""
 from fastapi import Request
 
 from app.db.conexion import conectar
