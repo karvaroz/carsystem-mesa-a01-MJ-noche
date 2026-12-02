@@ -49,6 +49,8 @@
 | SR-14 | El seguimiento exige autorización aparte, permite baja con token firmado y envía como máximo 2 mensajes | TH-13 | 14.2 | BR-06, `recordatorios` | Prueba: sin autorización, 0 envíos; nunca un 3.º |
 | SR-15 | No existen contraseñas por defecto; los usuarios de prueba se crean al instalar con contraseñas que se entregan por el formulario docente | TH-14 | 6.2, 13.3 | Script de alta de usuarios | Revisión: el repositorio no tiene credenciales |
 
+| SR-16 | Restablecer contraseña: token aleatorio de 32 bytes guardado solo como SHA-256, de un solo uso, que vence (30 min por olvido; 24 h por invitación o gerencia); la respuesta de "olvidé" es idéntica exista o no la cuenta; límite por IP y una espera de 2 min entre enlaces; al usarlo se cierran todas las sesiones y se avisa por correo; los enlaces usan `APP_URL`, nunca el encabezado Host | Toma de cuenta, enumeración de usuarios, envenenamiento de enlaces | 6.4, 6.3, 7.4 | `app/auth/restablecer.py`, `/api/auth/olvide`, `/api/auth/restablecer` | `tests/test_correos.py` |
+
 ## 4. Correspondencia con los 8 controles de la guía (3.md)
 
 | Control | Requisito de seguridad |

@@ -19,13 +19,15 @@ Alternativa con Docker: ver [docs/despliegue.md](docs/despliegue.md).
 2. **Rama sin existencias (H3):** pida 13 unidades de FR-101 (hay 12) o la batería EL-401 → entre como `asesor` → **Bandeja** → revise el borrador → "Confirmar y enviar precio" → "Cerrar solicitud".
 3. **Seguridad:** como `asesor`, intente `PUT /api/productos/FR-101/precio` → **403**; busque la marca `' OR 1=1 --` → no devuelve todo el catálogo.
 4. **Tablero (H4):** Power BI → Obtener datos → Web → `http://127.0.0.1:8000/api/kpi/solicitudes` → Actualizar tras una cotización nueva.
-5. **Guía:** botón "¿Cómo funciona?" en el catálogo.
+5. **Guías:** cada pantalla tiene un botón **Guía** (el catálogo, "¿Cómo funciona?"); se abre sola la primera vez.
+6. **Cuentas del equipo:** no hay registro abierto. Gerencia crea usuarios en *Gerencia › Usuarios*, con invitación por correo o contraseña; cada usuario puede recuperar su contraseña desde "¿Olvidó su contraseña?".
 
 ## Configuración (`.env`)
 | Variable | Para qué |
 |---|---|
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | Borrador y urgencia en la bandeja (sin clave, la bandeja funciona sin IA) |
-| `MAKE_WEBHOOK_URL` | Un escenario de Make con router por el campo `tipo`: `respuesta`, `aviso_asesor`, `recordatorio`, `alerta_roas` |
+| `MAKE_WEBHOOK_URL` | Un escenario de Make con router por el campo `tipo` envía todos los correos (cotizaciones, avisos al personal, invitaciones, restablecer contraseña). Ver [docs/make-correos.md](docs/make-correos.md) |
+| `APP_URL` | URL pública para los enlaces de los correos (por defecto `http://127.0.0.1:8000`) |
 | `VIGENCIA_DIAS` (7), `MARGEN_MINIMO_PCT` (20), `ROAS_UMBRAL`, `SEGUIMIENTO_MINUTOS` (2) | Reglas de negocio |
 | `KPI_TOKEN` | Si se define, `/api/kpi` exige `?token=` |
 

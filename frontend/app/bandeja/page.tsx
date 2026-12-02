@@ -1,8 +1,10 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import type { DriveStep } from "driver.js"
 
 import { useAvisos } from "@/components/avisos"
+import { BotonGuia } from "@/components/boton-guia"
 import { CargandoTarjetas, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
 import { Insignia } from "@/components/insignia"
 import { BarraHerramientas, claseCampo, Kpi, Kpis } from "@/components/kpi"
@@ -21,6 +23,13 @@ import { cn } from "@/lib/utils"
 const MOTIVOS = ["Precio", "Compró a competidor", "Respuesta tardía", "Sin seguimiento", "Sin disponibilidad"]
 const URGENCIA = { alta: { tono: "peligro", texto: "Urgencia alta" }, media: { tono: "alerta", texto: "Urgencia media" }, baja: { tono: "info", texto: "Urgencia baja" } } as const
 type Cierre = { resultado: "ganada" | "perdida"; valor_cop: number | null; reorden: { sku: string; existencias: number; stock_minimo: number }[] }
+const PASOS: DriveStep[] = [
+  { element: "#kpis-bandeja", popover: { title: "Su día de un vistazo", description: "Cuántas solicitudes esperan respuesta, cuántas son urgentes, qué correos están pendientes y qué ventas faltan por cerrar." } },
+  { element: "#pestanas-bandeja", popover: { title: "Dos listas", description: "«Requieren acción»: escriba la respuesta y envíe el precio. «Por cerrar»: ya tienen precio; regístrelas como venta o pérdida." } },
+  { element: "#buscar-bandeja", popover: { title: "Encuentre una solicitud", description: "Busque por cliente, SKU, vehículo o número." } },
+  { element: "#primera-solicitud", popover: { title: "Cada solicitud", description: "Muestra por qué llegó a la bandeja, lo pedido frente a las existencias y el mensaje del cliente. El borrador de la IA nunca trae precio: el sistema lo calcula al confirmar." } },
+]
+
 type Datos = { pendientes: SolicitudBandeja[]; abiertas: SolicitudBandeja[] }
 const SIN_DATOS: Datos = { pendientes: [], abiertas: [] }
 
@@ -83,10 +92,10 @@ export default function Bandeja() {
 
   return (
     <Pagina titulo="Bandeja del asesor" descripcion="Atienda primero lo urgente y lo más antiguo. El precio lo calcula el sistema al confirmar."
-      acciones={<Button variant="outline" onClick={r.recargar}>Actualizar</Button>}>
+      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_bandeja" listo={"datos" in r && !!r.datos} /><Button variant="outline" onClick={r.recargar}>Actualizar</Button></>}>
       {r.estado === "sin_permiso" ? <SinPermiso /> : (
         <>
-          <Kpis etiqueta="Resumen de la bandeja">
+          <Kpis etiqueta="Resumen de la bandeja" id="kpis-bandeja">
             <Kpi etiqueta="Sin responder" valor={datos.pendientes.filter((s) => s.estado === "en_bandeja").length} detalle="Sin precio automático" />
             <Kpi etiqueta="Urgentes" valor={urgentes} detalle="Clasificadas por la IA" tono={urgentes ? "alerta" : undefined} />
             <Kpi etiqueta="Correos pendientes" valor={correos} detalle="Se reintentan solos" tono={correos ? "alerta" : undefined} />
@@ -94,14 +103,14 @@ export default function Bandeja() {
           </Kpis>
 
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
-            <Tabs value={pestana} onValueChange={(v) => setPestana(v as typeof pestana)}>
+            <Tabs id="pestanas-bandeja" value={pestana} onValueChange={(v) => setPestana(v as typeof pestana)}>
               <TabsList>
                 <TabsTrigger value="pendientes">Requieren acción ({datos.pendientes.length})</TabsTrigger>
                 <TabsTrigger value="abiertas">Por cerrar ({datos.abiertas.length})</TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
-          <BarraHerramientas resultado={`${lista.length} ${lista.length === 1 ? "solicitud" : "solicitudes"}`}>
+          <BarraHerramientas id="buscar-bandeja" resultado={`${lista.length} ${lista.length === 1 ? "solicitud" : "solicitudes"}`}>
             <input type="search" value={texto} onChange={(e) => setTexto(e.target.value)} aria-label="Buscar en la bandeja"
               placeholder="Buscar por cliente, SKU, vehículo o número…" className={cn(claseCampo, "min-w-[190px] flex-1")} />
           </BarraHerramientas>
@@ -114,11 +123,11 @@ export default function Bandeja() {
           )}
 
           <div className="grid gap-4">
-            {lista.map((s) => {
+            {lista.map((s, indice) => {
               const veh = [s.vehiculo_marca, s.vehiculo_linea, s.vehiculo_anio].filter(Boolean).join(" ") || "Vehículo no indicado"
               const enBandeja = s.estado === "en_bandeja"
               return (
-                <article key={s.id} className="overflow-hidden rounded-2xl border border-line bg-white" aria-labelledby={`t-${s.id}`}>
+                <article key={s.id} id={indice === 0 ? "primera-solicitud" : undefined} className="overflow-hidden rounded-2xl border border-line bg-white" aria-labelledby={`t-${s.id}`}>
                   <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[#edf0f3] px-4 py-3.5 sm:px-5">
                     <div className="min-w-0">
                       <h2 id={`t-${s.id}`} className="flex flex-wrap items-center gap-2 text-base font-bold text-navy">

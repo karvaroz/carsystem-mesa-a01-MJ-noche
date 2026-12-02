@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useEffect, useState } from "react"
 
@@ -58,7 +59,7 @@ export default function Login() {
             <Button type="button" variant="outline" onClick={() => setVer(!ver)} aria-pressed={ver}>{ver ? "Ocultar" : "Ver"}</Button>
           </div></div>
         <Button type="submit" variant="acento" disabled={enviando || !nombre || !contrasena}>{enviando ? "Entrando…" : "Entrar"}</Button>
-        <p className="text-xs text-[#6d7d8d]">Tras 5 intentos fallidos la cuenta se bloquea unos minutos. Si olvidó su contraseña, pídala a gerencia.</p>
+        <p className="text-xs text-[#6d7d8d]">Tras 5 intentos fallidos la cuenta se bloquea unos minutos. <Link href="/olvide/" className="font-semibold text-navy underline">¿Olvidó su contraseña?</Link></p>
       </form>
     </Pagina>
   )

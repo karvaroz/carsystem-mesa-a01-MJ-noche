@@ -60,3 +60,15 @@ Los secretos (`GEMINI_API_KEY`, `MAKE_WEBHOOK_URL`, `SECRET_KEY` de sesión) se 
 | `GET /api/auth/yo` | asesor, gerencia | La interfaz sabe qué enlaces mostrar (el rol se sigue verificando en cada endpoint) |
 
 Las páginas ya no son plantillas Jinja2: son la exportación estática de Next.js servida por FastAPI ([ADR-004](../architecture/decisions/ADR-004-interfaz-nextjs-exportada.md)).
+
+## Cambios: correos del personal y contraseñas (2026-12-01)
+
+| Método y ruta | Rol | Qué hace |
+|---|---|---|
+| `POST /api/auth/olvide` | público | `{usuario_o_correo}` → siempre la misma respuesta; si la cuenta tiene correo, Make envía `restablecer_contrasena` |
+| `POST /api/auth/restablecer` | público (con token del correo) | `{token, contrasena}` → fija la contraseña, cierra sesiones, envía `contrasena_cambiada` |
+| `POST /api/usuarios` | gerencia | Ahora acepta `correo`; sin `contrasena` envía `invitacion` (24 h); con contraseña y correo envía `bienvenida` |
+| `PATCH /api/usuarios/{id}` | gerencia | Acepta `correo`; cambiar la contraseña cierra las sesiones del usuario |
+| `POST /api/usuarios/{id}/restablecer` | gerencia | `{modo: "enlace"}` envía un enlace al correo; `{modo: "temporal", contrasena}` fija una temporal |
+
+Los enlaces de los correos usan `APP_URL`. Payloads de cada `tipo`: [docs/make-correos.md](../make-correos.md).

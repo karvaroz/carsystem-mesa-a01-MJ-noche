@@ -46,6 +46,7 @@ class Config:
     limite_solicitudes_10min: int
     kpi_token: str
     https: bool
+    app_url: str
 
 
 def cargar_config() -> Config:
@@ -74,4 +75,7 @@ def cargar_config() -> Config:
         limite_solicitudes_10min=_int("LIMITE_SOLICITUDES_10MIN", 20),
         kpi_token=os.environ.get("KPI_TOKEN", "").strip(),
         https=os.environ.get("HTTPS", "0").strip() == "1",
+        # URL pública con la que se arman los enlaces de los correos (restablecer, baja).
+        # Nunca se toma del encabezado Host de la petición.
+        app_url=os.environ.get("APP_URL", "http://127.0.0.1:8000").strip().rstrip("/"),
     )

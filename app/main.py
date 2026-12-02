@@ -31,7 +31,7 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
         cargar(cfg)
         tarea = None
         if seguimiento_activo:
-            tarea = asyncio.create_task(seguimiento.bucle(cfg, app.state.base_url))
+            tarea = asyncio.create_task(seguimiento.bucle(cfg))
         yield
         if tarea:
             tarea.cancel()
@@ -40,11 +40,9 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
                   docs_url="/api/docs", redoc_url=None, openapi_url="/openapi.json")
     app.state.cfg = cfg
     app.state.limitador = LimitadorIP()
-    app.state.base_url = "http://127.0.0.1:8000/"
 
     @app.middleware("http")
     async def encabezados(request: Request, call_next):
-        app.state.base_url = str(request.base_url)
         respuesta = await call_next(request)
         # Next.js exportado inserta scripts de arranque en línea: se permite 'unsafe-inline' solo para scripts y estilos;
         # React escapa todo texto y no se usa dangerouslySetInnerHTML (ADR-004, SR-12).

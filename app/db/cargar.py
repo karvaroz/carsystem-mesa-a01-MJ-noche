@@ -117,7 +117,6 @@ def cargar(cfg: Config) -> bool:
                 "INSERT INTO reglas_precio (tipo, segmento, porcentaje, creado_en, actualizado_en)"
                 " VALUES ('segmento', 'Taller', 5, ?, ?)", (t, t))
             conn.execute("INSERT INTO meta (clave, valor) VALUES ('csv_cargados', ?)", (t,))
-            conn.execute("INSERT OR REPLACE INTO meta (clave, valor) VALUES ('version_esquema', '1')")
         return True
     finally:
         conn.close()

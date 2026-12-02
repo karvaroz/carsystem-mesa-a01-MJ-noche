@@ -11,13 +11,13 @@ export function Kpi({ etiqueta, valor, detalle, tono }: { etiqueta: string; valo
   )
 }
 
-export function Kpis({ children, etiqueta }: { children: React.ReactNode; etiqueta: string }) {
-  return <section aria-label={etiqueta} className="mb-5 grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4">{children}</section>
+export function Kpis({ children, etiqueta, id }: { children: React.ReactNode; etiqueta: string; id?: string }) {
+  return <section id={id} aria-label={etiqueta} className="mb-5 grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4">{children}</section>
 }
 
-export function BarraHerramientas({ children, resultado }: { children: React.ReactNode; resultado?: string }) {
+export function BarraHerramientas({ children, resultado, id }: { children: React.ReactNode; resultado?: string; id?: string }) {
   return (
-    <div className="mb-3.5 flex flex-wrap items-center gap-2.5 rounded-2xl border border-line bg-white p-3">
+    <div id={id} className="mb-3.5 flex flex-wrap items-center gap-2.5 rounded-2xl border border-line bg-white p-3">
       {children}
       {resultado && <span className="w-full text-xs text-muted-foreground md:ml-auto md:w-auto" aria-live="polite">{resultado}</span>}
     </div>

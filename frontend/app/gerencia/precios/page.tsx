@@ -1,8 +1,10 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import type { DriveStep } from "driver.js"
 
 import { useAvisos } from "@/components/avisos"
+import { BotonGuia } from "@/components/boton-guia"
 import { useConfirmar } from "@/components/confirmar"
 import { CargandoTabla, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
 import { Insignia } from "@/components/insignia"
@@ -25,6 +27,11 @@ const cargar = async (): Promise<Datos> => {
   const [productos, reglas] = await Promise.all([api<Producto[]>("GET", "/api/productos"), api<Regla[]>("GET", "/api/reglas-precio")])
   return { productos, reglas }
 }
+const PASOS: DriveStep[] = [
+  { element: "#tabla-precios", popover: { title: "Precios de lista", description: "Edite el precio y guarde: se pide confirmación con el precio anterior y el nuevo. El margen se recalcula mientras escribe." } },
+  { element: "#reglas", popover: { title: "Reglas de descuento", description: "Segmento (permanente, p. ej. talleres) y oferta (temporal). Se suman y nunca bajan del costo + margen mínimo." } },
+  { element: "#nueva-regla", popover: { title: "Crear una regla", description: "Para una oferta, indique fechas y, si quiere, una sola referencia." } },
+]
 const margen = (precio: number, costo: number) => (costo > 0 ? Math.round((precio / costo - 1) * 100) : null)
 const sin = (o: Record<string, string>, k: string) => Object.fromEntries(Object.entries(o).filter(([c]) => c !== k))
 const REGLA_VACIA = { tipo: "segmento", segmento: "", sku: "", porcentaje: "", vigente_desde: "", vigente_hasta: "" }
@@ -105,8 +112,9 @@ export default function Precios() {
 
   return (
     <Pagina titulo="Precios y reglas" migas={[{ texto: "Gerencia" }, { texto: "Precios y reglas" }]}
-      descripcion="Precio de lista con IVA incluido. Cada cambio queda en la auditoría.">
-      <section aria-labelledby="t-precios" className="mb-8">
+      descripcion="Precio de lista con IVA incluido. Cada cambio queda en la auditoría."
+      acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_precios" listo={!!datos} />}>
+      <section id="tabla-precios" aria-labelledby="t-precios" className="mb-8">
         <h2 id="t-precios" className="mb-3 text-lg font-bold text-navy">Precios de lista</h2>
         <BarraHerramientas resultado={datos ? `${productos.length} de ${datos.productos.length} referencias` : undefined}>
           <input type="search" value={texto} onChange={(e) => setTexto(e.target.value)} aria-label="Buscar referencia"
@@ -143,7 +151,7 @@ export default function Precios() {
         )}
       </section>
 
-      <section aria-labelledby="t-reglas">
+      <section id="reglas" aria-labelledby="t-reglas">
         <h2 id="t-reglas" className="text-lg font-bold text-navy">Reglas de descuento</h2>
         <p className="mb-3 text-sm text-muted-foreground">
           <b>Segmento:</b> descuento permanente para talleres o particulares. <b>Oferta:</b> descuento temporal, opcionalmente para una referencia.
@@ -160,7 +168,7 @@ export default function Precios() {
             { titulo: "Acción", sinEtiquetaMovil: true, celda: (g) => <Button size="sm" variant="outline" onClick={() => alternarRegla(g)}>{g.activo ? "Desactivar" : "Activar"}</Button> },
           ]} />
         )}
-        <form onSubmit={crearRegla} className="mt-4 grid gap-3 rounded-2xl border border-line bg-white p-4 sm:grid-cols-3 lg:grid-cols-7 lg:items-end" aria-labelledby="t-nueva">
+        <form id="nueva-regla" onSubmit={crearRegla} className="mt-4 grid gap-3 rounded-2xl border border-line bg-white p-4 sm:grid-cols-3 lg:grid-cols-7 lg:items-end" aria-labelledby="t-nueva">
           <h3 id="t-nueva" className="font-bold text-navy sm:col-span-3 lg:col-span-7">Nueva regla</h3>
           <div className="grid gap-1.5"><Label htmlFor="tipo">Tipo</Label>
             <NativeSelect id="tipo" className="w-full" value={nueva.tipo} onChange={(e) => setNueva({ ...nueva, tipo: e.target.value })}>
