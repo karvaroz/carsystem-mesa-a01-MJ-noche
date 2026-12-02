@@ -72,3 +72,7 @@ Las páginas ya no son plantillas Jinja2: son la exportación estática de Next.
 | `POST /api/usuarios/{id}/restablecer` | gerencia | `{modo: "enlace"}` envía un enlace al correo; `{modo: "temporal", contrasena}` fija una temporal |
 
 Los enlaces de los correos usan `APP_URL`. Payloads de cada `tipo`: [docs/make-correos.md](../make-correos.md).
+
+## Agente de WhatsApp (2026-12-01)
+
+`POST /api/solicitudes` devuelve además `codigo` (COT-XXXXX) y, con precio, `whatsapp_url`. Los endpoints `/api/agente/*`, `/api/vendedores` y la reasignación de vendedor están en [docs/make-agente.md](../make-agente.md).

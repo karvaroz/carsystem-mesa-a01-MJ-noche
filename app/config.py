@@ -56,6 +56,9 @@ class Config:
     kpi_token: str
     https: bool
     app_url: str
+    agente_key: str = ""
+    whatsapp_numero: str = ""
+    vendedores: tuple = ()
 
 
 def cargar_config() -> Config:
@@ -90,4 +93,11 @@ def cargar_config() -> Config:
         # URL pública con la que se arman los enlaces de los correos (restablecer, baja).
         # Nunca se toma del encabezado Host de la petición.
         app_url=os.environ.get("APP_URL", "http://127.0.0.1:8000").strip().rstrip("/"),
+        # Agente de WhatsApp (automatizacion_ia_make.md): clave que Make envía en X-Agente-Key; sin ella, apagado.
+        agente_key=os.environ.get("AGENTE_KEY", "").strip(),
+        whatsapp_numero="".join(ch for ch in os.environ.get("WHATSAPP_NUMERO", "") if ch.isdigit()),
+        # Vendedores desde .env (personas del equipo, nunca en el repositorio): VENDEDOR_1_NOMBRE, VENDEDOR_1_CORREO, ...
+        vendedores=tuple(
+            (os.environ[f"VENDEDOR_{n}_NOMBRE"].strip(), os.environ.get(f"VENDEDOR_{n}_CORREO", "").strip().lower())
+            for n in range(1, 10) if os.environ.get(f"VENDEDOR_{n}_NOMBRE", "").strip()),
     )

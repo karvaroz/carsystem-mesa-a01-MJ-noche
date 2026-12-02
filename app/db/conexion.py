@@ -130,7 +130,19 @@ def migrar(conn: Conexion) -> None:
                             " AND table_name = ? AND column_name = ?", (tabla, columna)).fetchone()
         if tipo and tipo[0] != "bigint":
             conn.execute(sql.SQL("ALTER TABLE {} ALTER COLUMN {} TYPE BIGINT").format(sql.Identifier(tabla), sql.Identifier(columna)))
-    conn.execute("INSERT INTO meta (clave, valor) VALUES ('version_esquema', '2')"
+    # Versión 2 → 3: agente de WhatsApp (automatizacion_ia_make.md). Columnas nuevas, todas opcionales o con valor por defecto.
+    for columna in ("codigo TEXT", "wa_id TEXT", "vendedor_id INTEGER REFERENCES vendedores (id)", "compra_solicitada_en TEXT",
+                    "vendedor_avisado_en TEXT", "resumen_ia TEXT", "objeciones_ia TEXT", "cambios_chat TEXT",
+                    "montos_oficiales TEXT", "pct_oficiales TEXT",
+                    "estado_conversacion TEXT NOT NULL DEFAULT 'sin_whatsapp' CHECK (estado_conversacion IN"
+                    " ('sin_whatsapp', 'abierta', 'confirmando', 'compra_confirmada'))"):
+        conn.execute(f"ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS {columna}")  # definiciones fijas del código
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_solicitudes_codigo ON solicitudes (codigo) WHERE codigo IS NOT NULL")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_solicitudes_wa ON solicitudes (wa_id) WHERE wa_id IS NOT NULL")
+    conn.execute("ALTER TABLE solicitud_items ADD COLUMN IF NOT EXISTS origen TEXT NOT NULL DEFAULT 'web'"
+                 " CHECK (origen IN ('web', 'agente'))")
+    conn.execute("ALTER TABLE solicitud_items ADD COLUMN IF NOT EXISTS regla TEXT")
+    conn.execute("INSERT INTO meta (clave, valor) VALUES ('version_esquema', '3')"
                  " ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor")
 
 
