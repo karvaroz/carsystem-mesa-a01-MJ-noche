@@ -28,7 +28,7 @@ def test_migracion_agrega_correo_a_base_antigua(cfg):
                                         " WHERE table_schema = ? AND table_name = 'usuarios'", (cfg.db_schema,))}
     assert "correo" in columnas
     assert c.execute("SELECT usuario FROM usuarios").fetchone()[0] == "viejo"  # sin pérdida de datos
-    assert c.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "2"
+    assert c.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "3"
 
 
 def test_solo_gerencia_crea_usuarios(cliente):

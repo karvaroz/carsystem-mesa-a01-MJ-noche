@@ -53,6 +53,8 @@
 
 | SR-16 | Restablecer contraseña: token aleatorio de 32 bytes guardado solo como SHA-256, de un solo uso, que vence (30 min por olvido; 24 h por invitación o gerencia); la respuesta de "olvidé" es idéntica exista o no la cuenta; límite por IP y una espera de 2 min entre enlaces; al usarlo se cierran todas las sesiones y se avisa por correo; los enlaces usan `APP_URL`, nunca el encabezado Host | Toma de cuenta, enumeración de usuarios, envenenamiento de enlaces | 6.4, 6.3, 7.4 | `app/auth/restablecer.py`, `/api/auth/olvide`, `/api/auth/restablecer` | `tests/test_correos.py` |
 
+| SR-17 | Agente de WhatsApp: `/api/agente/*` exige `X-Agente-Key` (comparación en tiempo constante; sin clave configurada, apagado); la cotización solo se consulta si está vinculada a un número y ese vínculo es único; la IA no fija precios ni cambia reglas (el carrito rechaza campos extra; los precios salen del motor de la web); cada monto de la respuesta se compara con los valores oficiales entregados y, si no coincide, se reemplaza por el resumen oficial; la compra exige preparar → confirmar y el aviso al vendedor sale una sola vez; el correo al vendedor lo arma la API con todo el texto escapado; la IA recibe solo el nombre de pila; límites de 1.000 caracteres y 40 mensajes por día | Inyección de instrucciones, precios inventados, toma de cotizaciones ajenas, abuso de créditos, avisos duplicados | 2.3, 2.4, 4.1, 14.2 | `app/agente/`, `app/api/agente.py` | `tests/test_agente_api.py`, `tests/test_agente_puro.py` |
+
 ## 4. Correspondencia con los 8 controles de la guía (3.md)
 
 | Control | Requisito de seguridad |

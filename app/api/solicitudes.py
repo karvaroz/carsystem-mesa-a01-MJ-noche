@@ -9,6 +9,7 @@ from app.api.catalogo import compatibilidades_que_aplican
 from app.auth.seguridad import requiere_rol, verificar_firma
 from app.db.conexion import ahora, auditar, filas, transaccion
 from app.deps import obtener_cfg, obtener_conn
+from app.agente.servicio import asignar_codigo, whatsapp_url
 from app.ia import gemini
 from app.integraciones import make, seguimiento
 from app.reglas import campanas
@@ -124,7 +125,7 @@ def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_c
         previa = conn.execute("SELECT id, estado, valor_cotizado, vigencia_hasta FROM solicitudes WHERE idempotency_key = ?",
                               (idempotency_key,)).fetchone()
         if previa:
-            return _respuesta_publica(conn, previa["id"])
+            return _respuesta_publica(conn, previa["id"], cfg)
     t = ahora()
     with transaccion(conn):
         cliente_id = _cliente(conn, datos)
@@ -139,6 +140,7 @@ def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_c
             (cliente_id, datos.canal, datos.origen, campana, motivo, datos.mensaje, v.marca, v.linea, v.anio, t,
              int(datos.autoriza_seguimiento), idempotency_key, t, t))
         sid = cur.fetchone()["id"]
+        asignar_codigo(conn, sid)  # COT-XXXXX para seguir por WhatsApp
         conn.executemany("INSERT INTO solicitud_items (solicitud_id, sku, cantidad) VALUES (?, ?, ?)",
                          [(sid, i.sku, i.cantidad) for i in datos.items])
         if motivo is None:
@@ -151,7 +153,7 @@ def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_c
             conn.execute("UPDATE solicitudes SET estado = 'en_bandeja' WHERE id = ?", (sid,))
     # Llamadas externas fuera de la transacción.
     if motivo is None:
-        datos_envio = seguimiento.datos_respuesta(conn, sid)
+        datos_envio = seguimiento.datos_respuesta(conn, sid, cfg=cfg)
         if datos.autoriza_seguimiento:
             datos_envio["enlace_baja"] = seguimiento.enlace_baja(cfg, sid)
         if not make.enviar(cfg, "respuesta", datos_envio):
@@ -167,17 +169,18 @@ def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_c
             "SELECT correo FROM usuarios WHERE activo = 1 AND correo IS NOT NULL ORDER BY rol, usuario").fetchall()]
         make.enviar(cfg, "aviso_asesor", {"solicitud_id": sid, "urgencia": sugerencia["urgencia"] if sugerencia else None,
                                           "motivo": motivo, "destinatarios": destinatarios, "enlace": f"{cfg.app_url}/bandeja/"})
-    return _respuesta_publica(conn, sid)
+    return _respuesta_publica(conn, sid, cfg)
 
 
-def _respuesta_publica(conn, sid: int) -> dict:
-    s = conn.execute("SELECT id, estado, valor_cotizado, vigencia_hasta FROM solicitudes WHERE id = ?", (sid,)).fetchone()
-    r = {"id": s["id"], "estado": s["estado"]}
+def _respuesta_publica(conn, sid: int, cfg=None) -> dict:
+    s = conn.execute("SELECT id, codigo, estado, valor_cotizado, vigencia_hasta FROM solicitudes WHERE id = ?", (sid,)).fetchone()
+    r = {"id": s["id"], "codigo": s["codigo"], "estado": s["estado"]}
     if s["estado"] == "precio_enviado":
         r.update(precio_total=s["valor_cotizado"], vigencia_hasta=s["vigencia_hasta"], items=filas(conn.execute(
             "SELECT i.sku, p.producto, i.cantidad, i.precio_unitario FROM solicitud_items i JOIN productos p ON p.sku = i.sku"
             " WHERE i.solicitud_id = ?", (sid,)).fetchall()))
         r["mensaje"] = "Te enviamos la cotización a tu correo."
+        r["whatsapp_url"] = whatsapp_url(cfg, s["codigo"]) if cfg else None
     else:
         r["mensaje"] = "Un asesor revisa tu solicitud y te responde pronto."
     return r
@@ -216,7 +219,8 @@ def bandeja(estado: Literal["pendientes", "abiertas"] = "pendientes", conn=Depen
     sols = filas(conn.execute(
         "SELECT s.id, s.estado, s.canal, s.urgencia, s.borrador_ia, s.datos_faltantes, s.motivo_bandeja, s.mensaje_cliente,"
         " s.vehiculo_marca, s.vehiculo_linea, s.vehiculo_anio, s.valor_cotizado, s.vigencia_hasta, s.first_message_at,"
-        " s.price_sent_at, s.envio_pendiente, c.nombre AS cliente, c.segmento FROM solicitudes s"
+        " s.price_sent_at, s.envio_pendiente, s.codigo, s.estado_conversacion, v.nombre AS vendedor, c.nombre AS cliente, c.segmento"
+        " FROM solicitudes s LEFT JOIN vendedores v ON v.id = s.vendedor_id"
         f" JOIN clientes c ON c.cliente_id = s.cliente_id WHERE {where} ORDER BY {ORDEN_URGENCIA}, s.first_message_at LIMIT 100"
     ).fetchall())
     for s in sols:
@@ -273,7 +277,7 @@ def confirmar(sid: int, request: Request, datos: Confirmar | None = None, conn=D
             (borrador, total, vigencia, t, t, u["id"], sid))
         seguimiento.programar(conn, cfg, sid)
         auditar(conn, u["id"], "confirmar_precio", "solicitudes", sid, None, {"valor_cotizado": total})
-    envio = seguimiento.datos_respuesta(conn, sid, borrador)
+    envio = seguimiento.datos_respuesta(conn, sid, borrador, cfg=cfg)
     if s["autoriza_seguimiento"]:
         envio["enlace_baja"] = seguimiento.enlace_baja(cfg, sid)
     if not make.enviar(cfg, "respuesta", envio):

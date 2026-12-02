@@ -13,7 +13,7 @@ La API **no envía correos**: hace `POST` al webhook de Make (`MAKE_WEBHOOK_URL`
 
 | `tipo` | Para | Cuándo | Campos |
 |---|---|---|---|
-| `respuesta` | Cliente | Precio automático o confirmado por el asesor | `correo`, `nombre`, `solicitud_id`, `precio_total`, `vigencia_hasta`, `items[] {sku, producto, cantidad, precio_unitario}`, `mensaje` (texto del asesor), `enlace_baja` (si autorizó seguimiento) |
+| `respuesta` | Cliente | Precio automático o confirmado por el asesor | `correo`, `nombre`, `solicitud_id`, `codigo` (COT-XXXXX), `whatsapp_url` (botón «Seguir por WhatsApp», si hay `WHATSAPP_NUMERO`), `precio_total`, `vigencia_hasta`, `items[] {sku, producto, cantidad, precio_unitario}`, `mensaje` (texto del asesor), `enlace_baja` (si autorizó seguimiento) |
 | `recordatorio` | Cliente | Seguimiento 1 y 2 (solo con autorización) | `correo`, `nombre`, `solicitud_id`, `numero`, `version_ab` (A/B), `enlace_baja` |
 | `aviso_asesor` | Personal | Nueva solicitud en la bandeja | `destinatarios[]` (correos del personal activo), `solicitud_id`, `urgencia`, `motivo`, `enlace` (a la bandeja). **Sin datos del cliente.** |
 | `alerta_roas` | Gerencia | ROAS de una campaña de pauta bajo `ROAS_UMBRAL` | `campana`, `nombre`, `roas`, `umbral` (el destinatario se configura en Make) |
@@ -27,3 +27,5 @@ La API **no envía correos**: hace `POST` al webhook de Make (`MAKE_WEBHOOK_URL`
 - **invitacion:** "Hola {{usuario}}, gerencia de Carsystem le creó una cuenta. Fije su contraseña aquí (vence en 24 horas): {{enlace}}"
 - **restablecer_contrasena:** "Recibimos un pedido para cambiar su contraseña. Use este enlace en los próximos {{vence_en_minutos}} minutos: {{enlace}}. Si no fue usted, ignore este correo."
 - **contrasena_cambiada:** "La contraseña de {{usuario}} se cambió. Si no fue usted, avise de inmediato a gerencia."
+
+El agente de WhatsApp usa un **segundo escenario** con su propio webhook de Meta; su contrato está en [make-agente.md](make-agente.md). El correo al vendedor lo devuelve la API en `/api/agente/salida` (no es un `tipo` de este escenario).

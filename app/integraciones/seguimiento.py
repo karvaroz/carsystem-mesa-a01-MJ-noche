@@ -39,9 +39,9 @@ def enlace_baja(cfg, solicitud_id: int) -> str:
     return f"{cfg.app_url}/baja/?token={firmar(cfg, f'baja:{solicitud_id}')}"
 
 
-def datos_respuesta(conn, solicitud_id: int, borrador: str | None = None) -> dict:
+def datos_respuesta(conn, solicitud_id: int, borrador: str | None = None, cfg=None) -> dict:
     s = conn.execute(
-        "SELECT s.id, s.valor_cotizado, s.vigencia_hasta, s.borrador_ia, c.nombre, c.correo FROM solicitudes s"
+        "SELECT s.id, s.codigo, s.valor_cotizado, s.vigencia_hasta, s.borrador_ia, c.nombre, c.correo FROM solicitudes s"
         " JOIN clientes c ON c.cliente_id = s.cliente_id WHERE s.id = ?", (solicitud_id,)).fetchone()
     items = conn.execute(
         "SELECT i.sku, p.producto, i.cantidad, i.precio_unitario FROM solicitud_items i"
@@ -50,6 +50,8 @@ def datos_respuesta(conn, solicitud_id: int, borrador: str | None = None) -> dic
         "solicitud_id": s["id"], "nombre": s["nombre"], "correo": s["correo"], "precio_total": s["valor_cotizado"],
         "vigencia_hasta": s["vigencia_hasta"], "mensaje": borrador or s["borrador_ia"],
         "items": [dict(i) for i in items],
+        # Botón «Seguir por WhatsApp» del correo: lo arma la API (agente de WhatsApp).
+        "codigo": s["codigo"], "whatsapp_url": _whatsapp_url(cfg, s["codigo"]) if cfg else None,
     }
 
 
@@ -76,7 +78,7 @@ def ciclo(cfg) -> dict:
         pendientes = conn.execute(
             "SELECT id FROM solicitudes WHERE estado = 'precio_enviado' AND envio_pendiente = 1").fetchall()
         for p in pendientes:
-            if make.enviar(cfg, "respuesta", datos_respuesta(conn, p["id"])):
+            if make.enviar(cfg, "respuesta", datos_respuesta(conn, p["id"], cfg=cfg)):
                 conn.execute("UPDATE solicitudes SET envio_pendiente = 0 WHERE id = ?", (p["id"],))
                 reintentos += 1
     finally:
@@ -91,3 +93,8 @@ async def bucle(cfg, intervalo_s: int = 20) -> None:
         except Exception:  # el bucle no debe morir por un error puntual; queda en el log
             log.exception("Fallo en el ciclo de seguimiento")
         await asyncio.sleep(intervalo_s)
+
+
+def _whatsapp_url(cfg, codigo):
+    from app.agente.servicio import whatsapp_url  # import tardío: evita un ciclo de importación
+    return whatsapp_url(cfg, codigo)

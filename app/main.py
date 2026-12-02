@@ -11,10 +11,12 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api import auth, catalogo, gerencia, kpi, solicitudes
+from app.agente.servicio import sembrar_vendedores
+from app.api import agente, auth, catalogo, gerencia, kpi, solicitudes
 from app.auth.seguridad import LimitadorIP
 from app.config import Config, cargar_config
 from app.db.cargar import cargar
+from app.db.conexion import conectar
 from app.integraciones import seguimiento
 
 FRONTEND = Path(os.environ.get("CARSYSTEM_FRONTEND", Path(__file__).resolve().parent.parent / "frontend" / "out"))
@@ -29,6 +31,11 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
     @contextlib.asynccontextmanager
     async def ciclo_de_vida(app: FastAPI):
         cargar(cfg)
+        conn = conectar(cfg)
+        try:
+            sembrar_vendedores(conn, cfg)  # vendedores del .env si la tabla está vacía
+        finally:
+            conn.close()
         tarea = None
         if seguimiento_activo:
             tarea = asyncio.create_task(seguimiento.bucle(cfg))
@@ -78,7 +85,7 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
         return JSONResponse({"error": {"codigo": "ERROR_INTERNO", "mensaje": "Ocurrió un error. Intente de nuevo."}},
                             status_code=500)
 
-    for r in (catalogo.router, solicitudes.router, gerencia.router, kpi.router, auth.router):
+    for r in (catalogo.router, solicitudes.router, gerencia.router, kpi.router, auth.router, agente.router, agente.gestion):
         app.include_router(r)
 
     @app.get("/api/salud")
