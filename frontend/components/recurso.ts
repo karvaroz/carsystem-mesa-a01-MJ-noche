@@ -1,0 +1,67 @@
+"use client"
+
+// Carga de datos con estados explícitos: cargando, listo, error, sin permiso.
+// Una sesión vencida (401) lleva a /login/ y vuelve a la página pedida.
+import { usePathname, useRouter } from "next/navigation"
+import { useCallback, useEffect, useState } from "react"
+
+import { useAvisos } from "@/components/avisos"
+import { ApiError } from "@/lib/api"
+
+export type EstadoRecurso<T> =
+  | { estado: "cargando"; datos?: T }
+  | { estado: "listo"; datos: T }
+  | { estado: "error"; mensaje: string; datos?: T }
+  | { estado: "sin_permiso" }
+
+export function mensajeDe(e: unknown): string {
+  if (e instanceof ApiError) return Object.values(e.campos)[0] ?? e.message
+  if (e instanceof TypeError) return "No hay conexión con el servidor. Revise que la aplicación esté encendida."
+  return "Ocurrió un error inesperado."
+}
+
+/** Para acciones (guardar, cerrar…): 401 → login; resto → aviso de error. Devuelve el mensaje. */
+export function useManejarError() {
+  const router = useRouter()
+  const ruta = usePathname()
+  const avisos = useAvisos()
+  return useCallback((e: unknown) => {
+    if (e instanceof ApiError && e.status === 401 && !ruta?.startsWith("/login")) {
+      router.push(`/login/?siguiente=${encodeURIComponent(ruta ?? "/")}`)
+      return ""
+    }
+    const m = e instanceof ApiError && e.status === 403 ? "No tiene permiso para esta acción." : mensajeDe(e)
+    avisos.error(m)
+    return m
+  }, [router, ruta, avisos])
+}
+
+export function useRecurso<T>(cargar: () => Promise<T>) {
+  const router = useRouter()
+  const ruta = usePathname()
+  const [version, setVersion] = useState(0)
+  const [estado, setEstado] = useState<EstadoRecurso<T>>({ estado: "cargando" })
+
+  useEffect(() => {
+    let vigente = true
+    cargar()
+      .then((datos) => { if (vigente) setEstado({ estado: "listo", datos }) })
+      .catch((e) => {
+        if (!vigente) return
+        if (e instanceof ApiError && e.status === 401) {
+          router.push(`/login/?siguiente=${encodeURIComponent(ruta ?? "/")}`)
+          return
+        }
+        if (e instanceof ApiError && e.status === 403) setEstado({ estado: "sin_permiso" })
+        else setEstado((x) => ({ estado: "error", mensaje: mensajeDe(e), datos: "datos" in x ? x.datos : undefined }))
+      })
+    return () => { vigente = false }
+  }, [cargar, version, router, ruta])
+
+  const recargar = useCallback(() => {
+    setEstado((x) => ({ estado: "cargando", datos: "datos" in x ? x.datos : undefined }))
+    setVersion((v) => v + 1)
+  }, [])
+
+  return { ...estado, recargar }
+}

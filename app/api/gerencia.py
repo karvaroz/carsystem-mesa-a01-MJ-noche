@@ -21,8 +21,8 @@ class Estricto(BaseModel):
 @router.get("/existencias")
 def existencias(conn=Depends(obtener_conn), u=Depends(personal)):
     rows = filas(conn.execute(
-        "SELECT p.sku, p.producto, e.ubicacion, COALESCE(s.unidades, 0) AS existencias, e.stock_minimo,"
-        " e.tiempo_reposicion_dias FROM productos p JOIN existencias e ON e.sku = p.sku"
+        "SELECT p.sku, p.producto, p.categoria, p.marca, p.precio_cop, e.ubicacion, COALESCE(s.unidades, 0) AS existencias,"
+        " e.stock_minimo, e.tiempo_reposicion_dias FROM productos p JOIN existencias e ON e.sku = p.sku"
         " LEFT JOIN saldo_actual s ON s.sku = p.sku ORDER BY p.sku").fetchall())
     for r in rows:
         r["reorden"] = r["existencias"] <= r["stock_minimo"]  # NEG-14, BR-05

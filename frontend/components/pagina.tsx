@@ -1,41 +1,37 @@
-"use client"
+import Link from "next/link"
 
-import { useCallback, useState } from "react"
+export type Miga = { texto: string; href?: string }
 
-import { Alert, AlertDescription } from "@/components/ui/alert"
-import { ApiError } from "@/lib/api"
-
-export type Aviso = { texto: string; tipo: "ok" | "error" } | null
-
-export function useAviso() {
-  const [aviso, setAviso] = useState<Aviso>(null)
-  const error = useCallback((e: unknown) => {
-    if (e instanceof ApiError && e.status === 401 && !window.location.pathname.startsWith("/login")) {
-      window.location.href = "/login/"
-      return
-    }
-    const texto =
-      e instanceof ApiError
-        ? Object.values(e.campos)[0] ?? (e.status === 403 ? "No tiene permiso para esta acción." : e.message)
-        : "Ocurrió un error."
-    setAviso({ texto, tipo: "error" })
-  }, [])
-  const ok = useCallback((texto: string) => setAviso({ texto, tipo: "ok" }), [])
-  return { aviso, error, ok, limpiar: () => setAviso(null) }
-}
-
-export function Pagina({ titulo, aviso, children }: { titulo: string; aviso?: Aviso; children: React.ReactNode }) {
+/** Diseño común de página: migas, título, descripción y acciones a la derecha. */
+export function Pagina({ titulo, descripcion, migas, acciones, children, ancho = "normal" }: {
+  titulo: string
+  descripcion?: React.ReactNode
+  migas?: Miga[]
+  acciones?: React.ReactNode
+  children: React.ReactNode
+  ancho?: "normal" | "estrecho"
+}) {
   return (
-    <main className="mx-auto w-full max-w-[1240px] flex-1 px-4 py-6">
-      <h1 className="mb-4 text-2xl font-semibold">{titulo}</h1>
-      <div role="status" aria-live="polite">
-        {aviso && (
-          <Alert variant={aviso.tipo === "error" ? "destructive" : "default"} className="mb-4">
-            <AlertDescription>{aviso.texto}</AlertDescription>
-          </Alert>
-        )}
+    <main id="contenido" className="mx-auto w-full max-w-[1240px] flex-1 px-4 py-5 sm:px-7 sm:py-7">
+      <nav aria-label="Ruta" className="mb-4 text-xs text-[#6d7d8d]">
+        <ol className="flex flex-wrap items-center gap-2">
+          <li><Link href="/" className="hover:text-navy hover:underline">Inicio</Link></li>
+          {(migas ?? [{ texto: titulo }]).map((m) => (
+            <li key={m.texto} className="flex items-center gap-2">
+              <span aria-hidden className="text-[#b2bdc7]">/</span>
+              {m.href ? <Link href={m.href} className="hover:text-navy hover:underline">{m.texto}</Link> : <span aria-current="page">{m.texto}</span>}
+            </li>
+          ))}
+        </ol>
+      </nav>
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-extrabold tracking-tight text-navy sm:text-[28px]">{titulo}</h1>
+          {descripcion && <p className="mt-1 text-sm text-muted-foreground">{descripcion}</p>}
+        </div>
+        {acciones && <div className="flex flex-wrap gap-2.5">{acciones}</div>}
       </div>
-      {children}
+      <div className={ancho === "estrecho" ? "max-w-md" : undefined}>{children}</div>
     </main>
   )
 }

@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import { Geist, Geist_Mono } from "next/font/google"
 
 import "./globals.css"
+import { ProveedorAvisos } from "@/components/avisos"
 import { Encabezado } from "@/components/encabezado"
 import { ProveedorSesion } from "@/components/sesion"
 import { ThemeProvider } from "@/components/theme-provider"
@@ -21,11 +22,14 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body className="flex min-h-svh flex-col bg-muted/40">
         <ThemeProvider forcedTheme="light">
           <ProveedorSesion>
+            <ProveedorAvisos>
             <Encabezado />
             {children}
-            <footer className="py-6 text-center text-xs text-muted-foreground">
-              Carsystem Repuestos · Valle de Aburrá · Lun–vie 7:30–18:00, sáb 7:30–13:00
+            <footer className="mx-auto flex w-full max-w-[1240px] flex-col justify-between gap-2 px-4 py-6 text-[11px] text-[#6d7d8d] sm:flex-row sm:px-7">
+              <span>© Carsystem Repuestos · Valle de Aburrá</span>
+              <span>Atención: Lun–vie 7:30–18:00 · Sáb 7:30–13:00</span>
             </footer>
+            </ProveedorAvisos>
           </ProveedorSesion>
         </ThemeProvider>
       </body>
