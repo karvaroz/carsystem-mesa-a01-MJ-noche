@@ -1,6 +1,7 @@
 # Despliegue desde GitHub Actions sin claves de larga vida (diseño §5.10):
 # OIDC de GitHub + un rol ligado al entorno de GitHub `produccion` del repositorio
-# (un job con `environment:` recibe sub = repo:<repo>:environment:produccion).
+# (un job con `environment:` recibe sub = repo:<repo>:environment:produccion; con sujetos inmutables,
+# <repo> = owner@id/repo@id).
 # El dueño restringe las ramas de despliegue de ese entorno a main.
 
 # thumbprint_list es opcional desde el proveedor AWS 5.81: AWS valida el
@@ -58,6 +59,8 @@ data "aws_iam_policy_document" "despliegue" {
       "ecr:UploadLayerPart",
       "ecr:CompleteLayerUpload",
       "ecr:PutImage",
+      # docker push comprueba el manifiesto recién subido (HEAD); sin esto ECR responde 403 al final del push.
+      "ecr:BatchGetImage",
     ]
     resources = [var.arn_ecr]
   }
