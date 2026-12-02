@@ -70,3 +70,21 @@
 | SEC-09…14 (publicación y gobierno de datos) | SR-13, SR-14, SR-15, ADR-002 |
 
 Se recomienda presentar al jurado **SR-03** (asesor → 403 al cambiar un precio) y **SR-04** (inyección SQL rechazada), porque se demuestran en segundos.
+
+## 5. Publicación en AWS (ADR-006, diseño [2026-12-01-aws-architecture-design.md](../architecture/2026-12-01-aws-architecture-design.md))
+
+Con la publicación en AWS el entorno cambia (ya no es el portátil ni Supabase); los límites de confianza de la sección 1 que se refieren a Supabase quedan sustituidos por los siguientes. Las amenazas TH-xx y los requisitos SR-xx siguen vigentes.
+
+| Límite de confianza | Qué cruza | Control |
+|---|---|---|
+| Internet → CloudFront | Todo el tráfico del navegador y de Make | CloudFront es la **única entrada pública**; HTTPS hacia el visitante; encabezados de seguridad y CSP en la distribución para las páginas de S3 |
+| CloudFront → ALB interno | `/api/*`, sin caché | ALB **interno** como VPC origin (sin IP pública): no se puede saltar CloudFront; el grupo de seguridad del ALB solo admite el origen de CloudFront. El tramo va por HTTP 80 dentro de AWS: riesgo residual aceptado hasta tener dominio y certificado propios |
+| ALB → servidores → RDS | API → PostgreSQL | Servidores y base en subredes privadas; RDS solo acepta el puerto 5432 desde el grupo de seguridad de la aplicación; TLS `verify-full` con el paquete de CA de RDS |
+| SSM Parameter Store | Secretos de la aplicación | `/carsystem/prod/app/*` lo leen los servidores; `/carsystem/prod/admin/*` (clave de `carsystem_owner`) **no** es legible por el rol de las instancias; los valores nunca van a Terraform, GitHub ni la imagen |
+| GitHub Actions → AWS | Despliegue | Rol por **OIDC**, sin claves de larga duración, ligado al entorno `produccion` (ramas restringidas a `main`); el flujo es manual; `terraform apply` no corre en CI |
+| Operación | Administración de servidores | Solo Session Manager (sin SSH ni bastión); las migraciones y el alta de usuarios las ejecuta el dueño |
+| IP del cliente | Límites de peticiones | `CloudFront-Viewer-Address` solo se acepta si la conexión viene de `REDES_PROXY` (subredes del ALB); si no, se usa la IP de la conexión y un cliente no puede falsificarla (TH-09, SR-10) |
+| Límites compartidos | Varios servidores | Los límites de peticiones y de intentos de acceso viven en PostgreSQL (tabla `eventos_limite`), no en memoria de cada proceso; el bloqueo de recordatorios usa un bloqueo de sesión de PostgreSQL (un solo envío) |
+| Make → API | `/api/agente/*` por CloudFront | Segunda entrada pública de la API; exige `X-Agente-Key` (SR-17); tiempo de espera de 60 s hacia el origen |
+
+Amenazas adicionales de esta publicación y su mitigación: exposición del ALB o la base (TH-12, TH-13): no tienen IP pública; secretos filtrados (TH-05): SSM con separación `app`/`admin`; abuso del despliegue: OIDC por entorno, manual y desde `main`; límites evadidos por falsificar la IP (TH-09): ver «IP del cliente».

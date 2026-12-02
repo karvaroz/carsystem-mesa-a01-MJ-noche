@@ -31,3 +31,11 @@ El dueño quiere publicar el MVP solo en AWS, para el jurado hasta el 12/12/2026
 - El despliegue se destruye después de la calificación. La protección contra borrado se controla con una variable de Terraform.
 - Dependencia nueva: Terraform (BSL 1.1); OpenTofu como alternativa abierta.
 - `iniciar.bat` / `iniciar.sh` y `docker-compose.yml` siguen funcionando en local sin cambios.
+
+## Dependencias (GOV-PRIN-005)
+| Herramienta | Versión | Licencia | Motivo |
+|---|---|---|---|
+| Terraform | 1.17.x (`required_version = "~> 1.17"`) | BSL 1.1 | Pedido del dueño; CloudFormation está denegado por la SCP, así que CDK y SAM no sirven. OpenTofu (MPL 2.0) es la alternativa abierta compatible (GOV-PRIN-006) |
+| Proveedor `hashicorp/aws` | `~> 6.74` | MPL 2.0 | Recursos de AWS |
+| tflint | 0.66.0 | MPL 2.0 | Verificación estática en CI |
+| tflint-ruleset-aws | 0.50.0 (`infra/.tflint.hcl`) | MPL 2.0 | Reglas de AWS para tflint |

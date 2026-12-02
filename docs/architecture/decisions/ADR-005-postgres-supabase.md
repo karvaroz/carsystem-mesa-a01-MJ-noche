@@ -1,6 +1,6 @@
 # ADR-005 · Base de datos: PostgreSQL en Supabase, accedida solo por la API
 
-**Estado:** Aprobado por el dueño en la conversación del 2026-12-01 ("Approved, start"); registro de aprobación firmado pendiente del dueño · **Fecha:** 2026-12-01 · **Reemplaza en parte:** ADR-001 (SQLite), ADR-002 (persistencia local) · **Mantiene:** ADR-004 (interfaz exportada servida en el mismo origen)
+**Estado:** Aprobado por el dueño en la conversación del 2026-12-01 ("Approved, start"); registro de aprobación firmado pendiente del dueño · **El proveedor de la base (Supabase) queda reemplazado en parte por RDS según [ADR-006](ADR-006-aws-terraform.md)** · **Fecha:** 2026-12-01 · **Reemplaza en parte:** ADR-001 (SQLite), ADR-002 (persistencia local) · **Mantiene:** ADR-004 (interfaz exportada servida en el mismo origen)
 
 ## Contexto
 El dueño creó un proyecto Supabase desplegado y quiere que la aplicación use esa base en lugar del archivo `carsystem.db`. Eligió que **el backend** se conecte a Supabase (no el navegador), para conservar en un solo lugar la sesión con cookie, el token CSRF, el margen mínimo, la auditoría y los límites de peticiones (R2-05: solo la API abre la base).
