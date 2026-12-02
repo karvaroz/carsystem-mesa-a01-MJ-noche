@@ -41,9 +41,13 @@ Alternativa con Docker: ver [docs/despliegue.md](docs/despliegue.md).
 | `docs/` | Diseño, ADR, modelo de amenazas, despliegue, nota de IA, aportes, evidencias |
 | `scripts/` | Alta de usuarios y respaldo/restauración |
 
+## Integración continua
+Cada pull request y cada push a `main` ejecutan [.github/workflows/ci.yml](.github/workflows/ci.yml): pruebas del backend y arranque real, lint y tipos de la interfaz, verificación de que `frontend/out` corresponde al código (huella en `out/.huella`) e imágenes Docker. **No despliega:** el despliegue a producción siempre es manual y aprobado por la dueña.
+
 ## Desarrollo
 ```
 .venv/bin/python -m pytest -q          # pruebas del backend
 cd frontend && npm ci && npm run build # recompilar la interfaz (actualiza frontend/out)
+# después de cambiar la interfaz: npm run build y subir frontend/out (CI lo verifica)
 python -m scripts.respaldo --probar     # respaldo + prueba de restauración (SEC-07)
 ```

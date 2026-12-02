@@ -6,6 +6,8 @@ const nextConfig: NextConfig = {
   output: "export",
   trailingSlash: true,
   images: { unoptimized: true },
+  // ID de compilación fijo: dos compilaciones del mismo código dan los mismos archivos (CI lo verifica).
+  generateBuildId: async () => "carsystem",
 }
 
 export default nextConfig
