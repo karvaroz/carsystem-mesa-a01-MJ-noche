@@ -173,7 +173,7 @@ Las fotos de `usuarios`, `vendedores` y `clientes` son datos personales: nunca s
 ### 5.8 Secretos y configuración
 - **SSM Parameter Store** (`SecureString`, nivel estándar, sin costo) bajo `/carsystem/prod/*`: `DATABASE_URL`, `SECRET_KEY`, `GEMINI_API_KEY`, `MAKE_WEBHOOK_URL`, `KPI_TOKEN`, `AGENTE_KEY`, `WHATSAPP_NUMERO` y `VENDEDOR_n_NOMBRE` / `VENDEDOR_n_CORREO` (datos personales del equipo). `SECRET_KEY` es obligatoria: sin ella cada proceso genera una clave propia (`app/config.py:66-72`), y los enlaces de baja de los correos ya enviados dejan de valer en cada despliegue o cuando hay más de un servidor.
 - Se descarta Secrets Manager (USD 0,40 por secreto al mes) mientras no se necesite rotación automática.
-- **Los valores de los secretos no van en Terraform:** Terraform crea los parámetros con un valor de marcador e `ignore_changes`, y el dueño carga los reales con la CLI. Así no quedan en el estado de Terraform.
+- **Los valores de los secretos no van en Terraform:** Terraform crea los parámetros con un valor de marcador mediante argumentos de solo escritura (`value_wo` y `value_wo_version`, Terraform ≥ 1.11), y el dueño carga los reales con la CLI. Terraform no lee esos valores al refrescar, así que no quedan en el estado ni en un plan guardado (`ignore_changes` no bastaba: el proveedor leía el valor descifrado y lo guardaba en el estado).
 
 ### 5.9 Observabilidad (CloudWatch)
 - Logs del contenedor en el grupo `/carsystem/prod/api`, retención de 14 días.
