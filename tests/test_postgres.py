@@ -164,19 +164,3 @@ def test_migrar_pasa_dinero_a_bigint_en_tablas_antiguas(cfg):
     tipo = conn.execute("SELECT data_type FROM information_schema.columns WHERE table_schema = ?"
                         " AND table_name = 'solicitudes' AND column_name = 'valor_cotizado'", (cfg.db_schema,)).fetchone()[0]
     assert tipo == "bigint"
-
-
-def test_no_toca_un_esquema_con_otro_modelo(cfg):
-    """Supabase tiene un "carsystem" v3 con otro modelo: la aplicación no debe crear ni alterar tablas encima."""
-    import pytest
-    from psycopg import sql
-
-    from app.db.conexion import crear_esquema
-
-    conn = conectar(cfg)
-    conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(cfg.db_schema)))
-    conn.execute(sql.SQL("CREATE TABLE {}.usuarios (usuario_id bigint PRIMARY KEY, usuario text)").format(sql.Identifier(cfg.db_schema)))
-    with pytest.raises(RuntimeError, match="otro modelo"):
-        crear_esquema(conn, cfg.db_schema)
-    tablas = conn.execute("SELECT count(*) FROM pg_tables WHERE schemaname = ?", (cfg.db_schema,)).fetchone()[0]
-    assert tablas == 1  # nada creado

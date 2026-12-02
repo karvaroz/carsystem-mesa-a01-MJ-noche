@@ -1,6 +1,6 @@
-# ADR-006 · Modelo de datos "carsystem v3" como fuente de verdad y destino AWS
+# ADR-007 · Modelo de datos "carsystem v3" como fuente de verdad
 
-**Estado:** Aprobado por el dueño en la conversación del 2026-12-01 ("Approve all"); registro de aprobación firmado pendiente del dueño. Valores por defecto aplicados: P-1 (a), P-2 sí · **Fecha:** 2026-12-01 · **Reemplaza en parte:** ADR-005 (esquema propio de la aplicación) · **Mantiene:** ADR-005 (la API es la única que abre la base; psycopg 3)
+**Estado:** Aprobado por el dueño en la conversación del 2026-12-01 ("Approve all"); registro de aprobación firmado pendiente del dueño. Valores por defecto aplicados: P-1 (a), P-2 sí. Renumerado de ADR-006 a ADR-007: el número 006 lo usa el ADR de AWS · **Fecha:** 2026-12-01 · **Reemplaza en parte:** ADR-005 (esquema propio de la aplicación) · **Mantiene:** ADR-005 (la API es la única que abre la base; psycopg 3) · **Infraestructura AWS:** ADR-006 (RDS PostgreSQL 17 en us-east-2 con Terraform), no este ADR
 
 ## Contexto
 - El proyecto Supabase (us-west-2) ya tiene un esquema `carsystem` con `meta.version_esquema = '3'`, cargado el 2026-12-02T01:40Z, que **no creó el código del repositorio**. Ninguna sesión de agente lo creó y no hay DDL, cargador ni documento de diseño en el repo (origen: **desconocido**, pregunta P-0).
@@ -15,7 +15,7 @@
   - políticas RLS para un rol `carsystem_api`.
 - El dueño decidió (2026-12-01):
   1. v3 es la fuente de verdad y **se adapta la aplicación**;
-  2. la base se migra a AWS con todo lo que tiene v3.
+  2. la base se migra a AWS con todo lo que tiene v3 (destino definido en ADR-006: RDS PostgreSQL 17).
 - La aplicación en `main` (ccac4dc, con el agente de WhatsApp) usa otro modelo. Su propia "versión 3" es otra cosa: las columnas del agente.
 - Diferencias medidas columna por columna:
   - llaves `*_id` en lugar de `id`;
@@ -53,12 +53,11 @@
    - la API se conecta como `carsystem_api` (con LOGIN y contraseña propia), no como dueño;
    - las políticas RLS de v3 ya lo contemplan;
    - la migración v4 la ejecuta el dueño de las tablas, no la API en cada arranque.
-7. **AWS:** Aurora PostgreSQL (serverless, con pausa automática), compatible con PostgreSQL 17.
-   - Se carga con `pg_restore` del respaldo de v3 y luego v4.
-   - Alternativa: RDS for PostgreSQL (siempre encendida, ~US$15/mes tras los créditos).
-   - Aurora DSQL queda descartada: no admite triggers ni funciones, y v3 depende de ellos.
-   - La creación de la infraestructura es una tarea aparte con su propia aprobación (costo y región).
-8. **Mientras tanto:** la aplicación se niega a crear o migrar tablas sobre un esquema con otro modelo (`verificar_modelo`, en esta rama). Así `main` no puede mezclar modelos en Supabase.
+7. **AWS:** el destino lo fija ADR-006 (RDS PostgreSQL 17, us-east-2, Terraform). Este ADR solo aporta lo que la base necesita allí:
+   - el respaldo de v3 se restaura con `pg_restore` y luego se aplica v4;
+   - hay que crear antes el rol `carsystem_api`;
+   - las políticas RLS de v3 son para ese rol y funcionan igual en RDS. No dependen de Supabase.
+8. **Mientras tanto:** la aplicación se niega a crear o migrar tablas sobre un esquema con otro modelo (guardia de la PR #7, elegida por el dueño). Así `main` no puede mezclar modelos en Supabase.
 
 ## Preguntas para el dueño
 - **P-0:** ¿Quién creó v3 y con qué? Si existe su DDL o su cargador, se reutiliza en lugar del `pg_dump`.
@@ -71,7 +70,7 @@
 
 | ID | Cambio | Verificación |
 |---|---|---|
-| T-V3-01 | `verificar_modelo`: no tocar un esquema con otro modelo | Prueba + intento real sobre copia de v3: 35 tablas intactas |
+| T-V3-01 | Guardia: no tocar un esquema con otro modelo (hecha en la PR #7) | Pruebas de la PR #7 |
 | T-V3-02 | `db/supabase-v3/schema.sql` versionado (estructura); datos solo si el dueño confirma que son ficticios (lo son según el expediente) | Restauración limpia en PG 17 |
 | T-V3-03 | Migración v4 aditiva (tablas y columnas de la app y del agente) | Idempotente: se aplica dos veces sin cambios; RLS y auditoría en tablas nuevas |
 | T-V3-04 | `conexion.py`: conversión de tipos al leer, `SET LOCAL carsystem.usuario_id`, errores de la base → 409/422 | Pruebas unitarias |
@@ -79,6 +78,6 @@
 | T-V3-06 | Pruebas con base plantilla v3+v4; CI igual | CI en verde |
 | T-V3-07 | Rol `carsystem_api` con LOGIN para la API; la migración la corre el dueño | La API no puede hacer DDL; RLS activo |
 | T-V3-08 | Aplicar v4 en Supabase (escritura en la base desplegada) | Autorización explícita del dueño; respaldo previo |
-| T-V3-09 | ADR de infraestructura AWS (Aurora) y migración `pg_restore` | Aprobación aparte (costo) |
+| T-V3-09 | Carga de v3 + v4 en la RDS de ADR-006 | Aprobación aparte, cuando exista la RDS |
 
 Cambios de esquema y de contrato de datos: requieren aprobación explícita (GOV-AUTH-008). No se elimina nada de v3.
