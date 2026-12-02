@@ -98,16 +98,19 @@ resource "aws_cloudwatch_metric_alarm" "ec2_cpu" {
   }
 }
 
+# Vigila los créditos excedentes y no el saldo: un t3 nuevo arranca casi en 0, así que
+# el saldo bajaba del umbral en cada despliegue. En modo unlimited el excedente sostenido
+# es lo que puede generar cobro.
 resource "aws_cloudwatch_metric_alarm" "ec2_creditos" {
   alarm_name          = "carsystem-ec2-creditos-cpu-bajos"
-  alarm_description   = "Saldo de créditos de CPU (t3) por debajo de 20."
+  alarm_description   = "Los servidores (t3) gastaron más de 20 créditos de CPU excedentes."
   namespace           = "AWS/EC2"
-  metric_name         = "CPUCreditBalance"
-  statistic           = "Minimum"
+  metric_name         = "CPUSurplusCreditBalance"
+  statistic           = "Maximum"
   period              = 300
   evaluation_periods  = 1
   threshold           = 20
-  comparison_operator = "LessThanThreshold"
+  comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alertas.arn]
 
