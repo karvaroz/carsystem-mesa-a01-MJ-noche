@@ -24,7 +24,17 @@ if [ -z "$IMAGEN" ] || [ "$IMAGEN" = "pendiente" ]; then
   echo "ERROR: el parámetro ${prefijo_ssm}imagen no tiene una etiqueta de imagen (la escribe el CI)." >&2
   exit 1
 fi
-jq -r --arg p "$PREFIJO" '.[] | select(.[0] != $p + "imagen") | (.[0] | ltrimstr($p)) + "=" + .[1]' \
+# Los secretos indispensables no pueden seguir con el valor provisional.
+for NOMBRE in DATABASE_URL SECRET_KEY; do
+  if jq -e --arg n "$PREFIJO$NOMBRE" '.[] | select(.[0] == $n and .[1] == "pendiente")' <<<"$PARAMETROS" >/dev/null; then
+    echo "ERROR: el parámetro $PREFIJO$NOMBRE sigue en 'pendiente'; la API no arranca sin él." >&2
+    exit 1
+  fi
+done
+
+# Un parámetro en "pendiente" no se escribe: la aplicación usa su valor vacío
+# seguro en lugar de una credencial conocida.
+jq -r --arg p "$PREFIJO" '.[] | select(.[0] != $p + "imagen" and .[1] != "pendiente") | (.[0] | ltrimstr($p)) + "=" + .[1]' \
   <<<"$PARAMETROS" >> "$ARCHIVO_ENV"
 unset PARAMETROS
 
