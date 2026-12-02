@@ -27,7 +27,7 @@ Abra `https://<dominio>.cloudfront.net/login/` con el usuario y la contraseña q
 | IP del cliente | `CloudFront-Viewer-Address` solo se acepta si la conexión viene de `REDES_PROXY` (subredes del ALB) |
 | Límites de peticiones compartidos | Tabla `eventos_limite` en PostgreSQL (migración v5): los límites valen aunque haya 2 servidores |
 | Un solo envío de recordatorios | Bloqueo de sesión de PostgreSQL: solo un proceso envía |
-| Respaldo | RDS con respaldos automáticos de 7 días y `python -m scripts.respaldo --probar` (JSON por tabla; restaura en un esquema temporal y compara conteos) |
+| Respaldo | RDS con respaldos automáticos de 1 día en el plan gratuito de AWS (rechaza 7 con `FreeTierRestrictionError`; con plan pagado ponga `rds_dias_respaldo = 7`) y `python -m scripts.respaldo --probar` (JSON por tabla; restaura en un esquema temporal y compara conteos) |
 | Alarmas y presupuesto | CloudWatch → SNS → correo del dueño; presupuesto de USD 100 con avisos al 50 %, 80 % y 100 % |
 | Tras la calificación | Ver «Retiro»: respaldo, `terraform destroy`, revocar las claves de Gemini y Make (SEC-14) |
 
@@ -179,7 +179,8 @@ Una persona lanza Actions → *Desplegar* → Run workflow sobre `main` con el C
 2. En `infra/prod/terraform.tfvars` ponga `proteccion_borrado = false` y ejecute `terraform apply` (RDS no se borra con la protección activa).
 3. `terraform destroy` (el bucket del frontend y el repositorio de ECR se vacían solos; RDS se elimina sin instantánea final). Si falla con `DependencyViolation` en las subredes o la VPC, es porque las interfaces de red del VPC origin de CloudFront tardan en liberarse: espere unos minutos y vuelva a ejecutar `terraform destroy`.
 4. Revoque las claves de Gemini y de Make y cambie la contraseña de la base en Supabase (SEC-14).
-5. Elimine las variables del repositorio en GitHub (`AWS_ROLE_ARN`, `ECR_URL`, `BUCKET_FRONTEND`, `CLOUDFRONT_ID`, `ASG_NOMBRE`) y, si ya no se usa, el entorno `produccion`.
+5. Borre los parámetros que creó `infra/prod/cargar-secretos.sh` fuera de Terraform: `aws ssm delete-parameter --region us-east-2 --name /carsystem/prod/admin/CARSYSTEM_API_CLAVE`.
+6. Elimine las variables del repositorio en GitHub (`AWS_ROLE_ARN`, `ECR_URL`, `BUCKET_FRONTEND`, `CLOUDFRONT_ID`, `ASG_NOMBRE`) y, si ya no se usa, el entorno `produccion`.
 El bucket del estado de Terraform se conserva a propósito (`prevent_destroy`); su borrado es una decisión aparte del dueño.
 
 ## Ejecución local
