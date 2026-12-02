@@ -12,7 +12,7 @@ import { useRecurso } from "@/components/recurso"
 import { TablaDatos } from "@/components/tabla-datos"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { api, dia, pesos } from "@/lib/api"
+import { mailto, api, dia, pesos } from "@/lib/api"
 import { descargarCsv } from "@/lib/csv"
 import { cn } from "@/lib/utils"
 
@@ -117,7 +117,7 @@ export default function Rfm() {
             <span className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="outline" onClick={() => setVer(x)} aria-label={`Ver compras de ${x.nombre}`}>Ver compras</Button>
               {x.correo
-                ? <a className={buttonVariants({ size: "sm", variant: "outline" })} href={`mailto:${x.correo}?subject=${encodeURIComponent("Carsystem Repuestos")}`}>Escribir</a>
+                ? <a className={buttonVariants({ size: "sm", variant: "outline" })} href={mailto(x.correo, "Carsystem Repuestos")}>Escribir</a>
                 : <span className="text-[11px] text-[#6d7d8d]" title="Ley 1581: solo se contacta a quien aceptó recibir seguimiento y no se dio de baja.">Sin autorización de contacto</span>}
             </span>
           ) },

@@ -1,10 +1,12 @@
 """Hallazgos del recorrido de gerencia (2026-12-02): reglas, auditoría, existencias, resultados, historial y contraseñas."""
+import dataclasses
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import pytest
 
-from app.db.conexion import ahora, conectar
-from app.integraciones import make
+from app.db.conexion import ahora, auditar, conectar, transaccion
+from app.integraciones import make, seguimiento
 from app.reglas import rfm
 from tests.conftest import CONTRASENA, entrar, solicitud
 
@@ -245,3 +247,116 @@ def test_contrasena_propia_con_limite_de_intentos_y_csrf(cliente):
     assert cliente.post("/api/auth/contrasena", json=datos).status_code == 403
     codigos = [cliente.post("/api/auth/contrasena", headers=h, json=datos).status_code for _ in range(6)]
     assert codigos == [422] * 5 + [429]
+
+
+# --- Regresiones de la revisión independiente ------------------------------------------------------------------
+
+def _visibles(cliente, h, desde):
+    return [(e["accion"], e["tabla"]) for e in cliente.get("/api/auditoria", headers=h).json() if e["id"] > desde]
+
+
+def test_auditoria_muestra_contrasena_y_borrador_cambiados_por_fuera(cliente, cfg):
+    sid = en_bandeja(cliente)
+    conn = conectar(cfg)
+    conn.execute("UPDATE solicitudes SET borrador_ia = 'De la IA' WHERE solicitud_id = ?", (sid,))  # la IA, sobre vacío: no se muestra
+    h = entrar(cliente, "gerente1")
+    ultimo = cliente.get("/api/auditoria?detalle=true", headers=h).json()[0]["id"]
+    assert _visibles(cliente, h, 0)[:2] == [("login", "sesiones"), ("INSERT", "solicitudes")]
+    conn.execute("UPDATE usuarios SET hash_contrasena = 'otro' WHERE usuario = 'asesor1'")
+    conn.execute("UPDATE solicitudes SET borrador_ia = 'Cambiado' WHERE solicitud_id = ?", (sid,))
+    assert _visibles(cliente, h, ultimo) == [("UPDATE", "solicitudes"), ("UPDATE", "usuarios")]
+
+
+def test_un_evento_no_esconde_cambios_de_otro_registro(cliente, cfg):
+    h = entrar(cliente, "gerente1")
+    ultimo = cliente.get("/api/auditoria?detalle=true", headers=h).json()[0]["id"]
+    conn = conectar(cfg)
+    with transaccion(conn):
+        conn.execute("UPDATE productos SET precio_cop = 97000 WHERE sku = 'SU-302'")
+        auditar(conn, None, "login", "sesiones", 1)
+    assert sorted(_visibles(cliente, h, ultimo)) == [("UPDATE", "productos"), ("login", "sesiones")]
+
+
+def test_los_accesos_fallidos_no_llenan_la_auditoria(cliente):
+    h = entrar(cliente, "gerente1")
+    ultimo = cliente.get("/api/auditoria?detalle=true", headers=h).json()[0]["id"]
+    for _ in range(2):
+        cliente.post("/api/auth/login", json={"usuario": "asesor1", "contrasena": "equivocada"})
+    entrar(cliente, "asesor1")
+    assert _visibles(cliente, entrar(cliente, "gerente1"), ultimo) == [("login", "sesiones")] * 2
+
+
+@pytest.mark.parametrize("correo", ["ana?bcc=x@example.com", "ana&cc=x@example.com", "ana%40real.co@example.com", "a,b@example.com", "ana@example.com?bcc=x.co"])
+def test_correo_que_alteraria_un_enlace_mailto(cliente, correo):
+    assert cliente.post("/api/solicitudes", json=solicitud(correo=correo)).status_code == 422
+
+
+def test_correos_normales_siguen_valiendo(cliente):
+    for correo in ("ana.perez+taller@example.com.co", "o'neil_1@sub.example.com"):
+        assert cliente.post("/api/solicitudes", json=solicitud(correo=correo)).status_code in (200, 201)
+
+
+def test_contrasena_mas_larga_que_bcrypt(cliente):
+    h = entrar(cliente, "gerente1")
+    for clave in ("a" * 73, "ñ" * 37):
+        r = cliente.post("/api/auth/contrasena", headers=h, json={"actual": CONTRASENA, "nueva": clave})
+        assert r.status_code == 422 and "72" in r.json()["error"]["campos"]["nueva"]
+        assert cliente.post("/api/usuarios", headers=h, json={"usuario": "largo", "rol": "asesor", "contrasena": clave}).status_code == 422
+    assert cliente.post("/api/auth/contrasena", headers=h, json={"actual": CONTRASENA, "nueva": "ñ" * 36}).status_code == 200
+
+
+def test_cambiar_la_contrasena_anula_los_enlaces_enviados(cliente, enviados):
+    h = entrar(cliente, "gerente1")
+    uid = cliente.post("/api/usuarios", headers=h, json={"usuario": "nuevo", "rol": "asesor", "correo": "n@example.com"}).json()["id"]
+    token = enviados[-1][1]["enlace"].split("token=")[1]
+    cliente.post(f"/api/usuarios/{uid}/restablecer", headers=h, json={"modo": "temporal", "contrasena": "una-temporal-larga"})
+    assert cliente.post("/api/auth/restablecer", json={"token": token, "contrasena": "otra-clave-segura"}).status_code == 400
+    cliente.post(f"/api/usuarios/{uid}/restablecer", headers=h, json={"modo": "enlace"})
+    token = enviados[-1][1]["enlace"].split("token=")[1]
+    cliente.post("/api/auth/login", json={"usuario": "nuevo", "contrasena": "una-temporal-larga"})
+    hn = {"X-CSRF-Token": cliente.cookies.get("carsystem_csrf")}
+    assert cliente.post("/api/auth/contrasena", headers=hn, json={"actual": "una-temporal-larga", "nueva": "mi-clave-propia"}).status_code == 200
+    assert cliente.post("/api/auth/restablecer", json={"token": token, "contrasena": "otra-clave-segura"}).status_code == 400
+
+
+def test_confirmar_espera_el_cierre_de_otra_persona(cliente, cfg, enviados):
+    h = entrar(cliente, "asesor1")
+    sid = en_bandeja(cliente)
+    enviados.clear()
+    conn = conectar(cfg)
+    with ThreadPoolExecutor(1) as hilo:
+        with transaccion(conn, inmediata=True):
+            r = hilo.submit(cliente.post, f"/api/solicitudes/{sid}/confirmar", headers=h, json={"borrador": "Sí le sirve."})
+            with pytest.raises(TimeoutError):
+                r.result(timeout=1)  # espera el bloqueo, no confirma sobre un estado viejo
+            conn.execute("UPDATE solicitudes SET estado = 'perdida' WHERE solicitud_id = ?", (sid,))
+        assert r.result(timeout=10).status_code == 409
+    assert enviados == []
+
+
+def test_correo_ya_escrito_a_mano_y_cotizacion_vencida_no_se_reenvian(cliente, cfg, monkeypatch):
+    h = entrar(cliente, "asesor1")
+    salidas = []
+    monkeypatch.setattr(make, "enviar", lambda *a: False)
+    a, b, c = (cliente.post("/api/solicitudes", json=solicitud(correo=f"{n}@example.com")).json()["id"] for n in "abc")
+    assert cliente.post(f"/api/solicitudes/{a}/correo-manual", headers=h).status_code == 200
+    assert cliente.post(f"/api/solicitudes/{a}/correo-manual", headers=h).status_code == 409
+    assert a not in [s["id"] for s in cliente.get("/api/bandeja", headers=h).json()]
+    conectar(cfg).execute("UPDATE solicitudes SET vigencia_hasta = now() - interval '1 minute' WHERE solicitud_id = ?", (b,))
+    monkeypatch.setattr(make, "enviar", lambda _cfg, tipo, d: salidas.append((tipo, d["solicitud_id"])) or True)
+    seguimiento.ciclo(dataclasses.replace(cfg, make_webhook_url="https://example.com/hook"))
+    assert [i for t, i in salidas if t == "respuesta"] == [c]
+
+
+def test_las_cerradas_no_muestran_el_contacto(cliente):
+    h = entrar(cliente, "asesor1")
+    sid = cliente.post("/api/solicitudes", json=solicitud()).json()["id"]
+    cliente.post(f"/api/solicitudes/{sid}/cierre", headers=h, json={"resultado": "ganada"})
+    assert [s["correo"] for s in cliente.get("/api/bandeja?estado=cerradas", headers=h).json() if s["id"] == sid] == [None]
+
+
+def test_datos_imposibles_dan_422(cliente):
+    h = entrar(cliente, "gerente1")
+    regla = {"tipo": "oferta", "sku": "SU-302", "porcentaje": 5, "vigente_hasta": "2099-02-31"}
+    assert cliente.post("/api/reglas-precio", headers=h, json=regla).status_code == 422
+    assert cliente.get("/api/bandeja", headers=h, params={"estado": "cerradas", "q": "a\x00b"}).status_code == 422

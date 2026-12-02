@@ -111,6 +111,12 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
             mensaje = "Los datos no cumplen una regla del negocio."
         return JSONResponse({"error": {"codigo": "CONFLICTO", "mensaje": mensaje}}, status_code=409)
 
+    @app.exception_handler(psycopg.DataError)
+    async def dato_imposible(request: Request, exc: psycopg.DataError):
+        # Valores que pasan la forma pero la base no puede guardar (carácter nulo, número fuera de rango).
+        logging.getLogger("carsystem").warning("Dato rechazado por la base: %s", type(exc).__name__)
+        return JSONResponse({"error": {"codigo": "VALIDACION", "mensaje": "Revise los datos enviados."}}, status_code=422)
+
     @app.exception_handler(Exception)
     async def error_interno(request: Request, exc: Exception):
         logging.getLogger("carsystem").exception("Error no controlado")

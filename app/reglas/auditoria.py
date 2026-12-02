@@ -5,14 +5,23 @@ entrada por acción; detalle=True devuelve todo. Aquí solo se filtra al leer: n
 TECNICAS = "('INSERT', 'UPDATE', 'DELETE')"
 # Campos de trabajo interno: un cambio que solo toca estos no es una acción de nadie.
 CAMPOS_INTERNOS = ["actualizado_en", "actualizado_por", "intentos_fallidos", "bloqueado_hasta", "envio_pendiente",
-                   "urgencia", "borrador_ia", "datos_faltantes", "idempotency_key"]
+                   "urgencia", "borrador_ia", "datos_faltantes", "idempotency_key", "ultima_asignacion"]
 
-# now() es el mismo instante en toda una transacción: las filas de trigger con el creado_en exacto (microsegundos) de un
-# evento de negocio son el detalle de esa misma acción.
+# now() es el mismo instante en toda una transacción: una fila de trigger con el creado_en exacto (microsegundos) de un
+# evento de negocio Y sobre el mismo registro (o su cierre, conteo o usuario) es el detalle de esa acción. Un cambio en
+# otro registro se muestra aunque comparta transacción.
+# usuarios: el trigger quita hash_contrasena, así que una contraseña cambiada por fuera de la aplicación se ve como un
+# UPDATE sin diferencias. Por eso en esa tabla solo se ocultan los intentos fallidos de acceso (el contador sube).
+# borrador_ia: la IA lo escribe una vez, sobre vacío; reemplazar un texto existente sí es un cambio.
 _VISIBLE = f"""(a.accion NOT IN {TECNICAS} OR (
-  NOT EXISTS (SELECT 1 FROM auditoria e WHERE e.creado_en = a.creado_en AND e.accion NOT IN {TECNICAS})
+  NOT EXISTS (SELECT 1 FROM auditoria e WHERE e.creado_en = a.creado_en AND e.accion NOT IN {TECNICAS} AND (
+    (e.registro_id = a.registro_id AND (e.tabla = a.tabla OR (e.tabla = 'sesiones' AND a.tabla = 'usuarios')))
+    OR (e.tabla = 'solicitudes' AND a.tabla = 'cierres' AND a.despues ->> 'solicitud_id' = e.registro_id)
+    OR (e.tabla = 'existencias' AND a.tabla = 'conteos_inventario' AND a.despues ->> 'sku' = e.registro_id)))
   AND (a.accion <> 'UPDATE' OR (
-    EXISTS (SELECT 1 FROM jsonb_each(a.despues) d WHERE d.value IS DISTINCT FROM a.antes -> d.key AND d.key <> ALL(?::text[]))
+    CASE WHEN a.tabla = 'usuarios' THEN NOT COALESCE((a.despues ->> 'intentos_fallidos')::int > (a.antes ->> 'intentos_fallidos')::int, false)
+    ELSE EXISTS (SELECT 1 FROM jsonb_each(a.despues) d WHERE d.value IS DISTINCT FROM a.antes -> d.key
+      AND (d.key <> ALL(?::text[]) OR (d.key = 'borrador_ia' AND a.antes ->> 'borrador_ia' IS NOT NULL))) END
     AND NOT EXISTS (SELECT 1 FROM auditoria n WHERE n.creado_en = a.creado_en AND n.accion = 'INSERT'
                     AND n.tabla = a.tabla AND n.registro_id = a.registro_id)))))"""
 

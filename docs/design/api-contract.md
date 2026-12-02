@@ -89,15 +89,19 @@ Sin cambios de esquema (sigue en v5). Rutas nuevas:
 | `GET /api/existencias/{sku}/movimientos` | asesor, gerencia | Últimos 50 movimientos |
 | `POST /api/existencias/{sku}/movimientos` | **gerencia** | `{tipo: entrada\|conteo, cantidad, nota}`; la nota es obligatoria y queda en la auditoría |
 | `GET /api/solicitudes/{id}/precio` | asesor, gerencia | El precio que saldría al confirmar; no guarda nada |
-| `POST /api/auth/contrasena` | asesor, gerencia | `{actual, nueva}`; 5 intentos por 10 min, cierra las demás sesiones |
+| `POST /api/solicitudes/{id}/correo-manual` | asesor, gerencia | El asesor ya le escribió al cliente: la cotización deja de estar pendiente y el sistema no la reenvía |
+| `POST /api/auth/contrasena` | asesor, gerencia | `{actual, nueva}`; 5 intentos por 10 min, cierra las demás sesiones y anula los enlaces sin usar |
 
 Rutas que cambian:
 
 | Ruta | Cambio |
 |---|---|
 | `POST /api/solicitudes` | Agrega `correo_enviado`; el mensaje solo dice que el correo salió si salió |
-| `GET /api/bandeja` | Agrega `estado=cerradas` con `q` y `resultado`; las filas incluyen el `correo` del cliente y `borrador_editado` |
+| `GET /api/bandeja` | Agrega `estado=cerradas` con `q` y `resultado`; las filas incluyen `borrador_editado` y, solo en las abiertas, el `correo` del cliente |
 | `POST /api/solicitudes/{id}/confirmar` | Acepta `total_esperado`: 409 si el precio cambió desde que el asesor lo vio. Devuelve `correo_enviado` |
 | `POST/PUT /api/reglas-precio` | 422 si el SKU no existe, falta el segmento o una oferta activa no tiene `vigente_hasta` |
 | `GET /api/rfm` | La recencia se cuenta hasta hoy (Bogotá). `correo` solo si el cliente autorizó seguimiento y no se dio de baja (Ley 1581) |
-| `GET /api/auditoria` | Filtros `accion`, `usuario`, `dia_desde`, `dia_hasta`. Por defecto, una fila por acción; `detalle=true` devuelve todas las filas |
+| `GET /api/auditoria` | Filtros `accion`, `usuario`, `dia_desde`, `dia_hasta`. Por defecto, una fila por acción; `detalle=true` devuelve todas las filas. Un cambio hecho fuera de la aplicación siempre se muestra, también el de una contraseña |
+| Contraseñas nuevas | Máximo 72 bytes (límite de bcrypt): más largas dan 422 en vez de 500 |
+| `correo` en `POST /api/solicitudes` | Ya no acepta separadores de URL ni de destinatarios (`? & % , ;`…) |
+| Reenvío automático y recordatorios | Una cotización vencida no se envía sola |

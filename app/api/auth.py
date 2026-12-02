@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth import restablecer
-from app.auth.seguridad import (COOKIE_CSRF, COOKIE_SESION, cerrar_otras_sesiones, cerrar_sesion, hash_contrasena, iniciar_sesion,
+from app.auth.seguridad import (COOKIE_CSRF, COOKIE_SESION, ContrasenaNueva, cerrar_otras_sesiones, cerrar_sesion, hash_contrasena, iniciar_sesion,
                                 ip_cliente, usuario_actual, verificar_contrasena)
 from app.db.conexion import auditar, transaccion
 from app.deps import obtener_cfg, obtener_conn
@@ -50,7 +50,7 @@ def yo(u=Depends(usuario_actual)):
 class CambioContrasena(BaseModel):
     model_config = ConfigDict(extra="forbid")
     actual: str = Field(min_length=1, max_length=128)
-    nueva: str = Field(min_length=10, max_length=128)
+    nueva: ContrasenaNueva
 
 
 @router.post("/contrasena")
@@ -66,6 +66,7 @@ def cambiar_contrasena(datos: CambioContrasena, request: Request, conn=Depends(o
         if not verificar_contrasena(datos.actual, fila["hash_contrasena"]):
             raise HTTPException(422, "La contraseña actual no es correcta.")
         conn.execute("UPDATE usuarios SET hash_contrasena = ? WHERE usuario_id = ?", (hash_contrasena(datos.nueva), u["id"]))
+        restablecer.anular_enlaces(conn, u["id"])
         cerrar_otras_sesiones(conn, u["id"], request.cookies.get(COOKIE_SESION, ""))
         auditar(conn, u["id"], "cambiar_contrasena", "usuarios", u["id"])
     if fila["correo"]:
@@ -101,7 +102,7 @@ def olvide(datos: Olvido, request: Request, conn=Depends(obtener_conn), cfg=Depe
 class NuevaContrasena(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: str = Field(min_length=20, max_length=200)
-    contrasena: str = Field(min_length=10, max_length=128)
+    contrasena: ContrasenaNueva
 
 
 @router.post("/restablecer")

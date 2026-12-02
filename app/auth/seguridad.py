@@ -4,9 +4,11 @@ import hmac
 import ipaddress
 import secrets
 from datetime import datetime, timedelta, timezone
+from typing import Annotated
 
 import bcrypt
 from fastapi import Depends, HTTPException, Request
+from pydantic import AfterValidator, Field
 
 from app.db.conexion import ahora, auditar, conectar, transaccion
 from app.deps import obtener_conn
@@ -43,6 +45,16 @@ def _parse(iso: str) -> datetime:
     return datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
+def _cabe_en_bcrypt(contrasena: str) -> str:
+    if len(contrasena.encode("utf-8")) > 72:
+        raise ValueError("La contraseña es muy larga: use máximo 72 caracteres (menos si lleva tildes o eñes).")
+    return contrasena
+
+
+# Contraseña nueva en cualquier endpoint: bcrypt solo admite 72 bytes.
+ContrasenaNueva = Annotated[str, Field(min_length=MIN_LONGITUD_CONTRASENA, max_length=128), AfterValidator(_cabe_en_bcrypt)]
+
+
 def hash_contrasena(contrasena: str) -> str:
     if len(contrasena) < MIN_LONGITUD_CONTRASENA:
         raise ValueError(f"La contraseña debe tener al menos {MIN_LONGITUD_CONTRASENA} caracteres.")
@@ -76,20 +88,22 @@ def iniciar_sesion(conn, cfg, usuario: str, contrasena: str) -> tuple[str, str] 
     if not verificar_contrasena(contrasena, u["hash_contrasena"]):
         intentos = u["intentos_fallidos"] + 1
         bloqueo = _iso(ahora_dt + timedelta(minutes=cfg.bloqueo_minutos)) if intentos >= cfg.intentos_login else None
-        conn.execute(
-            "UPDATE usuarios SET intentos_fallidos = ?, bloqueado_hasta = ? WHERE usuario_id = ?",
-            (0 if bloqueo else intentos, bloqueo, u["id"]),
-        )
-        if bloqueo:
-            auditar(conn, u["id"], "bloqueo_login", "usuarios", u["id"])
+        with transaccion(conn):  # fila y evento en la misma transacción: la auditoría los muestra como una sola acción
+            conn.execute(
+                "UPDATE usuarios SET intentos_fallidos = ?, bloqueado_hasta = ? WHERE usuario_id = ?",
+                (0 if bloqueo else intentos, bloqueo, u["id"]),
+            )
+            if bloqueo:
+                auditar(conn, u["id"], "bloqueo_login", "usuarios", u["id"])
         return None
-    conn.execute("UPDATE usuarios SET intentos_fallidos = 0, bloqueado_hasta = NULL WHERE usuario_id = ?", (u["id"],))
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
-    conn.execute(
-        "INSERT INTO sesiones (token_hash, usuario_id, csrf, creada_en, expira_en) VALUES (?, ?, ?, ?, ?)",
-        (_hash_token(token), u["id"], csrf, ahora(), _iso(ahora_dt + timedelta(hours=cfg.sesion_horas))),
-    )
-    auditar(conn, u["id"], "login", "sesiones", u["id"])
+    with transaccion(conn):
+        conn.execute("UPDATE usuarios SET intentos_fallidos = 0, bloqueado_hasta = NULL WHERE usuario_id = ?", (u["id"],))
+        conn.execute(
+            "INSERT INTO sesiones (token_hash, usuario_id, csrf, creada_en, expira_en) VALUES (?, ?, ?, ?, ?)",
+            (_hash_token(token), u["id"], csrf, ahora(), _iso(ahora_dt + timedelta(hours=cfg.sesion_horas))),
+        )
+        auditar(conn, u["id"], "login", "sesiones", u["id"])
     return token, csrf
 
 

@@ -20,7 +20,8 @@ const ACCIONES: Record<string, string> = {
   cambiar_precio: "Cambió un precio", crear_regla: "Creó una regla de precio", editar_regla: "Editó una regla de precio",
   entrada_stock: "Registró una entrada de mercancía", conteo_stock: "Registró un conteo físico",
   editar_borrador: "Editó una respuesta", confirmar_precio: "Confirmó un precio", cierre_ganada: "Cerró una venta", cierre_perdida: "Cerró como perdida",
-  baja_seguimiento: "Cliente se dio de baja",
+  correo_manual: "Escribió al cliente por su cuenta", baja_seguimiento: "Cliente se dio de baja",
+  compra_whatsapp: "Compra confirmada por WhatsApp", reasignar_vendedor: "Reasignó el vendedor", cambiar_vendedor: "Cambió un vendedor",
   crear_usuario: "Creó un usuario", crear_usuario_consola: "Creó un usuario (consola)", cambiar_usuario: "Cambió un usuario",
 }
 /** Filas que registró la base sin una acción de la aplicación: cargas, llegada de solicitudes o cambios hechos por fuera. */
@@ -36,6 +37,7 @@ const CAMPOS: Record<string, string> = {
   ubicacion: "Ubicación", stock_minimo: "Mínimo", costo_promedio_cop: "Costo promedio", tiempo_reposicion_dias: "Reposición (días)", canal: "Canal", codigo: "Código",
   mensaje_cliente: "Mensaje", motivo_bandeja: "Por qué fue a la bandeja", vehiculo_marca: "Marca del vehículo", vehiculo_linea: "Línea", vehiculo_anio: "Año",
   resultado: "Resultado", stock_fisico: "Contado", stock_registrado: "Registrado", diferencia: "Diferencia", fecha_conteo: "Fecha del conteo", especificacion: "Especificación",
+  vendedor: "Vendedor", vendedor_id: "Vendedor n.º",
   garantia_meses: "Garantía (meses)", compatibilidad_texto: "Compatibilidad", referencia_fabricante: "Ref. del fabricante",
 }
 const VALORES: Record<string, string> = { en_bandeja: "en bandeja", precio_enviado: "con precio", margen_minimo: "margen mínimo" }
@@ -61,6 +63,9 @@ function Cambios({ f, detalle }: { f: Fila; detalle: boolean }) {
   const d = f.despues ? (JSON.parse(f.despues) as Record<string, unknown>) : {}
   const claves = Object.keys(f.accion === "DELETE" && a ? a : d).filter((k) =>
     (detalle || k in CAMPOS) && (a && f.accion !== "DELETE" ? valor(k, a[k]) !== valor(k, d[k]) : valor(k, (a ?? d)[k]) !== "—"))
+  // La base no guarda contraseñas en la auditoría: un cambio por fuera de la aplicación llega sin diferencias visibles.
+  if (!claves.length && f.tabla === "usuarios" && f.accion === "UPDATE" && JSON.stringify(a) === JSON.stringify(d))
+    return <span className="font-semibold text-[#8a5d00]">Sin diferencias visibles: pudo ser un acceso antiguo o una contraseña cambiada fuera de la aplicación.</span>
   if (!claves.length) return <span className="text-[#6d7d8d]">—</span>
   return (
     <ul className="grid gap-0.5 text-xs break-words">

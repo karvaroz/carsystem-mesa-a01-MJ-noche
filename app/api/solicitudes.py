@@ -16,7 +16,8 @@ from app.reglas import campanas
 from app.reglas.precio import TOTAL_MAXIMO, TotalFueraDeRango, cotizar
 
 router = APIRouter(prefix="/api", tags=["solicitudes"])
-CORREO = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+# Sin separadores de URL ni de listas de destinatarios: el personal le escribe desde un enlace mailto:.
+CORREO = re.compile(r"^[^@\s?&%#,;:<>()\"\\]{1,64}@[^@\s?&%#,;:<>()\"\\]+\.[^@\s?&%#,;:<>()\"\\]{2,}$")
 SKU = r"^[A-Z]{2}-\d{3}$"
 MOTIVOS = ("Precio", "Compró a competidor", "Respuesta tardía", "Sin seguimiento", "Sin disponibilidad")
 ORIGENES = ("Cliente recurrente", "Publicación Instagram", "Pauta Instagram", "Publicación Facebook",
@@ -256,7 +257,9 @@ def bandeja(estado: Literal["pendientes", "abiertas", "cerradas"] = "pendientes"
         "SELECT s.solicitud_id AS id, s.estado, s.canal, s.urgencia, s.borrador_ia, s.datos_faltantes, s.motivo_bandeja, s.mensaje_cliente,"
         " s.vehiculo_marca, s.vehiculo_linea, s.vehiculo_anio, s.valor_cotizado, s.vigencia_hasta, s.first_message_at,"
         " s.price_sent_at, s.envio_pendiente, s.codigo, COALESCE(w.estado, 'sin_whatsapp') AS estado_conversacion,"
-        " v.nombre AS vendedor, c.nombre AS cliente, c.segmento, c.correo,"
+        " v.nombre AS vendedor, c.nombre AS cliente, c.segmento,"
+        # El contacto solo hace falta mientras la solicitud está abierta (SR-18).
+        " CASE WHEN s.estado NOT IN ('ganada', 'perdida') THEN c.correo END AS correo,"
         # El borrador es de la IA solo si nadie del equipo lo ha guardado.
         " EXISTS (SELECT 1 FROM auditoria a WHERE a.accion = 'editar_borrador' AND a.tabla = 'solicitudes'"
         " AND a.registro_id = s.solicitud_id::text) AS borrador_editado,"
@@ -290,10 +293,10 @@ class Borrador(Estricto):
 
 @router.patch("/solicitudes/{sid}/borrador")
 def editar_borrador(sid: int, datos: Borrador, conn=Depends(obtener_conn), u=Depends(personal)):
-    s = _solicitud(conn, sid)
-    if s["estado"] != "en_bandeja":
-        raise HTTPException(409, "Solo se edita el borrador de solicitudes en bandeja.")
-    with transaccion(conn, usuario_id=u["id"]):
+    with transaccion(conn, inmediata=True, usuario_id=u["id"]):
+        s = _solicitud(conn, sid)
+        if s["estado"] != "en_bandeja":
+            raise HTTPException(409, "Solo se edita el borrador de solicitudes en bandeja.")
         conn.execute("UPDATE solicitudes SET borrador_ia = ?, actualizado_en = ?, actualizado_por = ? WHERE solicitud_id = ?",
                      (datos.borrador, ahora(), u["id"], sid))
         auditar(conn, u["id"], "editar_borrador", "solicitudes", sid, {"borrador": s["borrador_ia"]}, {"borrador": datos.borrador})
@@ -323,13 +326,14 @@ class Confirmar(Estricto):
 @router.post("/solicitudes/{sid}/confirmar")
 def confirmar(sid: int, request: Request, datos: Confirmar | None = None, conn=Depends(obtener_conn),
               cfg=Depends(obtener_cfg), u=Depends(personal)):
-    s = _solicitud(conn, sid)
-    if s["estado"] != "en_bandeja":
-        raise HTTPException(409, "La solicitud no está en la bandeja.")
-    borrador = (datos.borrador if datos and datos.borrador else s["borrador_ia"] or "").strip()
-    if not borrador:
-        raise HTTPException(422, "Escriba la respuesta para el cliente antes de confirmar.")
-    with transaccion(conn, usuario_id=u["id"]):
+    # El estado se lee con el mismo bloqueo del cierre: ni dos confirmaciones ni confirmar lo que otra persona acaba de cerrar.
+    with transaccion(conn, inmediata=True, usuario_id=u["id"]):
+        s = _solicitud(conn, sid)
+        if s["estado"] != "en_bandeja":
+            raise HTTPException(409, "La solicitud no está en la bandeja.")
+        borrador = (datos.borrador if datos and datos.borrador else s["borrador_ia"] or "").strip()
+        if not borrador:
+            raise HTTPException(422, "Escriba la respuesta para el cliente antes de confirmar.")
         total, vigencia = _aplicar_precio(conn, cfg, sid, s["segmento"])
         if datos and datos.total_esperado is not None and datos.total_esperado != total:
             raise HTTPException(409, "El precio cambió mientras lo revisaba. Vuelva a revisarlo antes de enviarlo.")
@@ -347,6 +351,19 @@ def confirmar(sid: int, request: Request, datos: Confirmar | None = None, conn=D
     if not enviado:
         conn.execute("UPDATE solicitudes SET envio_pendiente = true WHERE solicitud_id = ?", (sid,))
     return {"precio_total": total, "vigencia_hasta": vigencia, "correo_enviado": bool(enviado)}
+
+
+@router.post("/solicitudes/{sid}/correo-manual")
+def correo_manual(sid: int, conn=Depends(obtener_conn), u=Depends(personal)):
+    """El asesor ya le escribió al cliente: el sistema no debe volver a enviarle la misma cotización."""
+    with transaccion(conn, inmediata=True, usuario_id=u["id"]):
+        s = _solicitud(conn, sid)
+        if s["estado"] != "precio_enviado" or not s["envio_pendiente"]:
+            raise HTTPException(409, "Esta solicitud no tiene un correo pendiente.")
+        conn.execute("UPDATE solicitudes SET envio_pendiente = false, actualizado_en = ?, actualizado_por = ? WHERE solicitud_id = ?",
+                     (ahora(), u["id"], sid))
+        auditar(conn, u["id"], "correo_manual", "solicitudes", sid)
+    return {"ok": True}
 
 
 class Cierre(Estricto):

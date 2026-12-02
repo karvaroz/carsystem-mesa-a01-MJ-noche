@@ -99,3 +99,9 @@ export type SolicitudBandeja = {
   cerrada_por: string | null
   items: ItemSolicitud[]
 }
+
+/** Enlace de correo. La dirección también se codifica: la escribió el cliente y no debe agregar destinatarios ni texto. */
+export function mailto(correo: string, asunto: string, cuerpo = "") {
+  const para = correo.split("@").map(encodeURIComponent).join("@")
+  return `mailto:${para}?subject=${encodeURIComponent(asunto)}${cuerpo && `&body=${encodeURIComponent(cuerpo)}`}`
+}

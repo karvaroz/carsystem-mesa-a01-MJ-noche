@@ -46,7 +46,7 @@ export function Historial() {
       {r.estado === "listo" && filas.length === 0 && <EstadoVacio titulo={q || resultado ? "Nada coincide con la búsqueda" : "Aún no hay solicitudes cerradas"} />}
       {filas.length > 0 && (
         <TablaDatos titulo="Solicitudes cerradas" filas={filas} clave={(s) => s.id} columnas={[
-          { titulo: "Solicitud", anchoMovil: true, celda: (s) => <span><strong className="block text-navy">#{s.id} · {s.cliente}</strong><span className="text-[11px] text-[#6d7d8d]">{s.segmento} · {s.canal}{s.correo && ` · ${s.correo}`}</span></span> },
+          { titulo: "Solicitud", anchoMovil: true, celda: (s) => <span><strong className="block text-navy">#{s.id} · {s.cliente}</strong><span className="text-[11px] text-[#6d7d8d]">{s.segmento} · {s.canal}</span></span> },
           { titulo: "Repuestos", anchoMovil: true, celda: (s) => s.items.map((i) => `${i.sku} ${i.producto} × ${i.cantidad}`).join(", ") },
           { titulo: "Resultado", celda: (s) => s.estado === "ganada" ? <Insignia tono="ok">Ganada</Insignia> : <Insignia tono="peligro">Perdida</Insignia> },
           { titulo: "Valor o motivo", celda: (s) => s.estado === "ganada" ? <b className="tabular-nums">{pesos(s.valor_venta)}</b> : <span>{s.motivo_perdida}{s.valor_cotizado != null && <span className="block text-[11px] text-[#6d7d8d]">Cotizada en {pesos(s.valor_cotizado)}</span>}</span> },

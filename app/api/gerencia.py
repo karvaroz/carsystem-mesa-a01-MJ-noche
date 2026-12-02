@@ -3,10 +3,10 @@ from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.auth import restablecer
-from app.auth.seguridad import hash_contrasena, requiere_rol
+from app.auth.seguridad import ContrasenaNueva, hash_contrasena, requiere_rol
 from app.db.conexion import ahora, auditar, filas, transaccion
 from app.deps import obtener_cfg, obtener_conn
 from app.integraciones import make
@@ -52,6 +52,16 @@ class Regla(Estricto):
     vigente_desde: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     vigente_hasta: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     activo: bool = True
+
+    @field_validator("vigente_desde", "vigente_hasta")
+    @classmethod
+    def _dia_real(cls, v: str | None) -> str | None:
+        if v:
+            try:
+                date.fromisoformat(v)
+            except ValueError:
+                raise ValueError("Esa fecha no existe.") from None
+        return v
 
 
 def _regla_valida(conn, datos) -> None:
@@ -140,19 +150,19 @@ class UsuarioIn(Estricto):
     rol: Literal["asesor", "gerencia"]
     correo: str | None = Field(None, max_length=120, pattern=CORREO)
     # Sin contraseña y con correo: se envía una invitación para que el usuario la fije (24 h).
-    contrasena: str | None = Field(None, min_length=10, max_length=128)
+    contrasena: ContrasenaNueva | None = None
 
 
 class UsuarioCambio(Estricto):
     rol: Literal["asesor", "gerencia"] | None = None
     activo: bool | None = None
     correo: str | None = Field(None, max_length=120, pattern=CORREO)
-    contrasena: str | None = Field(None, min_length=10, max_length=128)
+    contrasena: ContrasenaNueva | None = None
 
 
 class Restablecer(Estricto):
     modo: Literal["enlace", "temporal"]
-    contrasena: str | None = Field(None, min_length=10, max_length=128)
+    contrasena: ContrasenaNueva | None = None
 
 
 def _correo_libre(conn, correo: str | None, excepto: int | None = None) -> None:
@@ -222,6 +232,8 @@ def cambiar_usuario(uid: int, datos: UsuarioCambio, conn=Depends(obtener_conn), 
             conn.execute(f"UPDATE usuarios SET {sets} WHERE usuario_id = ?", (*cambios.values(), uid))
             if ("activo" in cambios and not cambios["activo"]) or "hash_contrasena" in cambios:
                 conn.execute("DELETE FROM sesiones WHERE usuario_id = ?", (uid,))
+            if "hash_contrasena" in cambios:
+                restablecer.anular_enlaces(conn, uid)
             auditar(conn, u["id"], "cambiar_usuario", "usuarios", uid, dict(antes),
                     {k: v for k, v in cambios.items() if k != "hash_contrasena"} | ({"contrasena": "cambiada"} if datos.contrasena else {}))
     return {"id": uid}
@@ -245,6 +257,7 @@ def restablecer_usuario(uid: int, datos: Restablecer, conn=Depends(obtener_conn)
                 raise HTTPException(422, "Escriba la contraseña temporal (mínimo 10 caracteres).")
             conn.execute("UPDATE usuarios SET hash_contrasena = ?, intentos_fallidos = 0, bloqueado_hasta = NULL WHERE usuario_id = ?",
                          (hash_contrasena(datos.contrasena), uid))
+            restablecer.anular_enlaces(conn, uid)
             auditar(conn, u["id"], "contrasena_temporal", "usuarios", uid, None, {"contrasena": "cambiada"})
             envio = ("contrasena_cambiada", {"correo": objetivo["correo"], "usuario": objetivo["usuario"]}) if objetivo["correo"] else None
         conn.execute("DELETE FROM sesiones WHERE usuario_id = ?", (uid,))

@@ -19,7 +19,7 @@ import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
-import { api, fecha, pesos, type SolicitudBandeja } from "@/lib/api"
+import { mailto, api, fecha, pesos, type SolicitudBandeja } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 const MOTIVOS = ["Precio", "Compró a competidor", "Respuesta tardía", "Sin seguimiento", "Sin disponibilidad"]
@@ -101,7 +101,7 @@ export default function Bandeja() {
   /** Correo listo para enviar desde el programa del asesor, para cuando el envío automático no sale. */
   const enlaceCorreo = (s: SolicitudBandeja) => {
     const precio = s.valor_cotizado != null ? `\n\nTotal: ${pesos(s.valor_cotizado)} (IVA incluido), válido hasta ${fecha(s.vigencia_hasta)}` : ""
-    return `mailto:${s.correo}?subject=${encodeURIComponent(`Carsystem Repuestos: su solicitud #${s.id}`)}&body=${encodeURIComponent((borrador(s) || `Hola, ${s.cliente}.`) + precio)}`
+    return mailto(s.correo ?? "", `Carsystem Repuestos: su solicitud #${s.id}`, (borrador(s) || `Hola, ${s.cliente}.`) + precio)
   }
 
   async function cerrar() {
@@ -233,7 +233,11 @@ export default function Bandeja() {
                         <Button variant="ghost" className="sm:ml-auto" onClick={() => setCierre({ s, resultado: "perdida", motivo: "", sku: "", cantidad: "1" })}>Cerrar como perdida</Button>
                       </>
                     ) : (
-                      <Button variant="acento" onClick={() => setCierre({ s, resultado: "ganada", motivo: "", sku: "", cantidad: "1" })}>Cerrar solicitud</Button>
+                      <>
+                        <Button variant="acento" onClick={() => setCierre({ s, resultado: "ganada", motivo: "", sku: "", cantidad: "1" })}>Cerrar solicitud</Button>
+                        {!!s.envio_pendiente && <Button variant="outline" disabled={ocupado === s.id} title="El sistema no volverá a enviarle esta cotización"
+                          onClick={() => accion(s.id, async () => { await api("POST", `/api/solicitudes/${s.id}/correo-manual`); avisos.exito(`#${s.id}: queda como respondida.`) })}>Ya le escribí</Button>}
+                      </>
                     )}
                   </footer>
                 </article>
