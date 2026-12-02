@@ -3,10 +3,13 @@
 import { useCallback, useEffect, useState } from "react"
 
 import { CargandoTarjetas, EstadoError, EstadoVacio } from "@/components/estados"
+import { DialogoFotos } from "@/components/fotos"
 import { Insignia } from "@/components/insignia"
 import { BarraHerramientas, claseCampo } from "@/components/kpi"
 import { useRecurso } from "@/components/recurso"
+import { useSesion } from "@/components/sesion"
 import { TablaDatos } from "@/components/tabla-datos"
+import { Button } from "@/components/ui/button"
 import { api, fecha, pesos, type SolicitudBandeja } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
@@ -17,6 +20,8 @@ export function Historial() {
   const [texto, setTexto] = useState("")
   const [q, setQ] = useState("")
   const [resultado, setResultado] = useState("")
+  const [conFotos, setConFotos] = useState<number | null>(null)
+  const { usuario } = useSesion()
   useEffect(() => {
     const t = setTimeout(() => setQ(texto.trim()), 350)
     return () => clearTimeout(t)
@@ -51,8 +56,14 @@ export function Historial() {
           { titulo: "Resultado", celda: (s) => s.estado === "ganada" ? <Insignia tono="ok">Ganada</Insignia> : <Insignia tono="peligro">Perdida</Insignia> },
           { titulo: "Valor o motivo", celda: (s) => s.estado === "ganada" ? <b className="tabular-nums">{pesos(s.valor_venta)}</b> : <span>{s.motivo_perdida}{s.valor_cotizado != null && <span className="block text-[11px] text-[#6d7d8d]">Cotizada en {pesos(s.valor_cotizado)}</span>}</span> },
           { titulo: "Cierre", celda: (s) => <span>{fecha(s.cerrada_en)}<span className="block text-[11px] text-[#6d7d8d]">{s.cerrada_por}</span></span> },
+          // Para atender a un cliente que pide borrar sus fotos después del cierre.
+          ...(usuario?.rol === "gerencia" ? [{ titulo: "Fotos", sinEtiquetaMovil: true, celda: (s: SolicitudBandeja) => (
+            <Button size="sm" variant="outline" aria-label={`Ver fotos de la solicitud #${s.id}`} onClick={() => setConFotos(s.id)}>Ver fotos</Button>
+          ) }] : []),
         ]} />
       )}
+      {conFotos !== null && <DialogoFotos entidad="solicitudes" entidadId={String(conFotos)} nombre={`Solicitud #${conFotos}`} titulo={`Fotos de la solicitud #${conFotos}`}
+        descripcion="La solicitud está cerrada: puede ver o eliminar sus fotos, no agregar." puedeSubir={false} cerrar={() => setConFotos(null)} />}
     </>
   )
 }

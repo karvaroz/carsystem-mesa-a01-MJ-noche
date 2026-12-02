@@ -7,7 +7,7 @@ import { useAvisos } from "@/components/avisos"
 import { BotonGuia } from "@/components/boton-guia"
 import { useConfirmar } from "@/components/confirmar"
 import { CargandoTabla, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
-import { DialogoFotosProducto } from "@/components/fotos"
+import { DialogoFotos } from "@/components/fotos"
 import { Insignia } from "@/components/insignia"
 import { BarraHerramientas, claseCampo } from "@/components/kpi"
 import { Pagina } from "@/components/pagina"
@@ -241,7 +241,8 @@ export default function Precios() {
         </form>
       </section>
       {dialogo}
-      {conFotos && <DialogoFotosProducto sku={conFotos.sku} producto={conFotos.producto} cerrar={() => setConFotos(null)} />}
+      {conFotos && <DialogoFotos entidad="productos" entidadId={conFotos.sku} nombre={conFotos.producto} titulo={`Fotos de ${conFotos.sku}`}
+        descripcion={`${conFotos.producto}. Los clientes las ven en el catálogo; la primera es la portada.`} cerrar={() => setConFotos(null)} />}
     </Pagina>
   )
 }

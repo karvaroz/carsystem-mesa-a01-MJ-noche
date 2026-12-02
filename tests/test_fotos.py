@@ -137,6 +137,61 @@ def test_solicitud_cerrada_no_firma_fotos(c, s3, cfg):
     assert [s["fotos"] for s in cerradas if s["id"] == sid] == [[]]
 
 
+def test_solicitud_cerrada_no_admite_fotos_nuevas_pero_gerencia_las_ve_y_borra(c, s3):
+    sid = str(c.post("/api/solicitudes", json=solicitud()).json()["id"])
+    h = entrar(c, "asesor1")
+    i = subir(c, s3, h, entidad="solicitudes", entidad_id=sid)
+    en_curso = subir(c, s3, h, entidad="solicitudes", entidad_id=sid)
+    confirmar(c, h, i)
+    assert c.post(f"/api/solicitudes/{sid}/cierre", headers=h, json={"resultado": "perdida", "motivo": "Precio"}).status_code == 201
+    r = pedir(c, h, "solicitudes", sid)
+    assert r.status_code == 409 and "cerrada" in r.json()["error"]["mensaje"]
+    assert confirmar(c, h, en_curso).status_code == 200  # ya estaba subiendo cuando se cerró
+    h = entrar(c, "gerente1")
+    assert [f["id"] for f in c.get(f"/api/imagenes?entidad=solicitudes&entidad_id={sid}").json()] == [i, en_curso]
+    assert c.delete(f"/api/imagenes/{i}", headers=h).status_code == 200
+
+
+def test_auditoria_una_entrada_por_accion(c, s3, cfg):
+    h = entrar(c, "gerente1")
+    i = subir(c, s3, h)
+    confirmar(c, h, i)
+    c.delete(f"/api/imagenes/{i}", headers=h)
+    confirmar(c, h, subir(c, s3, h, b"<html>" + b" " * 94))  # rechazada
+    subir(c, s3, h)  # abandonada
+    de_fotos = lambda q="": [(f["accion"], f["usuario"]) for f in c.get("/api/auditoria" + q).json() if f["tabla"] == "imagenes"]  # noqa: E731
+    assert de_fotos() == [("eliminar_foto", "gerente1"), ("subir_foto", "gerente1")]
+    assert all('"FR-101"' in f["despues"] for f in c.get("/api/auditoria").json() if f["tabla"] == "imagenes")  # dice de qué era
+    assert len(de_fotos("?detalle=true")) == 8  # nada se pierde: 2 eventos + 6 cambios de fila
+    # Una foto visible cambiada por fuera de la aplicación sí aparece.
+    j = subir(c, s3, h)
+    confirmar(c, h, j)
+    conn = conectar(cfg)
+    conn.execute("UPDATE imagenes SET estado = 'rechazada' WHERE imagen_id = ?", (j,))
+    conn.close()
+    assert de_fotos()[0] == ("UPDATE", None)
+
+
+def test_las_subidas_abandonadas_se_limpian(c, s3, cfg):
+    h = entrar(c, "gerente1")
+    vieja, reciente, activa = (subir(c, s3, h) for _ in range(3))
+    confirmar(c, h, activa)
+    conn = conectar(cfg)
+    llave_vieja = conn.execute("SELECT llave_s3 FROM imagenes WHERE imagen_id = ?", (vieja,)).fetchone()[0]
+    copia = "imagenes/productos/FR-101/" + llave_vieja.removeprefix("pendientes/")
+    s3.objetos[copia] = s3.objetos[llave_vieja]  # el servidor murió después de copiar
+    conn.execute("UPDATE imagenes SET creada_en = now() - interval '25 hours' WHERE imagen_id IN (?, ?)", (vieja, activa))
+    ids = lambda: {f[0] for f in conn.execute("SELECT imagen_id FROM imagenes").fetchall()}  # noqa: E731
+    s3.caido = True
+    assert pedir(c, h, entidad_id="FI-601").status_code == 201  # la limpieza falla sin afectar la subida
+    assert vieja in ids()
+    s3.caido = False
+    assert pedir(c, h, entidad_id="FI-601").status_code == 201
+    assert vieja not in ids() and {reciente, activa} <= ids()
+    assert copia not in s3.objetos and llave_vieja not in s3.objetos and len(s3.objetos) == 2
+    conn.close()
+
+
 def test_permisos_y_csrf(c, s3):
     ha = entrar(c, "asesor1")
     assert pedir(c, ha).status_code == 403  # las de productos, solo gerencia

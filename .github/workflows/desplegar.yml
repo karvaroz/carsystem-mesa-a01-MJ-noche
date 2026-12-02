@@ -105,5 +105,7 @@ jobs:
           if [ "$en_curso" != "0" ]; then
             echo "::notice::Ya hay un instance refresh en curso; no se inicia otro."
           else
-            aws autoscaling start-instance-refresh --auto-scaling-group-name "$ASG_NOMBRE"
+            # Primero arranca el servidor nuevo y solo después se quita el anterior (igual que en Terraform). Sin esto,
+            # AWS usa 90 % y, con un solo servidor, lo termina antes de que el nuevo funcione.
+            aws autoscaling start-instance-refresh --auto-scaling-group-name "$ASG_NOMBRE" --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200}'
           fi
