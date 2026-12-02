@@ -21,6 +21,8 @@ BOGOTA = timezone(timedelta(hours=-5))
 HORARIO = {0: (7.5, 18), 1: (7.5, 18), 2: (7.5, 18), 3: (7.5, 18), 4: (7.5, 18), 5: (7.5, 13)}
 
 CAMPOS_PUBLICOS = ("id", "nombre", "linea_base", "valor_actual", "meta", "sentido", "n")
+CAMPANA_PUBLICA = ("campana_id", "nombre", "tipo", "inversion_cop", "embudo", "valor_ventas_cop", "roas", "costo_por_venta_cop",
+                   "conversion_pct", "talleres", "ventas_recuperadas")
 INDICADORES_PUBLICOS = ("KPI-01", "KPI-02", "KPI-03", "KPI-04")
 SEGUNDOS_PUBLICO = 60
 _reloj = time.monotonic
@@ -147,7 +149,7 @@ def publico(request: Request, conn=Depends(obtener_conn), cfg=Depends(obtener_cf
         # Lista cerrada de campos: un dato nuevo en calcular() no se publica solo.
         "indicadores": [{c: por_id[k][c] for c in CAMPOS_PUBLICOS} for k in INDICADORES_PUBLICOS],
         "segmentos": [{"segmento": s, **v} for s, v in por_id["KPI-07"]["por_segmento"].items()],
-        "campanas": por_id["KPI-08"]["por_campana"],
+        "campanas": [{c: x[c] for c in CAMPANA_PUBLICA} for x in por_id["KPI-08"]["por_campana"]],
     }
     request.app.state.kpi_publico = (_reloj(), datos)
     return datos

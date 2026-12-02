@@ -39,7 +39,7 @@ export default function Indicadores() {
               </li>
             ))}</ul>
           </section>
-          <section aria-labelledby="t-camp"><h2 id="t-camp" className={titulo}>Campañas</h2><TablaCampanas filas={d.campanas} /></section>
+          <section className="min-w-0" aria-labelledby="t-camp"><h2 id="t-camp" className={titulo}>Campañas</h2><TablaCampanas filas={d.campanas} /></section>
           <p className="text-xs text-[#6d7d8d]">Proyecto educativo. «Antes» es el histórico de julio a septiembre de 2026; «ahora», lo registrado en el sistema.</p>
         </div>
       )}

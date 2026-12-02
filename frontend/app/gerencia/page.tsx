@@ -88,7 +88,7 @@ export default function Resultados() {
               ))}</ul></section>
           </div>
 
-          <section aria-labelledby="t-camp"><h2 id="t-camp" className={titulo}>Campañas</h2>
+          <section className="min-w-0" aria-labelledby="t-camp"><h2 id="t-camp" className={titulo}>Campañas</h2>
             <TablaCampanas filas={campanas} />
           </section>
         </div>

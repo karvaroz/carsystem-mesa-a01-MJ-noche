@@ -20,6 +20,8 @@ router = APIRouter(prefix="/api", tags=["solicitudes"])
 # Sin separadores de URL ni de listas de destinatarios: el personal le escribe desde un enlace mailto:.
 CORREO = re.compile(r"^[^@\s?&%#,;:<>()\"\\]{1,64}@[^@\s?&%#,;:<>()\"\\]+\.[^@\s?&%#,;:<>()\"\\]{2,}$")
 SKU = r"^[A-Z]{2}-\d{3}$"
+# Código del enlace de campaña: el id (CMP-01) o con el canal delante, como en la guía (?c=WA-CMP01).
+ENLACE_CAMPANA = re.compile(r"(?:[A-Z]{2,10}-)?CMP-?([0-9]{2})", re.IGNORECASE)
 MOTIVOS = ("Precio", "Compró a competidor", "Respuesta tardía", "Sin seguimiento", "Sin disponibilidad")
 ORIGENES = ("Cliente recurrente", "Publicación Instagram", "Pauta Instagram", "Publicación Facebook",
             "Perfil de Google", "Referido", "Difusión WhatsApp talleres", "Otro")
@@ -60,9 +62,16 @@ class SolicitudIn(Estricto):
         return [Item(sku=s, cantidad=c) for s, c in suma.items()]
     mensaje: str | None = Field(None, max_length=1000)
     origen: Literal[ORIGENES] | None = None  # type: ignore[valid-type]
-    campana: str | None = Field(None, pattern=r"^CMP-\d{2}$")
+    campana: str | None = None
     acepta_ley_1581: bool
     autoriza_seguimiento: bool = False
+
+    @field_validator("campana")
+    @classmethod
+    def _campana(cls, v: str | None) -> str | None:
+        """Un enlace mal escrito no debe impedir cotizar: se ignora el código."""
+        m = ENLACE_CAMPANA.fullmatch(v or "")
+        return f"CMP-{m.group(1)}" if m else None
 
     @field_validator("correo")
     @classmethod
