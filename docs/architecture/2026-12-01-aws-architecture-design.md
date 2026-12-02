@@ -183,7 +183,7 @@ Las fotos de `usuarios`, `vendedores` y `clientes` son datos personales: nunca s
 
 ### 5.10 IAM
 - **Rol de los servidores** (perfil de instancia): `AmazonSSMManagedInstanceCore`, lectura de ECR, escritura en el grupo de logs, lectura de `/carsystem/prod/*` en SSM con su KMS, y los permisos del bucket de imágenes (5.7).
-- **Rol de despliegue para GitHub Actions** con **OIDC**, limitado al repositorio `karvaroz/carsystem-mesa-tbd` y a la rama `main`: subir a ECR, `s3 sync` al bucket del frontend, invalidar CloudFront, iniciar el *instance refresh*. Sin claves de acceso de larga duración.
+- **Rol de despliegue para GitHub Actions** con **OIDC**, limitado al repositorio `karvaroz/carsystem-mesa-tbd` y ligado a su entorno de GitHub `produccion` (el dueño restringe sus ramas de despliegue a `main`): subir a ECR, `s3 sync` al bucket del frontend, invalidar CloudFront, iniciar el *instance refresh*. Sin claves de acceso de larga duración.
 - Terraform lo ejecuta el dueño con sus credenciales de `aws login`, que son temporales.
 - Verificación en dos pasos en la cuenta (SEC-10), a cargo del dueño.
 

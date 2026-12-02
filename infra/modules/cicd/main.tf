@@ -1,5 +1,7 @@
 # Despliegue desde GitHub Actions sin claves de larga vida (diseño §5.10):
-# OIDC de GitHub + un rol que solo puede asumir la rama main del repositorio.
+# OIDC de GitHub + un rol ligado al entorno de GitHub `produccion` del repositorio
+# (un job con `environment:` recibe sub = repo:<repo>:environment:produccion).
+# El dueño restringe las ramas de despliegue de ese entorno a main.
 
 # thumbprint_list es opcional desde el proveedor AWS 5.81: AWS valida el
 # certificado de token.actions.githubusercontent.com con sus CA raíz de
@@ -29,7 +31,7 @@ data "aws_iam_policy_document" "confianza" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.repo_github}:ref:refs/heads/main"]
+      values   = ["repo:${var.repo_github}:environment:produccion"]
     }
   }
 }
