@@ -1,21 +1,37 @@
 "use client"
 
+import Link from "next/link"
 import { useEffect, useState } from "react"
 
 import { Pagina } from "@/components/pagina"
-import { api, ApiError } from "@/lib/api"
+import { mensajeDe } from "@/components/recurso"
+import { buttonVariants } from "@/components/ui/button"
+import { api } from "@/lib/api"
+
+type Estado = { tipo: "procesando" } | { tipo: "ok" } | { tipo: "error"; mensaje: string }
 
 export default function Baja() {
-  const [texto, setTexto] = useState("Procesando…")
+  const [estado, setEstado] = useState<Estado>({ tipo: "procesando" })
   useEffect(() => {
     const token = new URLSearchParams(window.location.search).get("token") ?? ""
     api("POST", "/api/seguimiento/baja", { token })
-      .then(() => setTexto("Listo, no le escribiremos más sobre esta cotización."))
-      .catch((e) => setTexto(e instanceof ApiError ? e.message : "No pudimos procesar la baja."))
+      .then(() => setEstado({ tipo: "ok" }))
+      .catch((e) => setEstado({ tipo: "error", mensaje: mensajeDe(e) }))
   }, [])
   return (
-    <Pagina titulo="Darse de baja">
-      <p>{texto}</p>
+    <Pagina titulo="Mensajes de seguimiento" ancho="estrecho">
+      <div role="status" className="grid gap-3 rounded-2xl border border-line bg-white p-6">
+        {estado.tipo === "procesando" && <p>Procesando su solicitud…</p>}
+        {estado.tipo === "ok" && <>
+          <p className="text-lg font-bold text-navy">✓ Listo, no le escribiremos más sobre esta cotización.</p>
+          <p className="text-sm text-muted-foreground">Su cotización sigue vigente hasta la fecha indicada en el correo.</p>
+        </>}
+        {estado.tipo === "error" && <>
+          <p className="text-lg font-bold text-[#b3261e]">No pudimos procesar la baja</p>
+          <p className="text-sm text-muted-foreground">{estado.mensaje} Si el problema continúa, responda el correo y lo daremos de baja manualmente.</p>
+        </>}
+        <Link href="/" className={buttonVariants({ variant: "outline", className: "justify-self-start" })}>Ir al catálogo</Link>
+      </div>
     </Pagina>
   )
 }

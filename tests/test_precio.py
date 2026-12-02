@@ -44,3 +44,6 @@ def test_reorden_en_existencias(cliente):
     filas = {r["sku"]: r for r in cliente.get("/api/existencias").json()}
     assert filas["FR-101"]["reorden"] is True   # 12 físicas, mínimo 15
     assert filas["FR-102"]["reorden"] is False  # 9 físicas, mínimo 6
+    # Datos para la pantalla de existencias: precio de lista (público en el catálogo), no el costo
+    assert filas["FR-101"]["precio_cop"] == 128000 and filas["FR-101"]["categoria"] == "Frenos"
+    assert "costo_promedio_cop" not in filas["FR-101"]

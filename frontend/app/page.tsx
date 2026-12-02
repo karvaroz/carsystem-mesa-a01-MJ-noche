@@ -1,11 +1,12 @@
 "use client"
 
 import Link from "next/link"
-import { useRouter } from "next/navigation"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react"
 import type { DriveStep } from "driver.js"
 
-import { useAvisoFlotante } from "@/components/aviso-flotante"
+import { useAvisos } from "@/components/avisos"
+import { CargandoTarjetas } from "@/components/estados"
 import { useGuia } from "@/components/guia"
 import { api, ApiError, pesos, type Producto } from "@/lib/api"
 import { agregar } from "@/lib/cotizacion"
@@ -40,8 +41,18 @@ const etiqueta = "text-[10px] font-extrabold uppercase tracking-[.8px] text-[#81
 const control = "w-full border-0 bg-transparent py-0.5 text-sm font-semibold text-ink outline-none placeholder:font-medium placeholder:text-[#a4afba]"
 
 export default function Catalogo() {
+  return (
+    <Suspense fallback={<main className="mx-auto w-full max-w-[1240px] flex-1 px-4 py-7 sm:px-7"><CargandoTarjetas /></main>}>
+      <CatalogoContenido />
+    </Suspense>
+  )
+}
+
+function CatalogoContenido() {
   const router = useRouter()
-  const { mostrar, nodo: aviso } = useAvisoFlotante()
+  const avisos = useAvisos()
+  const mostrar = avisos.info
+  const campana = useSearchParams().get("c")
   const iniciarGuia = useGuia(PASOS, "carsystem_guia_catalogo")
 
   const [vehiculos, setVehiculos] = useState<Vehiculos>([])
@@ -57,34 +68,38 @@ export default function Catalogo() {
   const [max, setMax] = useState("")
   const [orden, setOrden] = useState<Orden>("recomendados")
   const [error, setError] = useState("")
-  const [campana, setCampana] = useState<string | null>(null)
 
-  const buscar = useCallback(async (v: { marca: string; linea: string; anio: string }) => {
-    setProductos(null)
-    setError("")
+  // Consulta sin cambios de estado síncronos: se puede llamar desde el efecto inicial.
+  const consultar = useCallback(async (v: { marca: string; linea: string; anio: string }) => {
     try {
       const p = new URLSearchParams(Object.entries(v).filter(([, x]) => x))
-      setProductos(await api<Producto[]>("GET", "/api/catalogo?" + p))
+      const lista = await api<Producto[]>("GET", "/api/catalogo?" + p)
+      setError("")
+      setProductos(lista)
       setVehiculoAplicado(v)
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "No pudimos cargar el catálogo.")
+      setError(e instanceof ApiError ? e.message : "No hay conexión con el servidor. Revise su conexión e intente de nuevo.")
       setProductos([])
     }
   }, [])
 
+  const buscar = useCallback((v: { marca: string; linea: string; anio: string }) => {
+    setProductos(null)
+    return consultar(v)
+  }, [consultar])
+
   useEffect(() => {
-    setCampana(new URLSearchParams(window.location.search).get("c"))
     api<Vehiculos>("GET", "/api/catalogo/vehiculos").then(setVehiculos).catch(() => setVehiculos([]))
-    buscar({ marca: "", linea: "", anio: "" })
-  }, [buscar])
+    api<Producto[]>("GET", "/api/catalogo")
+      .then((lista) => { setProductos(lista); setError("") })
+      .catch((e) => { setError(e instanceof ApiError ? e.message : "No hay conexión con el servidor. Revise su conexión e intente de nuevo."); setProductos([]) })
+  }, [])
 
   const lineas = vehiculos.find((v) => v.marca === marca)?.lineas ?? []
   const rango = lineas.find((l) => l.linea === linea)
-  const anios = useMemo(() => {
-    const hasta = rango?.anio_hasta ?? 2026
-    const desde = rango?.anio_desde ?? 2000
-    return Array.from({ length: hasta - desde + 1 }, (_, i) => String(hasta - i))
-  }, [rango])
+  const anioHasta = rango?.anio_hasta ?? 2026
+  const anioDesde = rango?.anio_desde ?? 2000
+  const anios = Array.from({ length: anioHasta - anioDesde + 1 }, (_, i) => String(anioHasta - i))
 
   const conteo = useMemo(() => {
     const c: Record<string, number> = {}
@@ -147,7 +162,7 @@ export default function Catalogo() {
           <p className="mb-5 text-sm text-[#c4d3df]">Busque por vehículo o referencia. Le ayudamos a confirmar la compatibilidad.</p>
 
           <form id="buscador-vehiculo" onSubmit={(e) => { e.preventDefault(); buscar({ marca, linea, anio }).then(() => mostrar("Resultados actualizados")) }}
-            className="grid max-w-[1000px] grid-cols-2 gap-2 rounded-2xl bg-white p-2 text-ink lg:grid-cols-[1fr_1fr_1fr_1.35fr_auto] lg:p-3">
+            className="grid max-w-[1000px] grid-cols-1 gap-1 rounded-2xl bg-white p-2 text-ink min-[430px]:grid-cols-2 min-[430px]:gap-2 lg:grid-cols-[1fr_1fr_1fr_1.35fr_auto] lg:p-3">
             <div className="flex flex-col gap-0.5 border-b border-[#edf0f3] px-3 py-1.5 lg:border-r lg:border-b-0">
               <label htmlFor="marca" className={etiqueta}>Marca</label>
               <select id="marca" className={control} value={marca} onChange={(e) => { setMarca(e.target.value); setLinea(""); setAnio("") }}>
@@ -173,7 +188,7 @@ export default function Catalogo() {
               <label htmlFor="texto" className={etiqueta}>¿Qué repuesto necesita?</label>
               <input id="texto" className={control} maxLength={60} placeholder="Ej. filtro de aceite, FR-101" value={texto} onChange={(e) => setTexto(e.target.value)} />
             </div>
-            <button type="submit" className="col-span-2 min-h-12 rounded-xl bg-amber px-5 font-extrabold text-navy transition hover:-translate-y-px hover:bg-amber-light lg:col-span-1">
+            <button type="submit" className="min-h-12 rounded-xl bg-amber min-[430px]:col-span-2 px-5 font-extrabold text-navy transition hover:-translate-y-px hover:bg-amber-light lg:col-span-1">
               Buscar repuestos →
             </button>
           </form>
@@ -238,7 +253,12 @@ export default function Catalogo() {
         </aside>
 
         <section aria-label="Resultados">
-          {error && <p role="alert" className="mb-4 rounded-xl border border-destructive/30 bg-white p-4 text-sm text-destructive">{error}</p>}
+          {error && (
+            <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-white p-4 text-sm text-destructive">
+              {error}
+              <button type="button" onClick={() => buscar(vehiculoAplicado)} className="rounded-lg border border-line px-3 py-2 font-semibold text-navy">Reintentar</button>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-3.5 min-[421px]:grid-cols-2 lg:grid-cols-3">
             {productos !== null && lista.length === 0 && !error && (
               <div className="col-span-full rounded-2xl border border-line bg-white p-8 text-center text-muted-foreground">
@@ -294,7 +314,6 @@ export default function Catalogo() {
           </div>
         </section>
       </div>
-      {aviso}
     </main>
   )
 }
