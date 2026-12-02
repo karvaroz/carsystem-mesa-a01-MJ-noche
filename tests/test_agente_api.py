@@ -24,8 +24,8 @@ def cfg_agente(cfg):
 def api(cfg_agente, enviados):
     with TestClient(crear_app(cfg_agente, seguimiento_activo=False)) as c:
         conn = conectar(cfg_agente)
-        # Precondición de estas pruebas: FI-601 con compatibilidad clara para Renault (así venía en compatibilidades.csv).
-        # Los datos de v3 la marcan "confirmar con asesor" (requiere_asesor = true); eso se decide aparte (ADR-007).
+        # Dato de prueba: FI-601 con compatibilidad clara para Renault, para ejercitar el flujo con precio automático.
+        # En la base real se mantiene v3 (requiere_asesor = true), decisión del dueño (ADR-007).
         conn.execute("UPDATE compatibilidades SET requiere_asesor = false WHERE sku = 'FI-601'")
         for usuario, rol in (("asesor1", "asesor"), ("gerente1", "gerencia")):
             conn.execute("INSERT INTO usuarios (usuario, hash_contrasena, rol) VALUES (?, ?, ?)",

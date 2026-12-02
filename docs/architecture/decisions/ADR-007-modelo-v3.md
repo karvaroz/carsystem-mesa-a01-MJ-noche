@@ -109,7 +109,7 @@ Cambios de esquema y de contrato de datos: requieren aprobación explícita (GOV
 - **Errores:**
   - las reglas de la base (`check_violation`) responden 409;
   - un total que no cabe en `integer` responde 422 (P-1 a).
-- **Diferencia de datos que debe decidir el dueño:** v3 marca FI-601 (Renault Logan, Sandero, Duster) con `requiere_asesor = true`. El `compatibilidades.csv` de la app lo tenía en `false`.
+- **Diferencia de datos, decidida por el dueño el 2026-12-01: se mantiene v3.** v3 marca FI-601 (Renault Logan, Sandero, Duster) con `requiere_asesor = true`. El `compatibilidades.csv` de la app lo tenía en `false`.
   - Con v3, esas solicitudes van a la bandeja en lugar de recibir precio automático.
   - Las pruebas del agente fijan `false` como precondición.
 
@@ -149,3 +149,8 @@ Cambios de esquema y de contrato de datos: requieren aprobación explícita (GOV
 - **N3:** los mensajes de los triggers se reconocen por su inicio exacto y solo si no hay `constraint_name`.
 - **N4:** una vigencia final anterior a la inicial, o ya terminada, responde 422.
 - **N6:** `registrar_evento` compara con `upper(btrim(...))`.
+
+**Decisión del dueño (2026-12-01):** FI-601 para Renault (Logan, Sandero, Duster) mantiene `requiere_asesor = true`, como en v3.
+- Esas solicitudes van a la bandeja para que un asesor confirme la compatibilidad.
+- `data/compatibilidades.csv` ya no se carga en la base; queda como referencia histórica.
+- La prueba `test_fi601_renault_va_a_la_bandeja` fija este comportamiento.

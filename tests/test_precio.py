@@ -31,8 +31,8 @@ def test_5_descuento_fuera_de_rango_se_acota():
 def test_oferta_vigente_se_suma_al_segmento(cliente, cfg):
     from app.db.conexion import conectar
     from tests.conftest import entrar, solicitud
-    # Precondición de estas pruebas: FI-601 con compatibilidad clara para Renault (así venía en compatibilidades.csv).
-    # Los datos de v3 la marcan "confirmar con asesor" (requiere_asesor = true); eso se decide aparte (ADR-007).
+    # Dato de prueba: FI-601 con compatibilidad clara para Renault, para ejercitar el flujo con precio automático.
+    # En la base real se mantiene v3 (requiere_asesor = true), decisión del dueño (ADR-007).
     conectar(cfg).execute("UPDATE compatibilidades SET requiere_asesor = false WHERE sku = 'FI-601'")
     h = entrar(cliente, "gerente1")
     assert cliente.post("/api/reglas-precio", headers=h, json={"tipo": "oferta", "sku": "FI-601", "porcentaje": 10,

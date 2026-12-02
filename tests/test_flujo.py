@@ -119,3 +119,10 @@ def test_vehiculo_sin_compatibilidad_clara_va_a_bandeja(cliente):
     assert r["estado"] == "en_bandeja"
     r2 = cliente.post("/api/solicitudes", json=solicitud(correo="x@example.com", vehiculo=None)).json()
     assert r2["estado"] == "en_bandeja"
+
+
+def test_fi601_renault_va_a_la_bandeja(cliente):
+    """Decisión del dueño (ADR-007): en v3, FI-601 para Renault requiere confirmación de un asesor."""
+    r = cliente.post("/api/solicitudes", json=solicitud(items=[{"sku": "FI-601", "cantidad": 1}],
+                                                        vehiculo={"marca": "Renault", "linea": "Logan", "anio": 2015})).json()
+    assert r["estado"] == "en_bandeja"
