@@ -114,9 +114,21 @@ def transaccion(conn: Conexion, inmediata: bool = False):
 
 def crear_esquema(conn: Conexion, esquema: str) -> None:
     conn.execute(sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(esquema)))
+    verificar_modelo(conn, esquema)
     conn.executescript(SCHEMA.read_text(encoding="utf-8"))
     migrar(conn)
     proteger_esquema(conn, esquema)
+
+
+def verificar_modelo(conn: Conexion, esquema: str) -> None:
+    """Se niega a crear o migrar tablas sobre un esquema con otro modelo de datos (p. ej. el "carsystem" v3 de
+    Supabase, con llaves usuario_id, solicitud_id…): mezclar los dos dejaría ambos inservibles (ADR-006)."""
+    columnas = {r[0] for r in conn.execute(
+        "SELECT column_name FROM information_schema.columns WHERE table_schema = ? AND table_name = 'usuarios'", (esquema,))}
+    if columnas and "id" not in columnas:
+        raise RuntimeError(
+            f"El esquema {esquema!r} ya tiene otro modelo de datos (usuarios sin columna id). No se modifica: "
+            "use otro DB_SCHEMA o la versión de la aplicación adaptada a ese modelo (ADR-006).")
 
 
 def migrar(conn: Conexion) -> None:
