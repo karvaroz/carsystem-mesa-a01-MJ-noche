@@ -14,11 +14,12 @@ import { cn } from "@/lib/utils"
 const CLIENTE = [
   { href: "/", texto: "Catálogo" },
   { href: "/solicitud/", texto: "Solicitar ayuda" },
+  { href: "/indicadores/", texto: "Indicadores" },
 ]
 const EQUIPO = [
   { href: "/", texto: "Catálogo" },
   { href: "/bandeja/", texto: "Bandeja" },
-  { href: "/cotizar/", texto: "Registrar pedido", ancho: true }, // en el teléfono se abre desde la bandeja,
+  { href: "/cotizar/", texto: "Registrar pedido", ancho: true }, // en el teléfono se abre desde la bandeja
   { href: "/existencias/", texto: "Existencias" },
 ]
 const GERENCIA = [

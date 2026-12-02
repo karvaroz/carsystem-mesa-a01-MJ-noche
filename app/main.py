@@ -3,6 +3,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 from pathlib import Path
 
 import psycopg
@@ -22,6 +23,16 @@ from app.reglas import precio
 
 FRONTEND = Path(os.environ.get("CARSYSTEM_FRONTEND", Path(__file__).resolve().parent.parent / "frontend" / "out"))
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+def _ocultar_token(registro: logging.LogRecord) -> bool:
+    """uvicorn anota la dirección completa y en AWS eso va a CloudWatch: el valor de ?token= (KPI_TOKEN) no se guarda."""
+    if isinstance(registro.args, tuple):
+        registro.args = tuple(re.sub(r"([?&]token=)[^&]*", r"\1***", a) if isinstance(a, str) else a for a in registro.args)
+    return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_ocultar_token)
 # Política de contenido de la API y de CloudFront (infra/modules/frontend/main.tf, locals.csp_app): deben ser idénticas
 # (tests/test_infra.py). Next.js exportado inserta scripts de arranque en línea: se permite 'unsafe-inline' solo para
 # scripts y estilos; React escapa todo texto y no se usa dangerouslySetInnerHTML (ADR-004, SR-12).

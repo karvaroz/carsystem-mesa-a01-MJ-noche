@@ -95,7 +95,7 @@ export default function Campanas() {
           ) },
         ]} />
       )}
-      <p className="mt-3 text-xs text-muted-foreground">«Línea base»: campañas del expediente de julio a septiembre. No se editan porque el tablero se compara con ellas.</p>
+      <p className="mt-3 text-xs text-muted-foreground">«Línea base»: campañas del expediente de julio a septiembre. No se editan porque el tablero se compara con ellas. El nombre, la inversión y las ventas de todas las campañas se ven en la página pública de Indicadores.</p>
       {abierta && <Formulario c={abierta} cerrar={() => setAbierta(null)} guardado={() => { setAbierta(null); r.recargar() }} />}
     </Pagina>
   )
