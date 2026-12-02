@@ -63,7 +63,7 @@ Requisitos: AWS CLI con sesión iniciada (`aws login`), Terraform 1.17.x, `gh` o
    ```
    Revise el plan antes de aplicar. Riesgos conocidos del primer `apply` (**sin verificar** hasta que ocurran):
    - El *data source* del grupo de seguridad `CloudFront-VPCOrigins-Service-SG` puede no resolverse. Alternativa: permitir el puerto 80 del ALB desde la lista de prefijos administrada `com.amazonaws.global.cloudfront.origin-facing` (cambio en `infra/modules/backend`, a revisar antes de aplicar).
-   - El alias de KMS administrado `aws/ssm` puede no existir en una cuenta nueva (se crea la primera vez que se usa un `SecureString`). Si falla, cree una vez cualquier parámetro `SecureString` (por ejemplo con el paso 5) o repita el `apply` después de cargar los secretos.
+   - El alias de KMS administrado `aws/ssm` puede no existir en una cuenta nueva (se crea la primera vez que se usa un `SecureString`). Si falla, cree y borre un parámetro desechable fuera de las rutas que administra Terraform (`aws ssm put-parameter --name /carsystem/tmp/kms-init --type SecureString --value x`, luego `aws ssm delete-parameter --name /carsystem/tmp/kms-init`) y repita el `apply` después de cargar los secretos.
 4. **Confirmar la suscripción de alarmas.** SNS envía un correo de confirmación a `correo_alertas`: abra el enlace de confirmación. Sin eso no llegan las alarmas.
 5. **Cargar los secretos en SSM.** Terraform creó estos parámetros `SecureString` con el valor `pendiente` bajo `/carsystem/prod/app/`: `DATABASE_URL`, `SECRET_KEY`, `GEMINI_API_KEY`, `MAKE_WEBHOOK_URL`, `KPI_TOKEN`, `AGENTE_KEY`, `WHATSAPP_NUMERO`, `VENDEDOR_1_NOMBRE`, `VENDEDOR_1_CORREO`, `VENDEDOR_2_NOMBRE`, `VENDEDOR_2_CORREO` (más `imagen`, que escribe el despliegue, y `/carsystem/prod/admin/CARSYSTEM_OWNER_CLAVE`, la clave del rol `carsystem_owner`). El servidor se niega a arrancar si `DATABASE_URL` o `SECRET_KEY` siguen en `pendiente`; un parámetro en `pendiente` no se pasa al contenedor. Cargue cada valor sin mostrarlo en pantalla ni en el historial:
    ```
@@ -87,15 +87,20 @@ Requisitos: AWS CLI con sesión iniciada (`aws login`), Terraform 1.17.x, `gh` o
    | `CLOUDFRONT_ID` | `id_distribucion` |
    | `ASG_NOMBRE` | `nombre_asg` |
 7. **Primer despliegue.** En GitHub: Actions → *Desplegar* → Run workflow, sobre `main`. Sube la imagen a ECR, escribe la etiqueta en `/carsystem/prod/app/imagen`, sincroniza `frontend/out/` con el bucket, invalida CloudFront e intenta un *instance refresh* (con 0 servidores no hay nada que reemplazar).
-8. **Encender los servidores.** En `terraform.tfvars` ponga `asg_min = 1` y `asg_deseado = 1` (o quite las dos líneas: son los valores por defecto), y ejecute `terraform plan -out plan.bin` y `terraform apply plan.bin`. La instancia lee SSM y levanta el contenedor `carsystem-api`; **hasta completar el paso 9 la API no arranca** (se niega a correr con una versión de esquema menor que 5) y Docker intenta reiniciarla.
+8. **Encender los servidores.** En `terraform.tfvars` ponga `asg_min = 1` y `asg_deseado = 1` (o quite las dos líneas: son los valores por defecto), y ejecute `terraform plan -out plan.bin` y `terraform apply plan.bin`. La instancia lee SSM y levanta el contenedor `carsystem-api`; **hasta completar el paso 9 la API no arranca** (se niega a correr con una versión de esquema menor que 5, `app/main.py`), el destino del ALB queda no saludable y, pasado el periodo de gracia (300 s), el Auto Scaling group reemplazaría la instancia. Por eso el paso 9 empieza suspendiendo esas acciones.
 9. **Base de datos.** Hace falta una instancia en marcha (paso 8) para el túnel. Nota de orden: el diseño (§8) la describe como un paso de Session Manager; aquí se hace después de encender el servidor porque el túnel necesita un destino.
-   1. Abra el túnel por Session Manager hacia RDS (necesita el *plugin* de Session Manager para la CLI). El identificador de instancia sale de `aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names <nombre_asg>`:
+   1. **Evite que el Auto Scaling group reemplace la instancia mientras trabaja** (cortaría el túnel y cambiaría el identificador). No ejecute `terraform apply` mientras esté suspendido (cómo trata el proveedor de AWS los procesos suspendidos: **sin verificar**):
+      ```
+      aws autoscaling suspend-processes --auto-scaling-group-name <nombre_asg> --scaling-processes HealthCheck ReplaceUnhealthy
+      ```
+      Al terminar este paso (9.6) se reanudan con `aws autoscaling resume-processes --auto-scaling-group-name <nombre_asg>`.
+   2. Abra el túnel por Session Manager hacia RDS (necesita el *plugin* de Session Manager para la CLI). El identificador de instancia sale de `aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names <nombre_asg>`. El puerto local (aquí 5433) debe ser el mismo en todos los comandos siguientes:
       ```
       aws ssm start-session --target <id-instancia> \
         --document-name AWS-StartPortForwardingSessionToRemoteHost \
         --parameters '{"host":["<endpoint_rds>"],"portNumber":["5432"],"localPortNumber":["5433"]}'
       ```
-   2. En otra terminal, conéctese como usuario maestro (`carsystem_master`, base `carsystem`; su clave la administra RDS en Secrets Manager, ARN en `terraform output arn_secreto_maestro_rds`) y cree los roles. Con `psql` (`hostaddr` fuerza la conexión por el túnel y deja que el nombre del certificado se verifique contra el endpoint):
+   3. En otra terminal, conéctese como usuario maestro (`carsystem_master`, base `carsystem`; su clave la administra RDS en Secrets Manager, ARN en `terraform output arn_secreto_maestro_rds`) y cree los roles. Con `psql` (`hostaddr` fuerza la conexión por el túnel y deja que el nombre del certificado se verifique contra el endpoint):
       ```
       psql "host=<endpoint_rds> hostaddr=127.0.0.1 port=5433 dbname=carsystem user=carsystem_master sslmode=verify-full sslrootcert=certs/rds-global-bundle.pem"
       ```
@@ -105,13 +110,20 @@ Requisitos: AWS CLI con sesión iniciada (`aws login`), Terraform 1.17.x, `gh` o
       CREATE ROLE carsystem_api LOGIN PASSWORD '<clave de la API>';
       ```
       El esquema, su propiedad y los permisos que `db/v3/permisos.sql` da a `carsystem_api` los crea el paso siguiente. **Pendiente de verificar en RDS:** si `python -m app.db.cargar` falla por permisos de `carsystem_owner` (por ejemplo para `session_replication_role`, que el código usa al cargar v3), hay que concederle membresía en `rds_superuser` desde el usuario maestro.
-   3. Con el entorno de Python del repositorio (`pip install -r requirements.txt`) y las claves en variables de la terminal (sin escribirlas en el repositorio), aplique el esquema como `carsystem_owner`:
+   4. Con el entorno de Python del repositorio (`pip install -r requirements.txt`), en esa misma terminal y sin escribir las claves en el repositorio, exporte la URL del dueño en **las dos** variables (solo para estos comandos): `cargar` aplica el esquema con `DATABASE_URL_ADMIN`, pero su verificación final de conteos lee `DATABASE_URL`; sin ella mostraría conteos de otra base o fallaría con «Falta DATABASE_URL». (Si existe un `.env` local, `cargar_config` completa con él las variables que falten.)
       ```
-      export DATABASE_URL_ADMIN="postgresql://carsystem_owner:<clave del owner>@<endpoint_rds>:5432/carsystem?hostaddr=127.0.0.1&sslmode=verify-full&sslrootcert=certs/rds-global-bundle.pem"
+      export DATABASE_URL_ADMIN="postgresql://carsystem_owner:<clave del owner>@<endpoint_rds>:5433/carsystem?hostaddr=127.0.0.1&sslmode=verify-full&sslrootcert=certs/rds-global-bundle.pem"
+      export DATABASE_URL="$DATABASE_URL_ADMIN"
       python -m app.db.cargar
       ```
-      (el puerto del túnel va en la URL como `:5433` en lugar de `:5432`). `cargar` se conecta con `DATABASE_URL_ADMIN`; sobre una base vacía crea el modelo v3 (esquema, datos y permisos de `db/v3`) y siempre aplica las migraciones v4 y v5, que son idempotentes; luego imprime los conteos esperados por tabla. La API se niega a arrancar con una versión de esquema menor que 5. Restaurar en su lugar un `pg_dump` de v3 desde Supabase en vez de crear v3 desde `db/v3` queda **pendiente de verificar** (el diseño §8 y ADR-007 lo prevén; el volcado `db/supabase-v3/` no está versionado).
-   4. Cierre el túnel (Ctrl+C). Si el contenedor no se recupera solo, reemplace el servidor con un *instance refresh* (`aws autoscaling start-instance-refresh --auto-scaling-group-name <nombre_asg>`).
+      Sobre una base vacía crea el modelo v3 con `db/v3` (`schema.sql`, `datos.sql` y `permisos.sql` son la exportación de Supabase del 2026-12-01, ADR-007: trae los datos tal como estaban en esa fecha) y siempre aplica las migraciones v4 y v5, que son idempotentes; luego imprime los conteos esperados por tabla. **Lo escrito en Supabase después de esa exportación no viaja por esta vía.**
+   5. **Opcional, datos actuales de Supabase** (**sin verificar en RDS**). Con `DATABASE_URL_ADMIN` apuntando a Supabase (dueño, pooler de sesión) genere la copia JSON: `python -m scripts.respaldo` (crea `respaldos/carsystem-AAAAMMDD-HHMMSS.json`). Luego, **en lugar de** `python -m app.db.cargar` en una RDS aún sin el esquema `carsystem`, restáurela con la URL del dueño en RDS por el túnel (la de arriba):
+      ```
+      python -m scripts.respaldo --restaurar respaldos/<archivo>.json --destino "<URL del owner en RDS por el túnel>"
+      python -m app.db.cargar
+      ```
+      `--restaurar` se niega si la base destino ya tiene el esquema `carsystem`; crea v3 vacío, carga las filas del JSON en una sola transacción (si falla no queda nada a medias) y reaplica las migraciones. También usa `session_replication_role` (`scripts/respaldo.py`), con el mismo posible requisito de permisos en RDS que en 9.3. Después `cargar` completa los datos propios de la aplicación; sus conteos esperados mostrarán `ERR` porque los datos difieren de la exportación: es esperado en este camino.
+   6. Cierre el túnel (Ctrl+C), reanude los procesos (`aws autoscaling resume-processes --auto-scaling-group-name <nombre_asg>`) y, si el contenedor no se recupera solo, reemplace el servidor con un *instance refresh* (`aws autoscaling start-instance-refresh --auto-scaling-group-name <nombre_asg>`). Recuerde que la `<clave de la API>` creada en 9.3 es la que va en `DATABASE_URL` (paso 5).
 10. **Usuarios del equipo (Session Manager).** La contraseña se pide de forma interactiva, por eso no se usa Run Command:
     ```
     aws ssm start-session --target <id-instancia>
@@ -129,10 +141,10 @@ Requisitos: AWS CLI con sesión iniciada (`aws login`), Terraform 1.17.x, `gh` o
 13. **Anote la URL** en este documento (marcador `<dominio>`) y avise al jurado.
 
 ## Despliegue de rutina
-Una persona lanza Actions → *Desplegar* → Run workflow sobre `main` con el CI en verde para ese commit: sube la imagen con el SHA, escribe `/carsystem/prod/app/imagen`, sincroniza la interfaz, invalida CloudFront y reemplaza los servidores (*instance refresh*). **Si el cambio trae una migración nueva**, antes del despliegue abra el túnel (paso 9.1) y ejecute `python -m app.db.cargar` con `DATABASE_URL_ADMIN` apuntando a RDS (paso 9.3). Los cambios de infraestructura los aplica el dueño a mano con `terraform plan` y `terraform apply` (nunca desde CI).
+Una persona lanza Actions → *Desplegar* → Run workflow sobre `main` con el CI en verde para ese commit: sube la imagen con el SHA, escribe `/carsystem/prod/app/imagen`, sincroniza la interfaz, invalida CloudFront y reemplaza los servidores (*instance refresh*). **Si el cambio trae una migración nueva**, antes del despliegue abra el túnel (paso 9.2) y, en esa terminal, exporte `DATABASE_URL_ADMIN` y `DATABASE_URL` con la URL del dueño por el túnel (paso 9.4; la verificación de `cargar` lee `DATABASE_URL`) y ejecute `python -m app.db.cargar`. No suspenda procesos del Auto Scaling group para esto: la API actual sigue sirviendo mientras la migración es aditiva. Los cambios de infraestructura los aplica el dueño a mano con `terraform plan` y `terraform apply` (nunca desde CI).
 
 ## Retiro (después de la calificación)
-1. Copia local de la base: `python -m scripts.respaldo` con `DATABASE_URL_ADMIN` apuntando a RDS por el túnel (deja un JSON en `respaldos/`; compruébelo con `--probar` si es necesario).
+1. Copia local de la base: `python -m scripts.respaldo` con `DATABASE_URL_ADMIN` apuntando a RDS por el túnel (misma URL del paso 9.4; deja un JSON en `respaldos/`; compruébelo con `--probar` si es necesario).
 2. En `infra/prod/terraform.tfvars` ponga `proteccion_borrado = false` y ejecute `terraform apply` (RDS no se borra con la protección activa).
 3. `terraform destroy` (el bucket del frontend y el repositorio de ECR se vacían solos; RDS se elimina sin instantánea final).
 4. Revoque las claves de Gemini y de Make (SEC-14).
