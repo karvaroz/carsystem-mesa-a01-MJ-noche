@@ -1,5 +1,7 @@
 // Cliente de la API de FastAPI (mismo origen). El CSRF viaja en X-CSRF-Token (doble envío, SR-11).
 
+import type { Foto } from "@/lib/fotos"
+
 export class ApiError extends Error {
   status: number
   campos: Record<string, string>
@@ -58,6 +60,7 @@ export type Producto = {
   disponible: boolean
   requiere_asesor: boolean | null
   notas: string[]
+  fotos: Foto[]
 }
 
 export type ItemSolicitud = {
@@ -87,4 +90,5 @@ export type SolicitudBandeja = {
   cliente: string
   segmento: string
   items: ItemSolicitud[]
+  fotos: Foto[]
 }
