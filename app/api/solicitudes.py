@@ -3,7 +3,7 @@ import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.api.catalogo import compatibilidades_que_aplican
 from app.auth.seguridad import ip_cliente, requiere_rol, verificar_firma
@@ -75,7 +75,9 @@ class SolicitudIn(Estricto):
 
     @field_validator("correo")
     @classmethod
-    def _correo(cls, v: str) -> str:
+    def _correo(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
         if not CORREO.match(v):
             raise ValueError("Correo inválido.")
         return v.lower()
@@ -88,8 +90,29 @@ class SolicitudIn(Estricto):
         return v
 
 
+class SolicitudEquipoIn(SolicitudIn):
+    """La registra el personal mientras atiende: un cliente conocido (cliente_id) o uno nuevo, con o sin correo."""
+    cliente_id: str | None = Field(None, pattern=r"^C\d{3}$")
+    nombre: str | None = Field(None, min_length=2, max_length=80)
+    correo: str | None = Field(None, max_length=120)
+    tipo_cliente: Literal["Taller", "Particular"] | None = None
+    canal: Literal["WhatsApp", "Mostrador", "Teléfono", "Instagram", "Facebook", "Correo", "Web"]
+
+    @model_validator(mode="after")
+    def _conocido_o_nuevo(self):
+        if not self.cliente_id and not (self.nombre and self.tipo_cliente):
+            raise ValueError("Elija un cliente o escriba el nombre y el tipo del cliente nuevo.")
+        return self
+
+
+def _bloquear_altas(conn) -> None:
+    """Dos altas a la vez no toman el mismo código de cliente ni el mismo correo. Se libera al terminar la transacción."""
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext('carsystem:clientes'))")
+
+
 def _cliente(conn, datos: SolicitudIn) -> str:
     t = ahora()
+    _bloquear_altas(conn)
     c = conn.execute("SELECT cliente_id FROM clientes WHERE correo = ?", (datos.correo,)).fetchone()
     if c:
         conn.execute("UPDATE clientes SET autoriza_datos = true, autoriza_datos_en = ? WHERE cliente_id = ?", (t, c["cliente_id"]))
@@ -105,6 +128,29 @@ def _cliente(conn, datos: SolicitudIn) -> str:
         "INSERT INTO clientes (cliente_id, nombre, segmento, condicion_pago, correo, autoriza_datos, autoriza_datos_en)"
         " VALUES (?, ?, ?, 'Contado', ?, true, ?)", (nuevo, datos.nombre, datos.tipo_cliente, datos.correo, t))
     return nuevo
+
+
+def _correo_de_otro(conn, correo: str | None) -> None:
+    """El personal no registra a una persona con el correo de otra: el pedido quedaría a nombre equivocado."""
+    if not correo:
+        return
+    _bloquear_altas(conn)
+    otro = conn.execute("SELECT cliente_id, nombre FROM clientes WHERE lower(correo) = ?", (correo,)).fetchone()
+    if otro:
+        raise HTTPException(409, f"Ese correo ya es de {otro['nombre']} ({otro['cliente_id']}). Si es la misma persona, búsquela y elíjala.")
+
+
+def _cliente_conocido(conn, datos: SolicitudEquipoIn, usuario_id: int) -> str:
+    c = conn.execute("SELECT correo FROM clientes WHERE cliente_id = ? FOR UPDATE", (datos.cliente_id,)).fetchone()
+    if c is None:
+        raise HTTPException(422, "Ese cliente no existe. Búsquelo de nuevo.")
+    nuevo = datos.correo if not c["correo"] else None  # un correo ya registrado no se reemplaza desde aquí
+    _correo_de_otro(conn, nuevo)
+    if nuevo:  # queda quién lo agregó, no la dirección (Ley 1581)
+        auditar(conn, usuario_id, "agregar_correo_cliente", "clientes", datos.cliente_id)
+    conn.execute("UPDATE clientes SET autoriza_datos = true, autoriza_datos_en = ?, correo = COALESCE(correo, ?) WHERE cliente_id = ?",
+                 (ahora(), nuevo, datos.cliente_id))
+    return datos.cliente_id
 
 
 def _motivo_bandeja(conn, datos: SolicitudIn) -> tuple[str | None, list[dict]]:
@@ -151,9 +197,37 @@ def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_c
         previa = conn.execute("SELECT solicitud_id FROM solicitudes WHERE idempotency_key = ?", (idempotency_key,)).fetchone()
         if previa:
             return _respuesta_publica(conn, previa["solicitud_id"], cfg)
+    return _crear(conn, cfg, datos, idempotency_key)
+
+
+personal = requiere_rol("asesor", "gerencia")
+
+
+@router.post("/solicitudes/equipo", status_code=201)
+def crear_solicitud_equipo(datos: SolicitudEquipoIn, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg), u=Depends(personal),
+                           idempotency_key: str | None = Header(None, max_length=64)):
+    """Pedidos que llegan por WhatsApp, teléfono o mostrador. El reloj corre desde que se registran (trigger de v3)."""
+    if idempotency_key:
+        previa = conn.execute("SELECT solicitud_id FROM solicitudes WHERE idempotency_key = ?", (idempotency_key,)).fetchone()
+        if previa:
+            return _respuesta_publica(conn, previa["solicitud_id"], cfg)
+    return _crear(conn, cfg, datos, idempotency_key, u["id"])
+
+
+def _crear(conn, cfg, datos: SolicitudIn, idempotency_key: str | None, usuario_id: int | None = None) -> dict:
     t = ahora()
-    with transaccion(conn):
-        cliente_id = _cliente(conn, datos)
+    with transaccion(conn, usuario_id=usuario_id):
+        if usuario_id and datos.cliente_id:
+            cliente_id = _cliente_conocido(conn, datos, usuario_id)
+        else:
+            if usuario_id:
+                _correo_de_otro(conn, datos.correo)
+            cliente_id = _cliente(conn, datos)
+        c = conn.execute("SELECT segmento, correo FROM clientes WHERE cliente_id = ?", (cliente_id,)).fetchone()
+        # El personal cotiza con el tipo registrado del cliente; en la web, con el que la persona declara.
+        segmento = c["segmento"] if usuario_id else datos.tipo_cliente
+        if datos.autoriza_seguimiento and not c["correo"]:
+            raise HTTPException(422, "El seguimiento se envía por correo: escriba el correo del cliente o quite esa autorización.")
         motivo, detalle = _motivo_bandeja(conn, datos)
         campana = datos.campana if datos.campana and conn.execute(
             "SELECT 1 FROM campanas WHERE campana_id = ?", (datos.campana,)).fetchone() else None
@@ -170,7 +244,7 @@ def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_c
         conn.executemany("INSERT INTO solicitud_items (solicitud_id, sku, cantidad) VALUES (?, ?, ?)",
                          [(sid, i.sku, i.cantidad) for i in datos.items])
         if motivo is None:
-            total, vigencia = _aplicar_precio(conn, cfg, sid, datos.tipo_cliente)
+            total, vigencia = _aplicar_precio(conn, cfg, sid, segmento)
             conn.execute(
                 "UPDATE solicitudes SET estado = 'precio_enviado', respuesta_automatica = true, valor_cotizado = ?,"
                 " vigencia_hasta = ?, price_sent_at = ?, actualizado_en = ? WHERE solicitud_id = ?",
@@ -178,12 +252,14 @@ def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_c
             seguimiento.programar(conn, cfg, sid)
         else:
             conn.execute("UPDATE solicitudes SET estado = 'en_bandeja' WHERE solicitud_id = ?", (sid,))
+        if usuario_id:
+            auditar(conn, usuario_id, "registrar_solicitud", "solicitudes", sid, None, {"canal": datos.canal})
     # Llamadas externas fuera de la transacción.
     if motivo is None:
         datos_envio = seguimiento.datos_respuesta(conn, sid, cfg=cfg)
         if datos.autoriza_seguimiento:
             datos_envio["enlace_baja"] = seguimiento.enlace_baja(cfg, sid)
-        if not make.enviar(cfg, "respuesta", datos_envio):
+        if c["correo"] and not make.enviar(cfg, "respuesta", datos_envio):
             conn.execute("UPDATE solicitudes SET envio_pendiente = true WHERE solicitud_id = ?", (sid,))
     else:
         conocimiento = filas(conn.execute("SELECT pregunta, respuesta FROM conocimiento WHERE activo").fetchall())
@@ -200,15 +276,15 @@ def crear_solicitud(datos: SolicitudIn, request: Request, conn=Depends(obtener_c
 
 
 def _respuesta_publica(conn, sid: int, cfg=None) -> dict:
-    s = conn.execute("SELECT solicitud_id AS id, codigo, estado, valor_cotizado, vigencia_hasta, envio_pendiente FROM solicitudes"
-                     " WHERE solicitud_id = ?", (sid,)).fetchone()
+    s = conn.execute("SELECT s.solicitud_id AS id, s.codigo, s.estado, s.valor_cotizado, s.vigencia_hasta, s.envio_pendiente, c.correo"
+                     " FROM solicitudes s JOIN clientes c ON c.cliente_id = s.cliente_id WHERE s.solicitud_id = ?", (sid,)).fetchone()
     r = {"id": s["id"], "codigo": s["codigo"], "estado": s["estado"]}
     if s["estado"] == "precio_enviado":
         r.update(precio_total=s["valor_cotizado"], vigencia_hasta=s["vigencia_hasta"], items=filas(conn.execute(
             "SELECT i.sku, p.nombre AS producto, i.cantidad, i.precio_unitario FROM solicitud_items i"
             " JOIN productos p ON p.sku = i.sku WHERE i.solicitud_id = ? ORDER BY i.item_id", (sid,)).fetchall()))
         # Solo se promete el correo si salió: si quedó pendiente, el cliente guarda su número.
-        r["correo_enviado"] = not s["envio_pendiente"]
+        r["correo_enviado"] = bool(s["correo"]) and not s["envio_pendiente"]
         r["mensaje"] = ("Le enviamos la cotización a su correo." if r["correo_enviado"] else
                         "Esta es su cotización. El correo todavía no ha salido: guarde el número de solicitud o una captura de esta página.")
         r["whatsapp_url"] = whatsapp_url(cfg, s["codigo"]) if cfg else None
@@ -237,7 +313,6 @@ def baja(datos: Baja, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
 
 # ---------- Bandeja del asesor ----------
 
-personal = requiere_rol("asesor", "gerencia")
 ORDEN_URGENCIA = "CASE urgencia WHEN 'alta' THEN 0 WHEN 'media' THEN 1 WHEN 'baja' THEN 2 ELSE 3 END"
 
 
@@ -361,8 +436,9 @@ def confirmar(sid: int, request: Request, datos: Confirmar | None = None, conn=D
     envio = seguimiento.datos_respuesta(conn, sid, borrador, cfg=cfg)
     if s["autoriza_seguimiento"]:
         envio["enlace_baja"] = seguimiento.enlace_baja(cfg, sid)
-    enviado = make.enviar(cfg, "respuesta", envio)
-    if not enviado:
+    # Sin correo no hay nada que reintentar: el asesor le da el precio por el canal en que escribió.
+    enviado = bool(envio["correo"]) and make.enviar(cfg, "respuesta", envio)
+    if envio["correo"] and not enviado:
         conn.execute("UPDATE solicitudes SET envio_pendiente = true WHERE solicitud_id = ?", (sid,))
     return {"precio_total": total, "vigencia_hasta": vigencia, "correo_enviado": bool(enviado)}
 

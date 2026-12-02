@@ -19,9 +19,13 @@
 | Login | `/login` | público | `POST /api/auth/login` | — · — · "Usuario o contraseña incorrectos" (mismo mensaje para ambos casos) · redirige a bandeja | Bloqueo tras intentos fallidos |
 | Bandeja | `/bandeja` | asesor, gerencia | `GET /api/bandeja`, `PATCH …/borrador`, `POST …/confirmar`, `/api/imagenes` (fotos de la solicitud; en *Cerradas*, «Ver fotos» solo para gerencia: ver y eliminar) | "Cargando" · "Sin solicitudes pendientes" · "Gemini no disponible: escribe la respuesta tú" · "Precio enviado" | El borrador no puede quedar vacío al confirmar |
 | Cierre | modal en bandeja | asesor, gerencia | `POST …/cierre` | — · — · "No hay existencias suficientes" (409) · "Cerrada" | Motivo obligatorio si es perdida (lista cerrada) |
+| Registrar pedido | `/cotizar` | asesor, gerencia | `GET /api/clientes`, `POST /api/solicitudes/equipo` | … · «No está registrado» · … · precio en pantalla, o «Quedó en la bandeja» | Cliente, repuesto, canal y autorización Ley 1581 obligatorios |
 | Existencias | `/existencias` | asesor, gerencia | `GET /api/existencias` | … · — · … · tabla con reorden resaltado | — |
 | Precios y reglas | `/gerencia/precios` | gerencia | `PUT /api/productos/{sku}/precio`, `/api/reglas-precio`, `/api/imagenes` (botón «Fotos» por referencia) | … · … · … · "Guardado" | Precio > 0; porcentaje 0–100 |
 | RFM | `/gerencia/rfm` | gerencia | `GET /api/rfm` | … | — |
+| Clientes | `/gerencia/clientes` | gerencia | `GET, PUT /api/clientes` | … · «Ningún cliente coincide» · … · «Cliente actualizado» | Cambiar el tipo pide confirmación |
+| Campañas | `/gerencia/campanas` | gerencia | `/api/campanas` | … · — · … · código y enlace para copiar | Fecha final ≥ inicial; inversión ≥ 0 |
+| Preguntas de la IA | `/gerencia/conocimiento` | gerencia | `/api/conocimiento` | … · «Aún no hay preguntas» · … · «Pregunta actualizada» | Sin precios ni descuentos |
 | Usuarios | `/gerencia/usuarios` | gerencia | `/api/usuarios` | … | Contraseña con la política de [DD-07] |
 | Auditoría | `/gerencia/auditoria` | gerencia | `GET /api/auditoria` | … | — |
 | Resultados | `/gerencia/` | gerencia | `GET /api/resultados` | … | — |

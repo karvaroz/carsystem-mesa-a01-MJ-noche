@@ -28,11 +28,12 @@ ESQUEMA = {
 # dígitos. Un año de vehículo (1950–2039) no es un precio, salvo que siga una moneda, unidad o decimal ("2000 c/u").
 _PARECE_PRECIO = re.compile(
     r"\$|€|usd|\bcop(?![a-záéíóúñ])|cop\b|pesos|d[oó]lares|\beuros?\b|\blucas\b|\d\s*%|por\s*ciento|\bmil\b(?!\s+(?:gracias|disculpas))|\d\s*mil\b|mill[oó]n"
+    r"|\b(?:cuestan?|valen?)\s+\d+(?!\d|\s*(?:d[ií]as|mes|años))|\wcientos\b|\d['’]\d{3}"
     r"|\d{1,3}(?:\.\d{3})+|\d{1,3}(?:[,\s]\d{3})+(?!\d)"
     r"|(?<!\d)(?!(?:19[5-9]|20[0-3])\d(?!\d|[.,]\d|\s*(?:c/u|/\s*u|cada|(?:la|por)\s+unidad|k\b)))\d{4,}", re.IGNORECASE)
 
 
-def _menciona_precio(texto: str) -> bool:
+def menciona_precio(texto: str) -> bool:
     return bool(_PARECE_PRECIO.search(texto) or montos.extraer(texto))
 
 
@@ -56,7 +57,7 @@ def validar_salida(datos: dict) -> dict | None:
     if not isinstance(datos, dict) or datos.get("urgencia") not in ("alta", "media", "baja"):
         return None
     borrador = datos.get("borrador")
-    if not isinstance(borrador, str) or not borrador.strip() or _menciona_precio(borrador):
+    if not isinstance(borrador, str) or not borrador.strip() or menciona_precio(borrador):
         return None
     faltantes = [str(x)[:120] for x in datos.get("datos_faltantes") or [] if isinstance(x, str)][:10]
     return {"urgencia": datos["urgencia"], "borrador": borrador.strip()[:2000], "datos_faltantes": faltantes}

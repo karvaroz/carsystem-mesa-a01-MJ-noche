@@ -60,6 +60,8 @@ def test_sr05_borrador_con_precio_se_descarta():
     "Para su Renault Logan 2015, ¿nos confirma el motor?",
     "Sirve para modelos 2014-2019.",
     "Mil gracias por escribirnos.",
+    "La garantía vale 12 meses.",
+    "Atendemos a cientos de talleres.",
     "Para su Mazda 3 2016, envíenos una copia de la tarjeta de propiedad.",
 ])
 def test_sr05_borrador_con_anio_del_vehiculo_se_conserva(borrador):
@@ -69,7 +71,7 @@ def test_sr05_borrador_con_anio_del_vehiculo_se_conserva(borrador):
 @pytest.mark.parametrize("borrador", [
     "Se la dejo en 90 mil.", "Le sale en 90k.", "Le sale en ciento veinte mil.", "Vale 1,2 millones.", "Cuesta un millón.",
     "Le damos 10 por ciento.", "Le queda en 9500.", "Le queda en 128000.", "Le queda en 128.000.", "Le queda en 50 pesos.",
-    "128.000COP", "COP128.000,00", "128.000,00", "1.234.000c/u", "-128.000cop", "2000COP", "2000,00", "2000 c/u", "2000mil", "2000k",
+    "128.000COP", "COP128.000,00", "128.000,00", "1.234.000c/u", "-128.000cop", "2000COP", "2000,00", "2000 c/u", "2000mil", "2000k", "Cuesta 500.", "Cuesta 2000.", "Vale 1990.", "Son 8'000.", "Cuesta ochocientos.",
     "128,000", "128 000", "10 porciento", "90 dólares", "90 lucas",
     "USD 2000", "2000 USD", "€2000", "2000/u", "2000 la unidad",
 ])

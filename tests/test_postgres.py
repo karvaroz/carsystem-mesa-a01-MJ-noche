@@ -219,7 +219,7 @@ def test_respaldo_anterior_a_v4_se_restaura(cliente, cfg, tmp_path, base_vacia):
     respaldo.restaurar(copia, cfg, base_vacia)
     destino = conectar(cfg, base_vacia)
     assert destino.execute("SELECT DISTINCT origen FROM solicitud_items").fetchall() == [{"origen": "web"}]
-    assert destino.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "6"
+    assert destino.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "7"
 
 
 RAIZ_REPO = Path(__file__).resolve().parents[1]

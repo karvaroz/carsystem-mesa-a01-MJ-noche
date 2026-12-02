@@ -54,8 +54,10 @@ def revisar_alertas(conn, cfg) -> list[str]:
     if cfg.roas_umbral is None:
         return []
     avisadas = []
+    # Una campaña en curso que aún no vende no es una alerta: el aviso sale una sola vez y se gastaría el primer día.
+    en_curso = {r[0] for r in conn.execute("SELECT campana_id FROM campanas WHERE fecha_fin >= (now() AT TIME ZONE 'America/Bogota')::date")}
     for m in metricas(conn):
-        if m["roas"] is None or m["roas"] >= cfg.roas_umbral:
+        if m["roas"] is None or m["roas"] >= cfg.roas_umbral or (m["campana_id"] in en_curso and not m["embudo"]["ventas"]):
             continue
         clave = f"alerta_roas:{m['campana_id']}"
         if conn.execute("SELECT 1 FROM meta WHERE clave = ?", (clave,)).fetchone():

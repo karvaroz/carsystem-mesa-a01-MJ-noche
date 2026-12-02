@@ -25,6 +25,7 @@
 | `GET /api/catalogo?marca&linea&anio&q` | público | productos, compatibilidades, saldo_actual | Filtros → lista `{sku, producto, categoria, precio_cop, disponible: bool, requiere_asesor}` (sin cantidades exactas) | R1-05, R5-03 |
 | `GET /api/catalogo/{sku}` | público | productos, compatibilidades, saldo_actual | → ficha con compatibilidades | R1-05 |
 | `POST /api/solicitudes` | público | clientes, solicitudes, solicitud_items, campanas | `{nombre, correo, tipo_cliente, canal, items:[{sku,cantidad}], vehiculo{marca,linea,anio}, mensaje, acepta_ley_1581: true, autoriza_seguimiento, campana?}` (`campana`: `CMP-01` o `WA-CMP01`; un código desconocido se ignora) → 201 `{id, estado, precio?, vigencia_hasta?}` | R1-06, R1-07, NEG-01, SEC-05 |
+| `POST /api/solicitudes/equipo` | asesor, gerencia | clientes, solicitudes, solicitud_items | Como `POST /api/solicitudes`, con `cliente_id` de un cliente conocido **o** `nombre` y `tipo_cliente`; `canal` obligatorio y `correo` opcional. El precio usa el tipo registrado del cliente. Sin correo no hay envío ni seguimiento | R1-06, KPI-04 |
 | `POST /api/seguimiento/baja` | público (token firmado del correo) | solicitudes | `{token}` → 200 | SEC-11 |
 | `POST /api/auth/login` | público | usuarios, sesiones | `{usuario, contrasena}` → 200 + cookie | SEC-01 |
 | `POST /api/auth/logout` | asesor, gerencia | sesiones | → 204 | SEC-01 |
@@ -40,6 +41,10 @@
 | `GET /api/auditoria` | **gerencia** | auditoria | → lista paginada | SEC-06 |
 | `GET /api/kpi` | powerbi (lectura, [DD-11]) | solicitudes, cierres, recordatorios, campanas, hist_* | → `{indicadores:[{id, nombre, linea_base, meta, valor_actual}], por_canal, por_segmento, por_campana:[{embudo:{contactos, cotizaciones, ventas}, talleres, conversion_pct, costo_por_venta_cop, roas, ventas_recuperadas}]}` **sin datos personales** | R2-11, KPI-01…09 |
 | `GET /api/kpi/solicitudes` | powerbi | solicitudes, cierres | → filas sin nombre ni correo: `{id, canal, segmento, campana, first_message_at, price_sent_at, estado}` | R1-10, H4 |
+| `GET /api/clientes?q` | asesor, gerencia | clientes | → hasta 100 `{id, nombre, segmento, ciudad, condicion_pago, dias_credito, tiene_correo}`; nunca el correo (SR-18) | SEC-05 |
+| `PUT /api/clientes/{id}` | gerencia | clientes | `{nombre, segmento, ciudad, dias_credito}` (0 = contado) | NEG-11 |
+| `GET, POST /api/campanas` · `PUT /api/campanas/{id}` | gerencia | campanas | `{nombre, canal, tipo, fecha_inicio, fecha_fin, objetivo, inversion_cop}`; el código lo asigna la API. Las del expediente no se editan (409) | NEG-01, NEG-02 |
+| `GET, POST /api/conocimiento` · `PUT /api/conocimiento/{id}` | gerencia | conocimiento | `{pregunta, respuesta, activo}`; sin precios (422) y con 40 activas como máximo (409) | NEG-05 |
 | `GET /api/salud` | público | — | → `{ok: true}` (sin versión ni detalles) | R2-16 |
 
 ## Integraciones salientes (solo desde la API)

@@ -164,7 +164,7 @@ python -m scripts.respaldo --probar     # respaldo + prueba de restauración (SE
 ## Estado
 - [x] Cotización automática, bandeja, tablero y agente de WhatsApp
 - [x] Infraestructura en AWS con Terraform y primer despliegue
-- [ ] Fotos de productos y solicitudes, con subida directa a S3 (fase 2): código listo ([ADR-008](docs/architecture/decisions/ADR-008-fotos-s3.md)); faltan la migración v6, `terraform apply` y el despliegue
+- [ ] Fotos de productos y solicitudes, con subida directa a S3 (fase 2): código listo ([ADR-008](docs/architecture/decisions/ADR-008-fotos-s3.md)); faltan las migraciones v6 y v7, `terraform apply` y el despliegue
 - [ ] Retiro del entorno de AWS después de la evaluación
 
 El análisis del caso y los datos de origen están en [bootcamp_carsystem](https://github.com/karvaroz/bootcamp_carsystem).

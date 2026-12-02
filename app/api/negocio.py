@@ -1,0 +1,175 @@
+"""Datos del negocio que se administran desde la interfaz: clientes, campañas y preguntas de la IA.
+
+Escribe solo gerencia. El personal busca clientes para cotizarles; el correo del cliente nunca sale por aquí (SR-18)."""
+from datetime import date
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.auth.seguridad import requiere_rol
+from app.db.conexion import auditar, fila, filas, transaccion
+from app.deps import obtener_conn
+from app.ia.gemini import menciona_precio
+
+router = APIRouter(prefix="/api", tags=["negocio"])
+personal = requiere_rol("asesor", "gerencia")
+gerencia = requiere_rol("gerencia")
+
+
+class Estricto(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+# ---------- Clientes ----------
+
+CLIENTE = ("SELECT cliente_id AS id, nombre, segmento, ciudad, condicion_pago, dias_credito, correo IS NOT NULL AS tiene_correo"
+           " FROM clientes")
+
+
+@router.get("/clientes")
+def clientes(q: str | None = Query(None, max_length=80), conn=Depends(obtener_conn), u=Depends(personal)):
+    """Hasta 100 clientes por nombre, código o ciudad."""
+    patron = "%" + (q or "").strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    return filas(conn.execute(CLIENTE + " WHERE nombre ILIKE ? OR cliente_id ILIKE ? OR ciudad ILIKE ? ORDER BY nombre, cliente_id LIMIT 100",
+                              (patron, patron, patron)).fetchall())
+
+
+class ClienteCambio(Estricto):
+    nombre: str = Field(min_length=2, max_length=80)
+    segmento: Literal["Taller", "Particular"]
+    ciudad: str | None = Field(None, max_length=60)
+    dias_credito: int = Field(ge=0, le=120)  # 0 = contado
+
+
+@router.put("/clientes/{cliente_id}")
+def cambiar_cliente(cliente_id: str, datos: ClienteCambio, conn=Depends(obtener_conn), u=Depends(gerencia)):
+    with transaccion(conn, usuario_id=u["id"]):
+        antes = fila(conn.execute("SELECT nombre, segmento, ciudad, dias_credito FROM clientes WHERE cliente_id = ? FOR UPDATE",
+                                  (cliente_id,)).fetchone())
+        if antes is None:
+            raise HTTPException(404, "Cliente no encontrado.")
+        nuevo = datos.model_dump() | {"ciudad": datos.ciudad or None}
+        cambios = {k: v for k, v in nuevo.items() if v != antes[k]}
+        if cambios:
+            conn.execute("UPDATE clientes SET nombre = ?, segmento = ?, ciudad = ?, dias_credito = ?, condicion_pago = ? WHERE cliente_id = ?",
+                         (nuevo["nombre"], nuevo["segmento"], nuevo["ciudad"], nuevo["dias_credito"],
+                          "Crédito" if nuevo["dias_credito"] else "Contado", cliente_id))
+            # La auditoría no se puede borrar: del nombre solo queda que cambió, no el dato personal (Ley 1581).
+            auditar(conn, u["id"], "cambiar_cliente", "clientes", cliente_id,
+                    {k: antes[k] for k in cambios if k != "nombre"},
+                    {k: "corregido" if k == "nombre" else v for k, v in cambios.items()})
+    return {"id": cliente_id}
+
+
+# ---------- Campañas ----------
+
+# Las del expediente traen contactos_registrados: son la línea base del tablero y no se editan.
+CAMPANA = ("SELECT campana_id AS id, nombre, canal, tipo, fecha_inicio, fecha_fin, objetivo_declarado AS objetivo, inversion_cop,"
+           " contactos_registrados IS NULL AS editable FROM campanas")
+
+
+class Campana(Estricto):
+    nombre: str = Field(min_length=3, max_length=80)
+    canal: str = Field(min_length=2, max_length=40)
+    tipo: Literal["Pauta", "Orgánico", "Difusión", "Perfil local"]
+    fecha_inicio: date
+    fecha_fin: date
+    objetivo: str | None = Field(None, max_length=200)
+    inversion_cop: int = Field(ge=0, le=1_000_000_000)
+
+    @model_validator(mode="after")
+    def _fechas(self):
+        if self.fecha_fin < self.fecha_inicio:
+            raise ValueError("La fecha final es anterior a la inicial.")
+        return self
+
+    def valores(self) -> tuple:
+        return (self.nombre, self.canal, self.tipo, self.fecha_inicio, self.fecha_fin, self.objetivo or None, self.inversion_cop)
+
+
+@router.get("/campanas")
+def campanas(conn=Depends(obtener_conn), u=Depends(gerencia)):
+    return filas(conn.execute(CAMPANA + " ORDER BY campana_id DESC").fetchall())
+
+
+@router.post("/campanas", status_code=201)
+def crear_campana(datos: Campana, conn=Depends(obtener_conn), u=Depends(gerencia)):
+    with transaccion(conn, inmediata=True, usuario_id=u["id"]):  # bloqueo: dos altas a la vez no toman el mismo código
+        numero = conn.execute("SELECT COALESCE(MAX(substr(campana_id, 5)::int), 0) + 1 FROM campanas WHERE campana_id ~ '^CMP-[0-9]{2}$'").fetchone()[0]
+        if numero > 99:
+            raise HTTPException(409, "No hay más códigos de campaña disponibles.")
+        cid = f"CMP-{numero:02d}"
+        conn.execute("INSERT INTO campanas (campana_id, nombre, canal, tipo, fecha_inicio, fecha_fin, objetivo_declarado, inversion_cop)"
+                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (cid, *datos.valores()))
+        auditar(conn, u["id"], "crear_campana", "campanas", cid, None, datos.model_dump(mode="json"))
+    return {"id": cid}
+
+
+@router.put("/campanas/{cid}")
+def editar_campana(cid: str, datos: Campana, conn=Depends(obtener_conn), u=Depends(gerencia)):
+    with transaccion(conn, inmediata=True, usuario_id=u["id"]):
+        antes = fila(conn.execute(CAMPANA + " WHERE campana_id = ?", (cid,)).fetchone())
+        if antes is None:
+            raise HTTPException(404, "Campaña no encontrada.")
+        if not antes["editable"]:
+            raise HTTPException(409, "Esta campaña es del expediente: es la línea base del tablero y no se edita.")
+        conn.execute("UPDATE campanas SET nombre = ?, canal = ?, tipo = ?, fecha_inicio = ?, fecha_fin = ?, objetivo_declarado = ?,"
+                     " inversion_cop = ? WHERE campana_id = ?", (*datos.valores(), cid))
+        auditar(conn, u["id"], "editar_campana", "campanas", cid, antes, datos.model_dump(mode="json"))
+    return {"id": cid}
+
+
+# ---------- Preguntas de la IA (base de conocimiento, NEG-05) ----------
+
+MAX_ACTIVAS = 40  # todas las activas viajan en cada consulta a Gemini
+PREGUNTA = "SELECT conocimiento_id AS id, pregunta, respuesta, version, activo FROM conocimiento"
+
+
+class Pregunta(Estricto):
+    pregunta: str = Field(min_length=5, max_length=200)
+    respuesta: str = Field(min_length=5, max_length=600)
+    activo: bool = True
+
+    @field_validator("pregunta", "respuesta")
+    @classmethod
+    def _sin_precios(cls, v: str) -> str:
+        """La IA no recibe precios (SR-05); además, un borrador que los repita se descarta."""
+        if menciona_precio(v):
+            raise ValueError("No escriba precios, descuentos ni números largos: el precio siempre lo calcula el sistema.")
+        return v
+
+
+def _cupo(conn, datos: Pregunta, excepto: int | None = None) -> None:
+    activas = conn.execute("SELECT COUNT(*) FROM conocimiento WHERE activo AND conocimiento_id IS DISTINCT FROM ?", (excepto,)).fetchone()[0]
+    if datos.activo and activas >= MAX_ACTIVAS:
+        raise HTTPException(409, f"Ya hay {MAX_ACTIVAS} preguntas activas, el máximo. Desactive una primero.")
+
+
+@router.get("/conocimiento")
+def conocimiento(conn=Depends(obtener_conn), u=Depends(gerencia)):
+    return filas(conn.execute(PREGUNTA + " ORDER BY conocimiento_id").fetchall())
+
+
+@router.post("/conocimiento", status_code=201)
+def crear_pregunta(datos: Pregunta, conn=Depends(obtener_conn), u=Depends(gerencia)):
+    with transaccion(conn, inmediata=True, usuario_id=u["id"]):
+        _cupo(conn, datos)
+        pid = conn.execute("INSERT INTO conocimiento (pregunta, respuesta, activo) VALUES (?, ?, ?) RETURNING conocimiento_id",
+                           (datos.pregunta, datos.respuesta, datos.activo)).fetchone()["conocimiento_id"]
+        auditar(conn, u["id"], "crear_pregunta", "conocimiento", pid, None, datos.model_dump())
+    return {"id": pid}
+
+
+@router.put("/conocimiento/{pid}")
+def editar_pregunta(pid: int, datos: Pregunta, conn=Depends(obtener_conn), u=Depends(gerencia)):
+    with transaccion(conn, inmediata=True, usuario_id=u["id"]):
+        antes = fila(conn.execute(PREGUNTA + " WHERE conocimiento_id = ?", (pid,)).fetchone())
+        if antes is None:
+            raise HTTPException(404, "Pregunta no encontrada.")
+        _cupo(conn, datos, pid)
+        texto_nuevo = (datos.pregunta, datos.respuesta) != (antes["pregunta"], antes["respuesta"])
+        conn.execute("UPDATE conocimiento SET pregunta = ?, respuesta = ?, activo = ?, version = version + ? WHERE conocimiento_id = ?",
+                     (datos.pregunta, datos.respuesta, datos.activo, int(texto_nuevo), pid))
+        auditar(conn, u["id"], "editar_pregunta", "conocimiento", pid, antes, datos.model_dump())
+    return {"id": pid}
