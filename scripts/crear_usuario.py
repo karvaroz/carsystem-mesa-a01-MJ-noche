@@ -9,7 +9,6 @@ import sys
 
 from app.auth.seguridad import MIN_LONGITUD_CONTRASENA, hash_contrasena
 from app.config import cargar_config
-from app.db.cargar import cargar
 from app.db.conexion import ahora, auditar, conectar
 
 
@@ -41,7 +40,6 @@ def main() -> int:
     p.add_argument("--si-no-hay", action="store_true", help="Crea gerencia y asesor solo si no hay usuarios")
     a = p.parse_args()
     cfg = cargar_config()
-    cargar(cfg)
     conn = conectar(cfg)
     if a.si_no_hay:
         if conn.execute("SELECT COUNT(*) FROM usuarios").fetchone()[0]:

@@ -41,26 +41,32 @@ CREATE TABLE IF NOT EXISTS vendedores (
   creado_en timestamptz NOT NULL DEFAULT now()
 );
 
--- Solicitudes: datos de la bandeja y del agente.
+-- Solicitudes: datos de la bandeja y el código COT-XXXXX que el cliente usa en WhatsApp.
 ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS origen text;
 ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS motivo_bandeja text;
 ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS datos_faltantes text;
 ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS actualizado_por bigint REFERENCES usuarios (usuario_id);
 ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS codigo text;
-ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS wa_id text;
-ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS vendedor_id bigint REFERENCES vendedores (vendedor_id);
-ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS compra_solicitada_en timestamptz;
-ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS vendedor_avisado_en timestamptz;
-ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS resumen_ia text;
-ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS objeciones_ia text;
-ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS cambios_chat text;
-ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS montos_oficiales text;
-ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS pct_oficiales text;
-ALTER TABLE solicitudes ADD COLUMN IF NOT EXISTS estado_conversacion text NOT NULL DEFAULT 'sin_whatsapp'
-  CONSTRAINT solicitudes_estado_conversacion_check
-  CHECK (estado_conversacion IN ('sin_whatsapp', 'abierta', 'confirmando', 'compra_confirmada'));
 CREATE UNIQUE INDEX IF NOT EXISTS solicitudes_codigo ON solicitudes (codigo) WHERE codigo IS NOT NULL;
-CREATE INDEX IF NOT EXISTS solicitudes_wa ON solicitudes (wa_id) WHERE wa_id IS NOT NULL;
+
+-- Estado de la conversación de WhatsApp, una fila por cotización. Va aparte de solicitudes a propósito: el trigger de
+-- auditoría de v3 copia la fila completa de solicitudes en la auditoría inmutable, y aquí hay datos personales
+-- (número de WhatsApp, resúmenes de la IA) y cambios en cada turno del agente que no deben quedar allí (Ley 1581).
+CREATE TABLE IF NOT EXISTS conversaciones_whatsapp (
+  solicitud_id bigint PRIMARY KEY REFERENCES solicitudes (solicitud_id),
+  wa_id text,
+  estado text NOT NULL DEFAULT 'sin_whatsapp' CHECK (estado IN ('sin_whatsapp', 'abierta', 'confirmando', 'compra_confirmada')),
+  vendedor_id bigint REFERENCES vendedores (vendedor_id),
+  compra_solicitada_en timestamptz,
+  vendedor_avisado_en timestamptz,
+  resumen_ia text CHECK (char_length(resumen_ia) <= 2000),
+  objeciones_ia text CHECK (char_length(objeciones_ia) <= 2000),
+  cambios_chat text,
+  montos_oficiales text,
+  pct_oficiales text,
+  actualizado_en timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS conversaciones_whatsapp_wa ON conversaciones_whatsapp (wa_id) WHERE wa_id IS NOT NULL;
 
 ALTER TABLE solicitud_items ADD COLUMN IF NOT EXISTS origen text NOT NULL DEFAULT 'web'
   CONSTRAINT solicitud_items_origen_check CHECK (origen IN ('web', 'agente'));
@@ -88,10 +94,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS mensajes_whatsapp_meta ON mensajes_whatsapp (m
 ALTER TABLE restablecimientos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE vendedores ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mensajes_whatsapp ENABLE ROW LEVEL SECURITY;
+ALTER TABLE conversaciones_whatsapp ENABLE ROW LEVEL SECURITY;
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['restablecimientos', 'vendedores', 'mensajes_whatsapp'] LOOP
+  FOREACH t IN ARRAY ARRAY['restablecimientos', 'vendedores', 'mensajes_whatsapp', 'conversaciones_whatsapp'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'carsystem' AND tablename = t AND policyname = 'api') THEN
       EXECUTE format('CREATE POLICY api ON carsystem.%I TO carsystem_api USING (true) WITH CHECK (true)', t);
     END IF;
@@ -100,10 +107,23 @@ END $$;
 DROP TRIGGER IF EXISTS auditar ON vendedores;
 CREATE TRIGGER auditar AFTER INSERT OR DELETE OR UPDATE ON vendedores FOR EACH ROW EXECUTE FUNCTION fn_auditar('vendedor_id');
 
--- Permisos de la API: los de v3 más lo nuevo. La auditoría de eventos sin fila (inicio de sesión, bloqueo, envío
--- de enlaces) la inserta la API; el trigger fn_auditoria_inmutable impide modificarla o borrarla.
-GRANT INSERT ON auditoria TO carsystem_api;
-GRANT SELECT, INSERT, UPDATE ON restablecimientos, vendedores, mensajes_whatsapp TO carsystem_api;
+-- Eventos de negocio sin cambio de fila (inicio de sesión, bloqueo, envío de enlaces, cierre…). La API no inserta en
+-- auditoria directamente: usa esta función, que no admite los nombres de los triggers (INSERT/UPDATE/DELETE), así
+-- nadie puede fabricar una fila que parezca un cambio registrado por la base.
+CREATE OR REPLACE FUNCTION registrar_evento(p_usuario_id bigint, p_accion text, p_tabla text, p_registro_id text,
+                                            p_antes jsonb, p_despues jsonb) RETURNS void
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path TO carsystem, pg_temp AS $$
+BEGIN
+  IF p_accion IS NULL OR upper(p_accion) IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE') OR char_length(p_accion) > 60 THEN
+    RAISE EXCEPTION 'acción de auditoría no permitida: %', p_accion USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  INSERT INTO auditoria (usuario_id, accion, tabla, registro_id, antes, despues)
+  VALUES (p_usuario_id, p_accion, p_tabla, p_registro_id, p_antes, p_despues);
+END $$;
+REVOKE ALL ON FUNCTION registrar_evento(bigint, text, text, text, jsonb, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION registrar_evento(bigint, text, text, text, jsonb, jsonb) TO carsystem_api;
+REVOKE INSERT ON auditoria FROM carsystem_api;
+GRANT SELECT, INSERT, UPDATE ON restablecimientos, vendedores, mensajes_whatsapp, conversaciones_whatsapp TO carsystem_api;
 -- El agente quita productos del carrito de una cotización abierta (app/agente/servicio.py, modificar_carrito).
 GRANT DELETE ON solicitud_items TO carsystem_api;
 

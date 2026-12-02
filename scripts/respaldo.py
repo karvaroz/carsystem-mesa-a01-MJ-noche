@@ -20,7 +20,7 @@ import psycopg
 from psycopg import conninfo, sql
 
 from app.config import RAIZ, Config, cargar_config
-from app.db.conexion import ESQUEMA, conectar, preparar_base, version_esquema
+from app.db.conexion import ESQUEMA, MIGRACIONES, conectar, preparar_base, version_esquema
 
 
 def _tablas(conn) -> list[str]:
@@ -62,12 +62,19 @@ def restaurar(respaldo: Path, cfg: Config, url_destino: str) -> None:
             for tabla, filas in datos["tablas"].items():
                 if not filas:
                     continue
+                # Solo las columnas que trae el respaldo: las que la base agregó después conservan su valor por defecto.
+                en_respaldo = set().union(*(f.keys() for f in filas))
                 columnas = [r[0] for r in conn.execute(
                     "SELECT column_name FROM information_schema.columns WHERE table_schema = ? AND table_name = ?"
-                    " AND is_generated = 'NEVER' ORDER BY ordinal_position", (ESQUEMA, tabla)).fetchall()]
+                    " AND is_generated = 'NEVER' ORDER BY ordinal_position", (ESQUEMA, tabla)).fetchall() if r[0] in en_respaldo]
                 lista = sql.SQL(", ").join(map(sql.Identifier, columnas))
                 conn.execute(sql.SQL("INSERT INTO {t} ({c}) OVERRIDING SYSTEM VALUE SELECT {c} FROM json_populate_recordset(null::{t}, {j}::json)")
                              .format(t=sql.Identifier(tabla), c=lista, j=sql.Literal(json.dumps(filas))))
+            # Un respaldo de una versión anterior queda en la versión actual: se reaplican las migraciones (idempotentes).
+            conn.execute("SET LOCAL session_replication_role = origin")
+            for _numero, migracion in MIGRACIONES:
+                conn.executescript(migracion.read_text(encoding="utf-8"))
+            conn.execute(sql.SQL("SET search_path TO {}, pg_temp").format(sql.Identifier(ESQUEMA)))
             # Las identidades siguen desde el mayor valor restaurado.
             for r in conn.execute(
                     "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = ? AND is_identity = 'YES'",

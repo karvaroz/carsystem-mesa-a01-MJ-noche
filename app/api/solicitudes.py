@@ -13,7 +13,7 @@ from app.agente.servicio import asignar_codigo, whatsapp_url
 from app.ia import gemini
 from app.integraciones import make, seguimiento
 from app.reglas import campanas
-from app.reglas.precio import cotizar
+from app.reglas.precio import TOTAL_MAXIMO, TotalFueraDeRango, cotizar
 
 router = APIRouter(prefix="/api", tags=["solicitudes"])
 CORREO = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
@@ -45,6 +45,17 @@ class SolicitudIn(Estricto):
     canal: Literal["WhatsApp", "Mostrador", "Teléfono", "Instagram", "Correo", "Web"] = "Web"
     items: list[Item] = Field(min_length=1, max_length=5)
     vehiculo: Vehiculo | None = None
+
+    @field_validator("items")
+    @classmethod
+    def _una_linea_por_referencia(cls, v: list[Item]) -> list[Item]:
+        """La misma referencia dos veces se suma en una línea (v3: UNIQUE (solicitud_id, sku))."""
+        suma: dict[str, int] = {}
+        for it in v:
+            suma[it.sku] = suma.get(it.sku, 0) + it.cantidad
+        if any(c > 50 for c in suma.values()):
+            raise ValueError("Máximo 50 unidades por referencia.")
+        return [Item(sku=s, cantidad=c) for s, c in suma.items()]
     mensaje: str | None = Field(None, max_length=1000)
     origen: Literal[ORIGENES] | None = None  # type: ignore[valid-type]
     campana: str | None = Field(None, pattern=r"^CMP-\d{2}$")
@@ -72,8 +83,13 @@ def _cliente(conn, datos: SolicitudIn) -> str:
     if c:
         conn.execute("UPDATE clientes SET autoriza_datos = true, autoriza_datos_en = ? WHERE cliente_id = ?", (t, c["cliente_id"]))
         return c["cliente_id"]
-    n = conn.execute("SELECT COUNT(*) FROM clientes WHERE cliente_id LIKE 'C1%' AND length(cliente_id) = 4").fetchone()[0]
-    nuevo = f"C{100 + n + 1}"
+    # Clientes nuevos desde C101; v3 admite C000–C999 (^C[0-9]{3}$).
+    ultimo = conn.execute("SELECT MAX(substr(cliente_id, 2)::int) FROM clientes WHERE cliente_id ~ '^C[0-9]{3}$'"
+                          " AND substr(cliente_id, 2)::int > 100").fetchone()[0]
+    siguiente = (ultimo or 100) + 1
+    if siguiente > 999:
+        raise HTTPException(503, "No hay más códigos de cliente disponibles; avise a un asesor.")
+    nuevo = f"C{siguiente:03d}"
     conn.execute(
         "INSERT INTO clientes (cliente_id, nombre, segmento, condicion_pago, correo, autoriza_datos, autoriza_datos_en)"
         " VALUES (?, ?, ?, 'Contado', ?, true, ?)", (nuevo, datos.nombre, datos.tipo_cliente, datos.correo, t))
@@ -221,8 +237,10 @@ def bandeja(estado: Literal["pendientes", "abiertas"] = "pendientes", conn=Depen
     sols = filas(conn.execute(
         "SELECT s.solicitud_id AS id, s.estado, s.canal, s.urgencia, s.borrador_ia, s.datos_faltantes, s.motivo_bandeja, s.mensaje_cliente,"
         " s.vehiculo_marca, s.vehiculo_linea, s.vehiculo_anio, s.valor_cotizado, s.vigencia_hasta, s.first_message_at,"
-        " s.price_sent_at, s.envio_pendiente, s.codigo, s.estado_conversacion, v.nombre AS vendedor, c.nombre AS cliente, c.segmento"
-        " FROM solicitudes s LEFT JOIN vendedores v ON v.vendedor_id = s.vendedor_id"
+        " s.price_sent_at, s.envio_pendiente, s.codigo, COALESCE(w.estado, 'sin_whatsapp') AS estado_conversacion,"
+        " v.nombre AS vendedor, c.nombre AS cliente, c.segmento"
+        " FROM solicitudes s LEFT JOIN conversaciones_whatsapp w ON w.solicitud_id = s.solicitud_id"
+        " LEFT JOIN vendedores v ON v.vendedor_id = w.vendedor_id"
         f" JOIN clientes c ON c.cliente_id = s.cliente_id WHERE {where} ORDER BY {ORDEN_URGENCIA}, s.first_message_at LIMIT 100"
     ).fetchall())
     for s in sols:
@@ -297,6 +315,8 @@ class Cierre(Estricto):
 def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg), u=Depends(personal)):
     if datos.resultado == "perdida" and not datos.motivo:
         raise HTTPException(422, "Indique el motivo de la pérdida.")
+    if datos.resultado == "ganada" and datos.motivo:
+        raise HTTPException(422, "Una venta ganada no lleva motivo de pérdida.")
     reorden = []
     with transaccion(conn, inmediata=True, usuario_id=u["id"]):
         s = _solicitud(conn, sid)
@@ -310,8 +330,11 @@ def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obte
             if datos.items_adicionales:
                 adicionales = [i.model_dump() for i in datos.items_adicionales]
                 lineas, _, _ = cotizar(conn, cfg, s["segmento"], adicionales)
+                # Si la referencia ya está en la cotización, se suma a su línea y conserva el precio cotizado
+                # (v3: UNIQUE (solicitud_id, sku)); si no, entra como venta cruzada con el precio de hoy.
                 conn.executemany(
-                    "INSERT INTO solicitud_items (solicitud_id, sku, cantidad, precio_unitario, es_venta_cruzada) VALUES (?, ?, ?, ?, true)",
+                    "INSERT INTO solicitud_items (solicitud_id, sku, cantidad, precio_unitario, es_venta_cruzada) VALUES (?, ?, ?, ?, true)"
+                    " ON CONFLICT (solicitud_id, sku) DO UPDATE SET cantidad = solicitud_items.cantidad + EXCLUDED.cantidad",
                     [(sid, l.sku, l.cantidad, l.precio_unitario) for l in lineas])
             items = filas(conn.execute("SELECT sku, SUM(cantidad) AS cantidad, SUM(cantidad * precio_unitario)::BIGINT AS valor"
                                        " FROM solicitud_items WHERE solicitud_id = ? GROUP BY sku", (sid,)).fetchall())
@@ -321,6 +344,8 @@ def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obte
                 if saldo < it["cantidad"]:
                     raise HTTPException(409, f"No hay existencias suficientes de {it['sku']} (quedan {saldo}).")
             valor = sum(it["valor"] for it in items)
+            if valor > TOTAL_MAXIMO:
+                raise TotalFueraDeRango("El valor de la venta supera el máximo permitido. Divida el pedido.")
         cur = conn.execute("INSERT INTO cierres (solicitud_id, resultado, motivo, valor_cop, usuario_id, creado_en)"
                            " VALUES (?, ?, ?, ?, ?, ?) RETURNING cierre_id", (sid, datos.resultado, datos.motivo, valor, u["id"], t))
         cierre_id = cur.fetchone()["cierre_id"]

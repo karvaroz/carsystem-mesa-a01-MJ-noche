@@ -33,12 +33,24 @@ def _json(texto: str | None, defecto):
         return defecto
 
 
+_CAMPOS_CONVERSACION = {"wa_id", "estado", "vendedor_id", "compra_solicitada_en", "vendedor_avisado_en", "resumen_ia",
+                        "objeciones_ia", "cambios_chat", "montos_oficiales", "pct_oficiales"}
+
+
+def _conversacion(conn, sid: int, **campos) -> None:
+    """Guarda el estado de la conversación (tabla conversaciones_whatsapp, fuera de la auditoría de solicitudes)."""
+    assert campos and set(campos) <= _CAMPOS_CONVERSACION  # nombres fijos del código, nunca del usuario
+    columnas = ", ".join(campos)
+    sets = ", ".join(f"{c} = EXCLUDED.{c}" for c in campos)
+    conn.execute(f"INSERT INTO conversaciones_whatsapp (solicitud_id, {columnas}) VALUES (?, {', '.join('?' for _ in campos)})"
+                 f" ON CONFLICT (solicitud_id) DO UPDATE SET {sets}, actualizado_en = now()", (sid, *campos.values()))
+
+
 def _anotar_oficiales(conn, sid: int, dinero: list, pct: list) -> None:
-    s = conn.execute("SELECT montos_oficiales, pct_oficiales FROM solicitudes WHERE solicitud_id = ?", (sid,)).fetchone()
-    d = set(_json(s["montos_oficiales"], [])) | {int(round(x)) for x in dinero if x is not None}
-    p = set(_json(s["pct_oficiales"], [])) | {round(float(x), 2) for x in pct if x is not None}
-    conn.execute("UPDATE solicitudes SET montos_oficiales = ?, pct_oficiales = ? WHERE solicitud_id = ?",
-                 (json.dumps(sorted(d)), json.dumps(sorted(p)), sid))
+    s = conn.execute("SELECT montos_oficiales, pct_oficiales FROM conversaciones_whatsapp WHERE solicitud_id = ?", (sid,)).fetchone()
+    d = set(_json(s["montos_oficiales"] if s else None, [])) | {int(round(x)) for x in dinero if x is not None}
+    p = set(_json(s["pct_oficiales"] if s else None, [])) | {round(float(x), 2) for x in pct if x is not None}
+    _conversacion(conn, sid, montos_oficiales=json.dumps(sorted(d)), pct_oficiales=json.dumps(sorted(p)))
 
 
 def whatsapp_url(cfg, codigo: str | None) -> str | None:
@@ -70,9 +82,11 @@ def _solicitud(conn, codigo: str, bloquear: bool = False):
     if not codigos.FORMATO.match(codigo or ""):
         raise Rechazo("Código de cotización inválido.")
     s = conn.execute(
-        "SELECT s.*, s.solicitud_id AS id, c.nombre AS cliente_nombre, c.correo AS cliente_correo, c.segmento, v.nombre AS vendedor_nombre,"
+        "SELECT s.*, s.solicitud_id AS id, w.wa_id, COALESCE(w.estado, 'sin_whatsapp') AS estado_conversacion, w.vendedor_id, w.compra_solicitada_en, w.vendedor_avisado_en, w.resumen_ia, w.objeciones_ia, w.cambios_chat, w.montos_oficiales, w.pct_oficiales,"
+        " c.nombre AS cliente_nombre, c.correo AS cliente_correo, c.segmento, v.nombre AS vendedor_nombre,"
         " v.correo AS vendedor_correo FROM solicitudes s JOIN clientes c ON c.cliente_id = s.cliente_id"
-        " LEFT JOIN vendedores v ON v.vendedor_id = s.vendedor_id WHERE s.codigo = ?" + (" FOR UPDATE OF s" if bloquear else ""),
+        " LEFT JOIN conversaciones_whatsapp w ON w.solicitud_id = s.solicitud_id"
+        " LEFT JOIN vendedores v ON v.vendedor_id = w.vendedor_id WHERE s.codigo = ?" + (" FOR UPDATE OF s" if bloquear else ""),
         (codigo,)).fetchone()
     if s is None or not s["wa_id"]:
         raise Rechazo("La cotización no existe o no está vinculada a este chat.")
@@ -100,7 +114,8 @@ def _recalcular(conn, cfg, s) -> None:
 def _promociones(conn, cfg, s, items) -> list[dict]:
     """Ofertas vigentes que aplican al segmento y a referencias de la cotización, con el precio resultante."""
     reglas = conn.execute(
-        "SELECT * FROM reglas_precio WHERE activo AND tipo = 'oferta' AND (segmento IS NULL OR segmento = ?)"
+        "SELECT sku, porcentaje, ((vigente_hasta AT TIME ZONE 'UTC') - interval '1 day')::date AS vigente_hasta"
+        " FROM reglas_precio WHERE activo AND tipo = 'oferta' AND (segmento IS NULL OR segmento = ?)"
         " AND vigente_desde <= now() AND (vigente_hasta IS NULL OR vigente_hasta > now())", (s["segmento"],)).fetchall()
     promos = []
     for r in reglas:
@@ -221,8 +236,7 @@ def modificar_carrito(conn, cfg, codigo: str, acciones: list[dict]) -> dict:
             _recalcular(conn, cfg, s)
             historial = _json(s["cambios_chat"], []) + cambios
             # Cambiar el carrito invalida una confirmación pendiente: hay que volver a preparar la compra.
-            conn.execute("UPDATE solicitudes SET cambios_chat = ?, estado_conversacion = 'abierta' WHERE solicitud_id = ?",
-                         (json.dumps(historial, ensure_ascii=False), s["id"]))
+            _conversacion(conn, s["id"], cambios_chat=json.dumps(historial, ensure_ascii=False), estado="abierta")
     vista = ver_cotizacion(conn, cfg, codigo)
     return {"ok": bool(cambios), "cambios": cambios, "rechazos": rechazos, "cotizacion": vista}
 
@@ -235,7 +249,7 @@ def preparar_compra(conn, cfg, codigo: str) -> dict:
         if s["estado_conversacion"] == "compra_confirmada":
             raise Rechazo(f"La compra ya está confirmada; te contactará {s['vendedor_nombre']}.")
         _recalcular(conn, cfg, s)  # precio y vigencia al día antes de confirmar
-        conn.execute("UPDATE solicitudes SET estado_conversacion = 'confirmando' WHERE solicitud_id = ?", (s["id"],))
+        _conversacion(conn, s["id"], estado="confirmando")
     vista = ver_cotizacion(conn, cfg, codigo)
     return {"resumen": {k: vista[k] for k in ("items", "total", "vigencia_hasta", "vehiculo")},
             "pregunta": "¿Confirmas la compra?"}
@@ -254,10 +268,8 @@ def confirmar_compra(conn, cfg, codigo: str, resumen: str | None, objeciones: st
         if v is None:
             return {"ok": False, "error": "No hay vendedores disponibles. Dile al cliente que un asesor lo contactará."}
         conn.execute("UPDATE vendedores SET ultima_asignacion = ? WHERE vendedor_id = ?", (t, v["id"]))
-        conn.execute(
-            "UPDATE solicitudes SET vendedor_id = ?, compra_solicitada_en = ?, estado_conversacion = 'compra_confirmada',"
-            " resumen_ia = ?, objeciones_ia = ?, actualizado_en = ? WHERE solicitud_id = ?",
-            (v["id"], t, (resumen or "")[:2000] or None, (objeciones or "")[:2000] or None, t, s["id"]))
+        _conversacion(conn, s["id"], vendedor_id=v["id"], compra_solicitada_en=t, estado="compra_confirmada",
+                      resumen_ia=(resumen or "")[:2000] or None, objeciones_ia=(objeciones or "")[:2000] or None)
         auditar(conn, None, "compra_whatsapp", "solicitudes", s["id"], None, {"vendedor": v["nombre"], "codigo": codigo})
     momento = datetime.now(timezone.utc)
     return {"ok": True, "vendedor": {"nombre": v["nombre"]},
@@ -277,25 +289,28 @@ def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, t
     codigo = codigos.buscar(texto)
     with transaccion(conn):
         if codigo:
-            s = conn.execute("SELECT solicitud_id AS id, wa_id FROM solicitudes WHERE codigo = ? FOR UPDATE", (codigo,)).fetchone()
+            s = conn.execute("SELECT s.solicitud_id AS id, w.wa_id FROM solicitudes s LEFT JOIN conversaciones_whatsapp w"
+                             " ON w.solicitud_id = s.solicitud_id WHERE s.codigo = ? FOR UPDATE OF s", (codigo,)).fetchone()
             if s is None:
                 return _respuesta_fija(f"No encontramos la cotización {codigo}. Revisa el código o arma una nueva en {catalogo}")
             if s["wa_id"] and s["wa_id"] != wa_id:
                 return _respuesta_fija("Esa cotización ya está vinculada a otro número de WhatsApp. Si es tuya, arma una nueva en "
                                        f"{catalogo}")
             if not s["wa_id"]:  # se vincula una sola vez
-                conn.execute("UPDATE solicitudes SET wa_id = ? WHERE solicitud_id = ?", (wa_id, s["id"]))
+                _conversacion(conn, s["id"], wa_id=wa_id)
             sid = s["id"]
         else:
-            s = conn.execute("SELECT solicitud_id AS id FROM solicitudes WHERE wa_id = ? ORDER BY solicitud_id DESC LIMIT 1",
+            s = conn.execute("SELECT solicitud_id AS id FROM conversaciones_whatsapp WHERE wa_id = ? ORDER BY solicitud_id DESC LIMIT 1",
                              (wa_id,)).fetchone()
             if s is None:
                 return _respuesta_fija(TEXTO_SIN_CODIGO.format(catalogo=catalogo))
             sid = s["id"]
         s = conn.execute(
-            "SELECT s.solicitud_id AS id, s.codigo, s.estado, s.estado_conversacion, s.vehiculo_marca, s.vehiculo_linea, s.vehiculo_anio,"
+            "SELECT s.solicitud_id AS id, s.codigo, s.estado, COALESCE(w.estado, 'sin_whatsapp') AS estado_conversacion,"
+            " s.vehiculo_marca, s.vehiculo_linea, s.vehiculo_anio,"
             " c.nombre, c.segmento, v.nombre AS vendedor FROM solicitudes s JOIN clientes c ON c.cliente_id = s.cliente_id"
-            " LEFT JOIN vendedores v ON v.vendedor_id = s.vendedor_id WHERE s.solicitud_id = ?", (sid,)).fetchone()
+            " LEFT JOIN conversaciones_whatsapp w ON w.solicitud_id = s.solicitud_id"
+            " LEFT JOIN vendedores v ON v.vendedor_id = w.vendedor_id WHERE s.solicitud_id = ?", (sid,)).fetchone()
         if s["estado"] in ("ganada", "perdida"):
             return _respuesta_fija(f"Tu cotización {s['codigo']} ya fue atendida por {s['vendedor'] or 'nuestro equipo'}. "
                                    f"Para una nueva compra, arma otra cotización en {catalogo}")
@@ -312,7 +327,7 @@ def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, t
         conn.execute("INSERT INTO mensajes_whatsapp (solicitud_id, wa_id, rol, mensaje_meta_id, texto, creado_en)"
                      " VALUES (?, ?, 'cliente', ?, ?, ?)", (sid, wa_id, mensaje_id, texto, ahora()))
         if s["estado_conversacion"] == "sin_whatsapp":
-            conn.execute("UPDATE solicitudes SET estado_conversacion = 'abierta' WHERE solicitud_id = ?", (sid,))
+            _conversacion(conn, sid, estado="abierta")
     momento = datetime.now(timezone.utc)
     return {
         "modo": "conversacion", "codigo": s["codigo"], "mensaje_cliente": texto,
@@ -348,7 +363,7 @@ def salida(conn, cfg, mensaje_id: str, codigo: str, respuesta: str) -> dict:
     with transaccion(conn):
         s = _solicitud(conn, codigo, bloquear=True)
         if s["estado_conversacion"] == "compra_confirmada" and s["vendedor_avisado_en"] is None:
-            conn.execute("UPDATE solicitudes SET vendedor_avisado_en = ? WHERE solicitud_id = ?", (ahora(), s["id"]))
+            _conversacion(conn, s["id"], vendedor_avisado_en=ahora())
             aviso = s
         conn.execute("INSERT INTO mensajes_whatsapp (solicitud_id, wa_id, rol, respuesta_a, texto, requiere_revision, creado_en)"
                      " VALUES (?, ?, 'agente', ?, ?, ?, ?)", (s["id"], s["wa_id"], mensaje_id, texto, revisar, ahora()))

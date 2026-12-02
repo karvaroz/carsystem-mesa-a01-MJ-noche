@@ -64,13 +64,21 @@ class Regla(Estricto):
     activo: bool = True
 
 
+def _fin_exclusivo(dia: str | None) -> str | None:
+    """'Hasta el 31' incluye todo el 31: se guarda el instante 1 a las 00:00 UTC (v3 exige vigente_hasta > vigente_desde)."""
+    if not dia:
+        return None
+    from datetime import date, timedelta
+    return (date.fromisoformat(dia) + timedelta(days=1)).isoformat() + "T00:00:00Z"
+
+
 @router.get("/reglas-precio")
 def reglas(conn=Depends(obtener_conn), u=Depends(gerencia)):
     # Mismo contrato que antes: vigencias como 'AAAA-MM-DD' (la interfaz las reenvía al editar). El margen mínimo
     # lo fija MARGEN_MINIMO_PCT al preparar la base, no esta pantalla.
     return filas(conn.execute(
         "SELECT regla_id AS id, tipo, segmento, sku, porcentaje, (vigente_desde AT TIME ZONE 'UTC')::date AS vigente_desde,"
-        " (vigente_hasta AT TIME ZONE 'UTC')::date AS vigente_hasta, activo, actualizado_en, actualizado_por"
+        " ((vigente_hasta AT TIME ZONE 'UTC') - interval '1 day')::date AS vigente_hasta, activo, actualizado_en, actualizado_por"
         " FROM reglas_precio WHERE tipo <> 'margen_minimo' ORDER BY regla_id").fetchall())
 
 
@@ -82,8 +90,8 @@ def crear_regla(datos: Regla, conn=Depends(obtener_conn), u=Depends(gerencia)):
     with transaccion(conn, usuario_id=u["id"]):
         cur = conn.execute(
             "INSERT INTO reglas_precio (tipo, segmento, sku, porcentaje, vigente_desde, vigente_hasta, activo,"
-            " actualizado_en, actualizado_por) VALUES (?, ?, ?, ?, COALESCE(?::timestamptz, now()), ?, ?, ?, ?) RETURNING regla_id",
-            (datos.tipo, datos.segmento, datos.sku, datos.porcentaje, datos.vigente_desde, datos.vigente_hasta,
+            " actualizado_en, actualizado_por) VALUES (?, ?, ?, ?, COALESCE(?::date::timestamptz, now()), ?, ?, ?, ?) RETURNING regla_id",
+            (datos.tipo, datos.segmento, datos.sku, datos.porcentaje, datos.vigente_desde, _fin_exclusivo(datos.vigente_hasta),
              datos.activo, t, u["id"]))
         regla_id = cur.fetchone()["regla_id"]
         auditar(conn, u["id"], "crear_regla", "reglas_precio", regla_id, None, datos.model_dump())
@@ -93,14 +101,15 @@ def crear_regla(datos: Regla, conn=Depends(obtener_conn), u=Depends(gerencia)):
 @router.put("/reglas-precio/{rid}")
 def editar_regla(rid: int, datos: Regla, conn=Depends(obtener_conn), u=Depends(gerencia)):
     with transaccion(conn, usuario_id=u["id"]):
-        antes = conn.execute("SELECT * FROM reglas_precio WHERE regla_id = ?", (rid,)).fetchone()
+        # El margen mínimo no se edita desde esta pantalla (lo fija MARGEN_MINIMO_PCT al preparar la base).
+        antes = conn.execute("SELECT * FROM reglas_precio WHERE regla_id = ? AND tipo <> 'margen_minimo'", (rid,)).fetchone()
         if antes is None:
             raise HTTPException(404, "Regla no encontrada.")
         conn.execute(
             "UPDATE reglas_precio SET tipo = ?, segmento = ?, sku = ?, porcentaje = ?,"
-            " vigente_desde = COALESCE(?::timestamptz, vigente_desde), vigente_hasta = ?,"
+            " vigente_desde = COALESCE(?::date::timestamptz, vigente_desde), vigente_hasta = ?,"
             " activo = ?, actualizado_en = ?, actualizado_por = ? WHERE regla_id = ?",
-            (datos.tipo, datos.segmento, datos.sku, datos.porcentaje, datos.vigente_desde, datos.vigente_hasta,
+            (datos.tipo, datos.segmento, datos.sku, datos.porcentaje, datos.vigente_desde, _fin_exclusivo(datos.vigente_hasta),
              datos.activo, ahora(), u["id"], rid))
         auditar(conn, u["id"], "editar_regla", "reglas_precio", rid, dict(antes), datos.model_dump())
     return {"id": rid}

@@ -282,3 +282,12 @@ def test_bandeja_muestra_compra_por_whatsapp(api):
     entrar(api, "asesor1")
     fila = next(s for s in api.get("/api/bandeja", params={"estado": "abiertas"}).json() if s["id"] == cot["id"])
     assert fila["estado_conversacion"] == "compra_confirmada" and fila["vendedor"] == "Ana Vendedora"
+
+
+def test_numero_de_whatsapp_no_queda_en_la_auditoria(api, cfg_agente):
+    """La auditoría es inmutable: datos personales del chat no deben copiarse allí (Ley 1581, revisión B2)."""
+    cot, _ = conversacion_abierta(api)
+    salida(api, cot["codigo"], "Con gusto.")
+    conn = conectar(cfg_agente)
+    filas = conn.execute("SELECT coalesce(antes::text, '') || coalesce(despues::text, '') FROM auditoria").fetchall()
+    assert filas and not any(WA_1 in f[0] for f in filas)

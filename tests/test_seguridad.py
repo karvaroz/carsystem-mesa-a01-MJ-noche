@@ -68,7 +68,7 @@ def test_sr07_kpi_sin_datos_personales(cliente):
 
 def test_sr09_auditoria_es_solo_insercion(cliente, cfg):
     conn = conectar(cfg)
-    conn.execute("INSERT INTO auditoria (accion, tabla) VALUES ('x', 'y')")
+    conn.execute("SELECT registrar_evento(NULL, 'x', 'y', NULL, NULL, NULL)")  # la vía de la API
     for sql in ("UPDATE auditoria SET accion = 'otra'", "DELETE FROM auditoria"):
         try:
             conn.execute(sql)

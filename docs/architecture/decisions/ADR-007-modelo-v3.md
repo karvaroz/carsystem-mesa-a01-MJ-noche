@@ -92,12 +92,12 @@ Cambios de esquema y de contrato de datos: requieren aprobación explícita (GOV
 - **Arranque:** la API ya no crea ni migra tablas al arrancar. Solo comprueba que la base esté en la versión 4.
 - **Pruebas:** toda la suite corre como `carsystem_api`, con los permisos de v3 + v4, sobre una copia por prueba de una base plantilla.
 - **Permisos nuevos en v4:**
-  - `INSERT` en `auditoria`, para los eventos sin fila;
+  - `EXECUTE` en `registrar_evento`, para los eventos sin fila. La API no inserta en `auditoria` y no puede imitar una fila de trigger;
   - `DELETE` en `solicitud_items`, porque el agente quita productos del carrito;
   - `SELECT, INSERT, UPDATE` en las tablas nuevas.
 - **Auditoría:** se conservan las dos.
   - Los triggers de v3 registran los cambios de fila, con el usuario tomado de `SET LOCAL carsystem.usuario_id`.
-  - La API sigue registrando el evento de negocio (`cierre_ganada`, `cambiar_precio`, …), que las pruebas y el tablero de gerencia usan.
+  - La API sigue registrando el evento de negocio (`cierre_ganada`, `cambiar_precio`, …), que las pruebas y el tablero de gerencia usan. Lo hace con la función `registrar_evento` (SECURITY DEFINER), que rechaza las acciones INSERT/UPDATE/DELETE.
   - Esto reemplaza la idea inicial de no auditar dos veces.
 - **Contrato de la API sin cambios** (prueba `tests/test_contrato.py`):
   - `boolean` llega como 0/1;
@@ -112,3 +112,30 @@ Cambios de esquema y de contrato de datos: requieren aprobación explícita (GOV
 - **Diferencia de datos que debe decidir el dueño:** v3 marca FI-601 (Renault Logan, Sandero, Duster) con `requiere_asesor = true`. El `compatibilidades.csv` de la app lo tenía en `false`.
   - Con v3, esas solicitudes van a la bandeja en lugar de recibir precio automático.
   - Las pruebas del agente fijan `false` como precondición.
+
+### Cambios tras la revisión independiente (2026-12-01)
+
+**Bloqueantes:**
+- **B1:** una referencia repetida ya no da error 500.
+  - En una solicitud, las líneas iguales se suman.
+  - En un cierre con venta cruzada de una referencia ya cotizada, se suma a su línea y conserva el precio cotizado, porque v3 exige `UNIQUE (solicitud_id, sku)`.
+- **B2:** el estado de la conversación de WhatsApp pasó a la tabla `conversaciones_whatsapp` (v4), sin trigger de auditoría. Incluye el número, los resúmenes de la IA, los montos oficiales y el vendedor.
+  - Así no se copian datos personales a la auditoría inmutable, y cada turno del agente no la llena de filas.
+  - `solicitudes` solo gana `codigo`.
+  - No se modificó v3.
+  - `mensaje_cliente` sí queda en la auditoría por el diseño de v3; decisión pendiente del dueño.
+
+**No bloqueantes:**
+- **N1:** `scripts/crear_usuario.py` ya no migra la base.
+- **N2:** se restaura un respaldo anterior a v4. Las columnas nuevas toman su valor por defecto y la versión queda en 4.
+- **N3:** el piso de precio de Python sale de la misma regla `margen_minimo` que usa la base. Los mensajes de los triggers no muestran montos.
+- **N4:** `vigente_hasta` es exclusivo: "hasta el 31" se guarda como el 1 a las 00:00 UTC. Una oferta de un solo día funciona y la API devuelve las fechas igual que antes.
+- **N5:** la regla `margen_minimo` no se edita desde la pantalla de precios.
+- **N6:** se agregó `registrar_evento`, descrito arriba.
+- **N7:** cada migración se aplica una sola vez, por número de versión, con `lock_timeout = 5s`.
+- **N8:**
+  - una venta ganada con motivo responde 422;
+  - un cierre que no cabe en `integer` responde 422;
+  - el consecutivo de clientes nuevos ya no se repite después de 99 (C101–C999).
+
+**Sin verificar:** si `session_replication_role` funciona en Supabase y RDS. Solo se usa al crear v3 en una base vacía y al restaurar.

@@ -45,14 +45,22 @@ class TotalFueraDeRango(ValueError):
     """El total de la cotización no cabe en la base."""
 
 
-def _vigente(regla, hoy: str) -> bool:
-    """Vigencia por día calendario: las fechas llegan como 'AAAA-MM-DD' o 'AAAA-MM-DDTHH:MM:SSZ'."""
-    desde, hasta = (regla["vigente_desde"] or "")[:10], (regla["vigente_hasta"] or "")[:10]
-    return (not desde or desde <= hoy) and (not hasta or hasta >= hoy)
+def _vigente(regla, ahora_iso: str) -> bool:
+    """[vigente_desde, vigente_hasta): instantes UTC en texto ISO, comparables como texto. vigente_hasta es exclusivo:
+    una regla "hasta el 31" se guarda hasta el 1 a las 00:00 (ver app/api/gerencia.py)."""
+    desde, hasta = regla["vigente_desde"], regla["vigente_hasta"]
+    return (not desde or desde <= ahora_iso) and (not hasta or ahora_iso < hasta)
+
+
+def margen_minimo(conn, cfg) -> float:
+    """El mismo margen que exige la base con precio_minimo() (regla margen_minimo); MARGEN_MINIMO_PCT solo si no hay regla."""
+    r = conn.execute("SELECT porcentaje FROM reglas_precio WHERE tipo = 'margen_minimo' AND activo AND vigente_desde <= now()"
+                     " AND (vigente_hasta IS NULL OR vigente_hasta > now()) ORDER BY vigente_desde DESC LIMIT 1").fetchone()
+    return float(r[0]) if r else float(cfg.margen_minimo_pct)
 
 
 def descuento_para(conn, segmento: str, sku: str, hoy: str | None = None) -> float:
-    hoy = hoy or datetime.now(timezone.utc).date().isoformat()  # mismo reloj que now() de la base
+    hoy = hoy or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # mismo reloj que now() de la base
     reglas = conn.execute("SELECT * FROM reglas_precio WHERE activo").fetchall()
     seg = sum(r["porcentaje"] for r in reglas if r["tipo"] == "segmento" and r["segmento"] == segmento and _vigente(r, hoy))
     ofertas = [r["porcentaje"] for r in reglas
@@ -63,13 +71,14 @@ def descuento_para(conn, segmento: str, sku: str, hoy: str | None = None) -> flo
 def cotizar(conn, cfg, segmento: str, items: list[dict]) -> tuple[list[Linea], int, str]:
     """Devuelve (líneas, total, vigencia_hasta)."""
     lineas = []
+    margen = margen_minimo(conn, cfg)
     for it in items:
         p = conn.execute(
             "SELECT p.precio_cop, e.costo_promedio_cop FROM productos p JOIN existencias e ON e.sku = p.sku WHERE p.sku = ?",
             (it["sku"],),
         ).fetchone()
         desc = descuento_para(conn, segmento, it["sku"])
-        unitario, limitado = calcular_unitario(p["precio_cop"], p["costo_promedio_cop"], desc, cfg.margen_minimo_pct)
+        unitario, limitado = calcular_unitario(p["precio_cop"], p["costo_promedio_cop"], desc, margen)
         lineas.append(Linea(it["sku"], it["cantidad"], p["precio_cop"], unitario, desc, limitado))
     vigencia = (datetime.now(timezone.utc) + timedelta(days=cfg.vigencia_dias)).strftime("%Y-%m-%dT%H:%M:%SZ")
     total = sum(l.subtotal for l in lineas)

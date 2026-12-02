@@ -23,7 +23,7 @@ from app.config import Config
 
 RAIZ_DB = Path(__file__).resolve().parent.parent.parent / "db"
 V3 = [RAIZ_DB / "v3" / "schema.sql", RAIZ_DB / "v3" / "datos.sql", RAIZ_DB / "v3" / "permisos.sql"]
-MIGRACIONES = [RAIZ_DB / "migraciones" / "v4.sql"]
+MIGRACIONES = [(4, RAIZ_DB / "migraciones" / "v4.sql")]
 ESQUEMA = "carsystem"  # los archivos de v3 nombran el esquema explícitamente
 VERSION = 4
 # Clave del bloqueo de escritura global (equivale a BEGIN IMMEDIATE de SQLite).
@@ -196,8 +196,11 @@ def preparar_base(conn: Conexion, con_datos: bool = True) -> bool:
     - Siempre: aplica las migraciones (v4…), que son aditivas e idempotentes.
     con_datos=False crea v3 vacío (para restaurar un respaldo). Devuelve True si creó v3 desde cero."""
     verificar_esquema_compatible(conn, ESQUEMA)
-    nueva = version_esquema(conn) == 0
+    version = version_esquema(conn)
+    nueva = version == 0
     with conn._conn.transaction():
+        # En una base en uso (Supabase, RDS) no se espera indefinidamente: si una tabla está ocupada, falla y se reintenta.
+        conn.execute("SET LOCAL lock_timeout = '5s'")
         if nueva:
             conn.executescript("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'carsystem_api')"
                                " THEN CREATE ROLE carsystem_api NOLOGIN; END IF; END $$")
@@ -209,8 +212,9 @@ def preparar_base(conn: Conexion, con_datos: bool = True) -> bool:
                 conn.executescript("SET LOCAL session_replication_role = replica;\n" + datos
                                    + "\nSET LOCAL session_replication_role = origin;")
             conn.executescript(permisos)
-        for migracion in MIGRACIONES:
-            conn.executescript(migracion.read_text(encoding="utf-8"))
+        for numero, migracion in MIGRACIONES:
+            if nueva or version < numero:  # ya aplicada: no se vuelve a tomar ningún bloqueo
+                conn.executescript(migracion.read_text(encoding="utf-8"))
     # Los archivos de pg_dump vacían search_path: se restablece para seguir usando esta conexión.
     conn.execute(sql.SQL("SET search_path TO {}, pg_temp").format(sql.Identifier(ESQUEMA)))
     return nueva
@@ -220,7 +224,7 @@ def auditar(conn, usuario_id, accion: str, tabla: str, registro_id, antes=None, 
     """Eventos sin cambio de fila (inicio de sesión, bloqueo, envío de enlaces). Los cambios de fila de las tablas
     con trigger "auditar" los registra la base (ADR-007)."""
     conn.execute(
-        "INSERT INTO auditoria (usuario_id, accion, tabla, registro_id, antes, despues) VALUES (?, ?, ?, ?, ?, ?)",
+        "SELECT registrar_evento(?, ?, ?, ?, ?::jsonb, ?::jsonb)",
         (
             usuario_id,
             accion,

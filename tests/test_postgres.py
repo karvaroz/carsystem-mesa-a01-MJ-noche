@@ -27,7 +27,7 @@ def test_tablas_con_rls_y_fuera_de_public(cfg):
 
 def test_auditoria_solo_insercion(cfg):
     conn = conectar(cfg)
-    conn.execute("INSERT INTO auditoria (accion, tabla) VALUES ('x', 'y')")
+    conn.execute("SELECT registrar_evento(NULL, 'x', 'y', NULL, NULL, NULL)")  # la vía de la API
     for sentencia in ("UPDATE auditoria SET accion = 'w'", "DELETE FROM auditoria"):
         try:
             conn.execute(sentencia)
@@ -164,3 +164,57 @@ def test_regla_de_la_base_responde_409(cliente):
     h = entrar(cliente, "gerente1")
     r = cliente.put("/api/productos/FR-101/precio", json={"precio_cop": 100}, headers=h)
     assert r.status_code == 409 and "mínimo" in r.json()["error"]["mensaje"]
+
+
+def test_la_api_no_fabrica_filas_de_trigger_en_la_auditoria(cfg):
+    """Revisión N6: la API registra eventos con registrar_evento; no puede insertar ni imitar un cambio de fila."""
+    conn = conectar(cfg)
+    with pytest.raises(Exception, match="no permitida"):
+        conn.execute("SELECT registrar_evento(1, 'UPDATE', 'productos', 'FR-101', NULL, NULL)")
+    with pytest.raises(Exception, match="permission denied"):
+        conn.execute("INSERT INTO auditoria (accion, tabla) VALUES ('UPDATE', 'productos')")
+
+
+def test_vigencia_de_un_solo_dia(cliente):
+    """Revisión N4: una oferta de un día (desde = hasta) se acepta y se ve igual al volver a leerla."""
+    from tests.conftest import entrar
+
+    h = entrar(cliente, "gerente1")
+    r = cliente.post("/api/reglas-precio", headers=h, json={"tipo": "oferta", "sku": "FR-101", "porcentaje": 5,
+                                                          "vigente_desde": "2026-12-24", "vigente_hasta": "2026-12-24"})
+    assert r.status_code == 201, r.text
+    regla = [x for x in cliente.get("/api/reglas-precio", headers=h).json() if x["id"] == r.json()["id"]][0]
+    assert (regla["vigente_desde"], regla["vigente_hasta"]) == ("2026-12-24", "2026-12-24")
+
+
+def test_margen_minimo_no_se_edita_desde_precios(cliente, cfg):
+    """Revisión N5."""
+    from tests.conftest import entrar
+
+    rid = conectar(cfg).execute("SELECT regla_id FROM reglas_precio WHERE tipo = 'margen_minimo'").fetchone()[0]
+    h = entrar(cliente, "gerente1")
+    r = cliente.put(f"/api/reglas-precio/{rid}", headers=h, json={"tipo": "oferta", "porcentaje": 0})
+    assert r.status_code == 404
+
+
+def test_respaldo_anterior_a_v4_se_restaura(cliente, cfg, tmp_path, base_vacia):
+    """Revisión N2: el respaldo de Supabase se toma en v3; las columnas que v4 agregó toman su valor por defecto."""
+    import json
+
+    from scripts import respaldo
+    from tests.conftest import solicitud
+
+    cliente.post("/api/solicitudes", json=solicitud())
+    copia = respaldo.respaldar(cfg, tmp_path)
+    datos = json.loads(copia.read_text(encoding="utf-8"))
+    for f in datos["tablas"]["solicitud_items"]:
+        f.pop("origen"), f.pop("regla")  # como si el respaldo fuera de v3
+    datos["tablas"].pop("conversaciones_whatsapp", None)
+    for f in datos["tablas"]["meta"]:
+        if f["clave"] == "version_esquema":
+            f["valor"] = "3"
+    copia.write_text(json.dumps(datos), encoding="utf-8")
+    respaldo.restaurar(copia, cfg, base_vacia)
+    destino = conectar(cfg, base_vacia)
+    assert destino.execute("SELECT DISTINCT origen FROM solicitud_items").fetchall() == [{"origen": "web"}]
+    assert destino.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "4"

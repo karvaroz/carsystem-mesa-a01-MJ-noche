@@ -159,13 +159,15 @@ class Reasignacion(BaseModel):
 @gestion.patch("/solicitudes/{sid}/vendedor")
 def reasignar(sid: int, datos: Reasignacion, conn=Depends(obtener_conn), u=Depends(gerencia)):
     with transaccion(conn, usuario_id=u["id"]):
-        antes = conn.execute("SELECT vendedor_id FROM solicitudes WHERE solicitud_id = ? FOR UPDATE", (sid,)).fetchone()
+        antes = conn.execute("SELECT w.vendedor_id FROM solicitudes s LEFT JOIN conversaciones_whatsapp w ON w.solicitud_id = s.solicitud_id"
+                             " WHERE s.solicitud_id = ? FOR UPDATE OF s", (sid,)).fetchone()
         if antes is None:
             raise HTTPException(404, "Solicitud no encontrada.")
         if not conn.execute("SELECT 1 FROM vendedores WHERE vendedor_id = ?", (datos.vendedor_id,)).fetchone():
             raise HTTPException(422, "Vendedor no encontrado.")
-        conn.execute("UPDATE solicitudes SET vendedor_id = ?, actualizado_en = ?, actualizado_por = ? WHERE solicitud_id = ?",
-                     (datos.vendedor_id, ahora(), u["id"], sid))
+        conn.execute("INSERT INTO conversaciones_whatsapp (solicitud_id, vendedor_id) VALUES (?, ?) ON CONFLICT (solicitud_id)"
+                     " DO UPDATE SET vendedor_id = EXCLUDED.vendedor_id, actualizado_en = now()", (sid, datos.vendedor_id))
+        conn.execute("UPDATE solicitudes SET actualizado_en = ?, actualizado_por = ? WHERE solicitud_id = ?", (ahora(), u["id"], sid))
         auditar(conn, u["id"], "reasignar_vendedor", "solicitudes", sid, {"vendedor_id": antes["vendedor_id"]},
                 {"vendedor_id": datos.vendedor_id})
     return {"id": sid, "vendedor_id": datos.vendedor_id}
