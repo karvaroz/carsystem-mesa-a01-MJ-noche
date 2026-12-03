@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
 import { api, ApiError, dia, type Producto } from "@/lib/api"
-import { CANALES, TIPOS, type Pqr } from "@/lib/pqr"
+import { CANALES, nombreResponsable, responsableInactivo, TIPOS, type Pqr } from "@/lib/pqr"
 
 type Opciones = { responsables: { id: string; nombre: string }[]; ventas: { id: number; codigo: string | null; fecha: string; productos: string }[] }
 export type Campos = { tipo: string; descripcion: string; sku: string; responsable: string }
@@ -108,7 +108,7 @@ export function CamposOpcionales({ f, cambiar, base, productos, responsables }: 
       <div className="grid min-w-0 gap-1.5"><Label htmlFor="pqr-responsable">Responsable (opcional)</Label>
         <NativeSelect id="pqr-responsable" className="w-full" value={f.responsable} onChange={cambiar("responsable")}>
           <NativeSelectOption value="">Sin responsable</NativeSelectOption>
-          {base?.responsable_id && !responsables.some((r) => r.id === base.responsable_id) && <NativeSelectOption value={base.responsable_id}>{base.responsable}</NativeSelectOption>}
+          {base?.responsable_id && !responsables.some((r) => r.id === base.responsable_id) && <NativeSelectOption value={base.responsable_id}>{nombreResponsable(base)}</NativeSelectOption>}
           {responsables.map((r) => <NativeSelectOption key={r.id} value={r.id}>{r.nombre}</NativeSelectOption>)}
         </NativeSelect></div>
     </div>
@@ -121,11 +121,13 @@ export function FormularioPqr({ historica, cerrar, guardado, alConflicto }: {
 }) {
   const avisos = useAvisos()
   const { confirmar, dialogo } = useConfirmar()
+  // La API no acepta un responsable inactivo en una PQR nueva: se empieza sin él y no se ofrece.
+  const base = historica && responsableInactivo(historica) ? { ...historica, responsable_id: null, responsable: null } : historica
   const [inicial] = useState({
     cliente: historica ? { id: historica.cliente_id, nombre: historica.cliente } : null as { id: string; nombre: string } | null,
     nombre: "", tipo_cliente: "Particular", correo: "", ley: false,
     tipo: historica?.tipo ?? "", canal: historica?.canal ?? "", descripcion: historica?.descripcion ?? "",
-    venta: "", sku: historica?.sku ?? "", responsable: historica?.responsable_id ?? "",
+    venta: "", sku: historica?.sku ?? "", responsable: base?.responsable_id ?? "",
   })
   const [f, setF] = useState(inicial)
   const [error, setError] = useState("")
@@ -212,7 +214,7 @@ export function FormularioPqr({ historica, cerrar, guardado, alConflicto }: {
                   {o.ventas?.map((v) => <NativeSelectOption key={v.id} value={String(v.id)}>{[v.codigo ?? `#${v.id}`, dia(v.fecha), v.productos].join(" · ")}</NativeSelectOption>)}
                 </NativeSelect></div>
             ))}
-            <CamposOpcionales f={f} cambiar={set} base={historica} productos={o.productos} responsables={o.responsables} />
+            <CamposOpcionales f={f} cambiar={set} base={base} productos={o.productos} responsables={o.responsables} />
             <ErrorOpciones error={o.error} reintentar={o.reintentar} />
             {error && <p role="alert" className="rounded-lg bg-[#fdecec] px-3 py-2 text-sm text-[#b3261e]">{error}</p>}
             <DialogFooter>

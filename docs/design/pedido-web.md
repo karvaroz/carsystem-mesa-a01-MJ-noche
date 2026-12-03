@@ -1,7 +1,7 @@
 # Ficha de producto y pedido en la web
 
 **Estado:** Implementado en el código, **sin desplegar**: falta publicarlo con la [guía](../despliegue.md#publicar-el-pedido-web). Aprobado por el dueño en la conversación del 2026-12-02 (`DESIGN-FICHA-01`, `DESIGN-PEDIDO-WEB-01` y las propuestas PD-01 a PD-08); registro de aprobación APR-PEDIDO-WEB-01 (K088), firmado por el dueño en el [plan](../superpowers/plans/2026-12-02-ficha-y-pedido-web.md) · **Fecha:** 2026-12-02 · **Playbook:** K083
-**Dos entregas que se aprueban por separado:** `DESIGN-FICHA-01` (ficha de producto, sin cambios en la base) y `DESIGN-PEDIDO-WEB-01` (pedido en la web, con migración v12; se aprobó como v9 y cambió de número porque *Productos* tomó la 9, *PQR* la 10 y *Proveedores y festivos* la 11).
+**Dos entregas que se aprueban por separado:** `DESIGN-FICHA-01` (ficha de producto, sin cambios en la base) y `DESIGN-PEDIDO-WEB-01` (pedido en la web, con migración v13; se aprobó como v9 y cambió de número porque *Productos* tomó la 9, *PQR* la 10, *Proveedores y festivos* la 11 y *Equipo* y *Proceso* la 12).
 **Decisión de arquitectura:** [ADR-009](../architecture/decisions/ADR-009-pedido-web.md)
 
 El texto conserva el tiempo de la propuesta («hoy» es antes de implementarla). El contrato, los datos y las pantallas vigentes están en los demás documentos de esta carpeta.
@@ -110,7 +110,7 @@ Si se descontara lo que apartan todos, A y B se bloquearían entre sí aunque al
 | Make caído | El pedido queda guardado y visible en la bandeja. La página no afirma que salió un correo |
 | `SECRET_KEY` cambia | Los enlaces anteriores dejan de servir (ya pasa con los de baja) |
 
-## 5. Datos (migración v12, solo agrega)
+## 5. Datos (migración v13, solo agrega)
 
 ### Tabla `pedidos`
 
@@ -383,7 +383,7 @@ Ningún valor de «Propuesta» viene de las fuentes. El dueño aceptó las ocho 
 | Alcance | Autoriza a planear | Cambios que nombra |
 |---|---|---|
 | `DESIGN-FICHA-01` | La ficha de producto | 2 campos nuevos en `GET /api/catalogo/{sku}`; página `/repuesto` |
-| `DESIGN-PEDIDO-WEB-01` | El pedido en la web | Migración v12, aprobada como v9 (`pedidos`, `disponible_actual`); rutas de §6; reglas BR-11 a BR-17; página `/pedido`; 1 tipo nuevo de correo en Make; ADR-009 |
+| `DESIGN-PEDIDO-WEB-01` | El pedido en la web | Migración v13, aprobada como v9 (`pedidos`, `disponible_actual`); rutas de §6; reglas BR-11 a BR-17; página `/pedido`; 1 tipo nuevo de correo en Make; ADR-009 |
 
 ```yaml
 approval_id: APR-PEDIDO-WEB-01

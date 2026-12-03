@@ -4,74 +4,17 @@ import { useState } from "react"
 
 import { useAvisos } from "@/components/avisos"
 import { useConfirmar } from "@/components/confirmar"
+import { DialogoFormulario, listaVieja, type Recurso } from "@/components/dialogo-formulario"
 import { CargandoTabla, EstadoError, EstadoVacio } from "@/components/estados"
-import { errorAlGuardar, useManejarError, type useRecurso } from "@/components/recurso"
-import { useAvisoSinGuardar } from "@/components/sin-guardar"
+import { useManejarError } from "@/components/recurso"
 import { TablaDatos, type Columna } from "@/components/tabla-datos"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { api, ApiError } from "@/lib/api"
+import { api } from "@/lib/api"
 import { diaLargo, pasados, proximos, type Festivo } from "@/lib/festivos"
 
 export type Festivos = { hoy: string; /** El año siguiente, si no tiene ninguno */ sin_cargar: number | null; festivos: Festivo[] }
-export type Recurso<T> = ReturnType<typeof useRecurso<T>>
-
-/** Otra persona lo cambió antes, o ya es hoy: la lista que se ve quedó vieja. */
-const listaVieja = (ex: unknown) => ex instanceof ApiError && (ex.status === 404 || ex.status === 409)
-
-/** Formulario corto de las dos pestañas. Si guardar falla sigue abierto, con el error y lo escrito. */
-export function DialogoFormulario({ titulo, hayCambios, guardar, exito, cerrar, recargar, children }: {
-  titulo: string; hayCambios: boolean; guardar: () => Promise<unknown>; exito: string
-  cerrar: () => void; recargar: () => void; children: React.ReactNode
-}) {
-  const avisos = useAvisos()
-  const { confirmar, dialogo } = useConfirmar()
-  const [error, setError] = useState("")
-  const [ocupado, setOcupado] = useState(false)
-  useAvisoSinGuardar(hayCambios)
-
-  function salir() {
-    if (ocupado) return
-    if (hayCambios) confirmar({ titulo: "¿Descartar lo que escribió?", descripcion: "Tiene cambios sin guardar.", accion: "Descartar", peligro: true, alConfirmar: cerrar })
-    else cerrar()
-  }
-
-  async function enviar(e: React.FormEvent) {
-    e.preventDefault()
-    setError("")
-    setOcupado(true)
-    try {
-      await guardar()
-      avisos.exito(exito)
-      cerrar()
-      recargar()
-    } catch (ex) {
-      setError(errorAlGuardar(ex))
-      if (listaVieja(ex)) recargar()
-    } finally { setOcupado(false) }
-  }
-
-  return (
-    <>
-      <Dialog open onOpenChange={(abierto) => { if (!abierto) salir() }}>
-        <DialogContent aria-describedby={undefined}>
-          <DialogHeader><DialogTitle>{titulo}</DialogTitle></DialogHeader>
-          <form onSubmit={enviar} className="grid grid-cols-1 gap-4">
-            {children}
-            {error && <p role="alert" className="rounded-lg bg-[#fdecec] px-3 py-2 text-sm wrap-anywhere text-[#b3261e]">{error}</p>}
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={salir} disabled={ocupado}>Cancelar</Button>
-              <Button type="submit" variant="acento" disabled={ocupado || !hayCambios}>{ocupado ? "Guardando…" : "Guardar"}</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-      {dialogo}
-    </>
-  )
-}
 
 /** Con `festivo` lo corrige; con null agrega uno. La API decide qué fechas se aceptan. */
 function Formulario({ festivo, cerrar, recargar }: { festivo: Festivo | null; cerrar: () => void; recargar: () => void }) {

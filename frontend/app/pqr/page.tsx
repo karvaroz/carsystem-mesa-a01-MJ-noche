@@ -10,7 +10,7 @@ import { useRecurso } from "@/components/recurso"
 import { TablaDatos } from "@/components/tabla-datos"
 import { Button } from "@/components/ui/button"
 import { api } from "@/lib/api"
-import { diasAbierta, situacion, TIPOS, type Pqr } from "@/lib/pqr"
+import { diasAbierta, nombreResponsable, situacion, TIPOS, type Pqr } from "@/lib/pqr"
 import { cn } from "@/lib/utils"
 
 import { DetallePqr } from "./detalle"
@@ -72,7 +72,7 @@ export default function PaginaPqr() {
             </span>
           ) },
           { titulo: "Cliente", anchoMovil: true, celda: (p) => <span className="wrap-anywhere">{p.cliente}{p.sku && <span className={menor}>{[p.sku, p.producto].filter(Boolean).join(" · ")}</span>}</span> },
-          { titulo: "Responsable", celda: (p) => p.responsable ?? "Sin responsable" },
+          { titulo: "Responsable", celda: (p) => nombreResponsable(p) },
           { titulo: "Estado", celda: (p) => {
             const s = situacion(p)
             return <span><Insignia tono={s.tono}>{s.texto}</Insignia>{p.dias_abierta !== null && <span className={cn(menor, "mt-1")}>{diasAbierta(p.dias_abierta)}</span>}</span>

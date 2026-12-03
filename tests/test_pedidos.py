@@ -1,4 +1,4 @@
-"""Pedido web (docs/design/pedido-web.md): tabla y vista de v12, unidades apartadas y pedido con enlace firmado."""
+"""Pedido web (docs/design/pedido-web.md): tabla y vista de v13, unidades apartadas y pedido con enlace firmado."""
 import dataclasses
 import json
 import logging
@@ -21,7 +21,7 @@ from tests.conftest import entrar, solicitud
 from tests.test_multiproceso import clave_limite, crear_recordatorio_vencido
 
 ENVIAR = make.enviar  # el real: la prueba que usa el cliente lo reemplaza con `enviados`
-V12 = Path(__file__).resolve().parents[1] / "db" / "migraciones" / "v12.sql"
+V13 = Path(__file__).resolve().parents[1] / "db" / "migraciones" / "v13.sql"
 CON_2_PCT = 125_400  # FR-101 ($128.000) con el tramo de volumen del 2 %, desde 8 unidades ($1.024.000)
 
 
@@ -167,22 +167,22 @@ def test_pedidos_no_tiene_trigger_de_auditoria(cfg):
     assert conn.execute("SELECT 1 FROM pg_trigger WHERE tgrelid = 'carsystem.pedidos'::regclass AND NOT tgisinternal").fetchone() is None
 
 
-def test_v12_se_aplica_sobre_una_base_en_v11(cfg):
+def test_v13_se_aplica_sobre_una_base_en_v12(cfg):
     from app.db.conexion import preparar_base, version_esquema
     conn = conectar(cfg, cfg.database_url_admin)
     conn.execute("DROP VIEW disponible_actual")
     conn.execute("DROP TABLE pedidos")
-    conn.execute("UPDATE meta SET valor = '11' WHERE clave = 'version_esquema'")
+    conn.execute("UPDATE meta SET valor = '12' WHERE clave = 'version_esquema'")
     assert preparar_base(conn) is False
-    assert version_esquema(conn) == 12
+    assert version_esquema(conn) == 13
     assert conn.execute("SELECT count(*) FROM pedidos").fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM disponible_actual").fetchone()[0] > 0
 
 
-def test_v12_se_puede_aplicar_dos_veces(cfg):
+def test_v13_se_puede_aplicar_dos_veces(cfg):
     with psycopg.connect(cfg.database_url_admin, autocommit=True) as c:
-        c.execute(V12.read_text(encoding="utf-8"))
-        c.execute(V12.read_text(encoding="utf-8"))
+        c.execute(V13.read_text(encoding="utf-8"))
+        c.execute(V13.read_text(encoding="utf-8"))
 
 
 def test_los_nombres_de_los_productos_son_obligatorios(cliente, cfg):
@@ -1477,6 +1477,49 @@ def test_los_festivos_de_la_reserva_se_leen_dentro_de_la_transaccion(cliente, cf
     monkeypatch.setattr(horario, "festivos_de", anotar)
     assert pedidos.crear(conectar(cfg), cot["id"], PedidoIn(**cuerpo()), "203.0.113.9") is True
     assert estados == [psycopg.pq.TransactionStatus.INTRANS]
+
+
+# ---------- Quien confirmó o cerró un pedido se va de la empresa (páginas Equipo y Usuarios) ----------
+
+def test_un_asesor_que_se_va_no_rompe_los_pedidos_que_atendio(cliente, cfg, enviados):
+    from tests.test_equipo import _guardado
+
+    confirmado, cerrado, nuevo = cotizaciones(cliente, 3)
+    assert [pedir(cliente, c).status_code for c in (confirmado, cerrado)] == [201, 201]
+    se_va, jefe = desde(cliente, "203.0.113.60"), desde(cliente, "203.0.113.61")
+    ha, hg = entrar(se_va, "asesor1"), entrar(jefe, "gerente1")
+    asesor, gerente = id_de(cfg, "asesor1"), id_de(cfg, "gerente1")
+    for uid, correo in ((asesor, "se-va@example.com"), (gerente, "sigue@example.com")):
+        assert jefe.patch(f"/api/usuarios/{uid}", json={"correo": correo}, headers=hg).status_code == 200
+    for c in (confirmado, cerrado):
+        assert se_va.post(f"/api/solicitudes/{c['id']}/pedido/confirmar", headers=ha).status_code == 200
+    assert ganar(se_va, ha, cerrado["id"]).status_code == 201
+    avisados = lambda: [d["destinatarios"] for tipo, d in enviados if tipo == "aviso_asesor"]
+
+    # En Equipo: la persona queda inactiva, pero su cuenta es otra cosa y sigue abierta (SR-35). Por eso la guía pide las dos.
+    _guardado(jefe, hg, "E07", activo=False)
+    assert fila_bandeja(se_va, confirmado["id"], "abiertas")["pedido"]["telefono"] == "3001112233"
+    enviados.clear()
+    assert pedir(cliente, nuevo).status_code == 201
+    assert len(avisados()) == 1 and set(avisados()[0]) == {"se-va@example.com", "sigue@example.com"}
+
+    # En Usuarios: sale de inmediato, deja de ver datos de entrega y de recibir avisos.
+    assert jefe.patch(f"/api/usuarios/{asesor}", json={"activo": False}, headers=hg).status_code == 200
+    assert se_va.get("/api/bandeja").status_code == 401
+    assert se_va.post(f"/api/solicitudes/{nuevo['id']}/pedido/confirmar", headers=ha).status_code == 401
+    enviados.clear()
+    otro = cotizar(cliente, correo="otro-mas@example.com")
+    assert pedir(desde(cliente, "203.0.113.62"), otro).status_code == 201
+    assert avisados() == [["sigue@example.com"]]
+
+    # Lo que hizo queda: el pedido sigue confirmado a su nombre, otra persona lo cierra y el historial dice quién cerró cada uno.
+    f = fila_pedido(cfg, confirmado["id"])
+    assert f["confirmado_por"] == asesor and f["confirmado_en"]
+    assert cliente.get("/api/pedido", headers=enlace(confirmado)).json()["pedido"]["estado"] == "confirmado"
+    assert ganar(jefe, hg, confirmado["id"]).status_code == 201
+    assert [fila_bandeja(jefe, c["id"], "cerradas")["cerrada_por"] for c in (cerrado, confirmado)] == ["asesor1", "gerente1"]
+    eventos = jefe.get("/api/auditoria", params={"accion": "confirmar_pedido"}).json()
+    assert {(e["registro_id"], e["usuario"]) for e in eventos} == {(str(c["id"]), "asesor1") for c in (confirmado, cerrado)}
 
 
 # ---------- Una PQR sobre una venta que fue un pedido web ----------

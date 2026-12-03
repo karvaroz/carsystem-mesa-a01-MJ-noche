@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { api, dia, fecha } from "@/lib/api"
-import { diasAbierta, situacion, type Pqr } from "@/lib/pqr"
+import { diasAbierta, nombreResponsable, situacion, type Pqr } from "@/lib/pqr"
 
 import {
   CampoDescripcion, CamposOpcionales, CampoTipo, claseDialogo, Contador, DESCARTAR, ErrorOpciones, esConflicto, MAXIMO, MINIMO, Req, useOpciones,
@@ -46,7 +46,7 @@ function Datos({ p, editando }: { p: Pqr; editando: boolean }) {
       {!editando && <>
         <Dato titulo="Tipo">{p.tipo}</Dato>
         <Dato titulo="Producto">{p.sku ? [p.sku, p.producto].filter(Boolean).join(" · ") : "Sin producto"}</Dato>
-        <Dato titulo="Responsable">{p.responsable ?? "Sin responsable"}</Dato>
+        <Dato titulo="Responsable">{nombreResponsable(p)}</Dato>
         <Dato titulo="Descripción" ancho>{p.descripcion}</Dato>
       </>}
       {p.respuesta && <Dato titulo={p.estado === "Cerrada" ? "Respuesta" : "Respuesta anterior"} ancho>{p.respuesta}</Dato>}
