@@ -8,7 +8,7 @@ import { BotonGuia } from "@/components/boton-guia"
 import { BuscadorCliente } from "@/components/buscador-cliente"
 import { CargandoTabla, EstadoError, SinPermiso } from "@/components/estados"
 import { Pagina } from "@/components/pagina"
-import { mensajeDe, useRecurso } from "@/components/recurso"
+import { errorAlGuardar, useRecurso } from "@/components/recurso"
 import { useAvisoSinGuardar } from "@/components/sin-guardar"
 import { TablaDatos } from "@/components/tabla-datos"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
-import { api, ApiError, fecha, ORIGENES, pesos, type Cliente, type ItemSolicitud, type Producto } from "@/lib/api"
+import { api, fecha, ORIGENES, pesos, type Cliente, type ItemSolicitud, type Producto } from "@/lib/api"
 import { MAX_ITEMS } from "@/lib/cotizacion"
 
 const CANALES = ["WhatsApp", "Teléfono", "Mostrador", "Instagram", "Facebook", "Correo"]
@@ -92,7 +92,7 @@ export default function Cotizar() {
       setHecha({ r: res, nombre: cliente?.nombre ?? f.nombre, canal: f.canal })
       window.scrollTo({ top: 0 })
     } catch (ex) {
-      setError(ex instanceof ApiError && ex.status === 401 ? "Su sesión venció. Inicie sesión en otra pestaña y vuelva a enviar." : mensajeDe(ex))
+      setError(errorAlGuardar(ex))
     } finally { setEnviando(false) }
   }
 

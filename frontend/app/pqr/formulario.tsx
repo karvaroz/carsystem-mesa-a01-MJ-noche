@@ -5,7 +5,7 @@ import { useEffect, useState } from "react"
 import { useAvisos } from "@/components/avisos"
 import { BuscadorCliente } from "@/components/buscador-cliente"
 import { useConfirmar } from "@/components/confirmar"
-import { mensajeDe } from "@/components/recurso"
+import { errorAlGuardar } from "@/components/recurso"
 import { useAvisoSinGuardar } from "@/components/sin-guardar"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -27,9 +27,6 @@ export const DESCARTAR = { titulo: "¿Descartar lo que escribió?", descripcion:
 export const claseDialogo = "max-h-[90vh] grid-cols-1 overflow-y-auto sm:max-w-2xl"
 export const Req = () => <span className="text-destructive" aria-hidden> *</span>
 
-/** Con la sesión vencida no se va a iniciar sesión: se perdería lo escrito. */
-export const errorAlGuardar = (ex: unknown) =>
-  ex instanceof ApiError && ex.status === 401 ? "Su sesión venció. Inicie sesión en otra pestaña y vuelva a enviar." : mensajeDe(ex)
 export const esConflicto = (ex: unknown) => ex instanceof ApiError && ex.status === 409
 
 /** Productos, responsables y ventas del cliente. Si fallan, el formulario sigue abierto: solo faltan esas listas. */
