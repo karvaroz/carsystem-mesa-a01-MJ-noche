@@ -1,4 +1,6 @@
 """Gestión de productos por gerencia: migración v9 y conteos de la carga inicial."""
+import json
+
 import pytest
 
 from app.db.cargar import ESPERADO, conteo_correcto
@@ -60,7 +62,8 @@ def vehiculo(**cambios) -> dict:
 
 
 def crear(cliente, **cambios):
-    return cliente.post("/api/productos", json=nuevo(**cambios), headers=entrar(cliente, "gerente1"))
+    token = cliente.cookies.get("carsystem_csrf")
+    return cliente.post("/api/productos", json=nuevo(**cambios), headers={"X-CSRF-Token": token} if token else entrar(cliente, "gerente1"))
 
 
 def sku_de(cliente, sku="FR-103"):
@@ -185,7 +188,7 @@ def test_vacios_se_guardan_como_nulos(cliente, cfg):
 
 def test_solo_gerencia(cliente):
     rutas = [("get", "/api/productos", None), ("get", "/api/productos/FR-101", None), ("get", "/api/proveedores", None),
-             ("post", "/api/productos", nuevo())]
+             ("post", "/api/productos", nuevo()), ("put", "/api/productos/FR-101", cambio())]
     for metodo, ruta, cuerpo in rutas:
         assert cliente.request(metodo, ruta, json=cuerpo).status_code == 401, ruta
     h = entrar(cliente, "asesor1")
@@ -240,3 +243,233 @@ def test_texto_compatibilidad():
     v = lambda **k: Vehiculo(**({"marca": None, "linea": None, "anio_desde": None, "anio_hasta": None} | k))
     assert texto_compatibilidad([v(marca="Mazda", linea="3", anio_desde=2014, anio_hasta=2019), v(marca="Renault"), v()]) == \
         "Mazda 3 (2014–2019); Renault; Varios modelos"
+
+
+# ---------- Campos de texto ----------
+
+@pytest.mark.parametrize("campo", ["nombre", "marca", "referencia_fabricante", "especificacion", "proveedor", "ubicacion"])
+@pytest.mark.parametrize("malo", ["Uno\nDos", "Uno\u202eDos", "Uno\u200bDos", "Uno\tDos"])
+def test_texto_rechaza_caracteres_de_control(cliente, campo, malo):
+    assert crear(cliente, **{campo: f"Abc {malo}"}).status_code == 422
+
+
+@pytest.mark.parametrize("campo", ["marca", "linea", "motor", "nota"])
+def test_vehiculo_rechaza_caracteres_de_control(cliente, campo):
+    assert crear(cliente, vehiculos=[vehiculo(**{campo: "Ab\u202ec"})]).status_code == 422
+    assert crear(cliente, vehiculos=[vehiculo(**{campo: "Ab\ncd"})]).status_code == 422
+
+
+def test_los_espacios_de_los_extremos_se_recortan_primero(cliente, cfg):
+    assert crear(cliente, nombre="  Líquido de frenos \n").status_code == 201
+    assert conectar(cfg).execute("SELECT nombre FROM productos WHERE sku = 'FR-103'").fetchone()[0] == "Líquido de frenos"
+
+
+@pytest.mark.parametrize("nombre", ["Filtro $ 50.000", "Filtro 128000", "Filtro 59 mil", "Filtro 1,2 millones", "Filtro 5.000 COP"])
+def test_nombre_con_monto(cliente, nombre):
+    r = crear(cliente, nombre=nombre)
+    assert r.status_code == 422
+    assert r.json()["error"]["campos"]["nombre"] == "No escriba precios ni cifras grandes en el nombre."
+
+
+def test_nombre_con_medidas_es_valido(cliente):
+    assert crear(cliente, nombre="Batería 12 V 1000 A").status_code == 201
+
+
+@pytest.mark.parametrize("linea", ["100%", "C_rolla", "Co\\rolla"])
+def test_linea_con_comodines_de_like(cliente, linea):
+    assert crear(cliente, vehiculos=[vehiculo(linea=linea)]).status_code == 422
+
+
+# ---------- Mensajes, fotos y auditoría de la alta ----------
+
+def test_marca_nueva_sin_linea_dice_que_linea_falta(cliente):
+    r = crear(cliente, vehiculos=[{"marca": "Toyota"}])
+    assert r.status_code == 422 and "Agregue al menos una línea de Toyota" in r.json()["error"]["mensaje"]
+
+
+def test_dos_escrituras_de_una_marca_nueva_se_guardan_con_una(cliente, cfg):
+    r = crear(cliente, vehiculos=[vehiculo(marca="Nissan", linea="Versa"), vehiculo(marca="NISSAN", linea="Sentra")])
+    assert r.status_code == 201, r.text
+    marcas = conectar(cfg).execute("SELECT DISTINCT marca_vehiculo FROM compatibilidades WHERE sku = 'FR-103'").fetchall()
+    assert [m[0] for m in marcas] == ["Nissan"]
+
+
+def test_fotos_cuenta_solo_las_activas(cliente, cfg):
+    conn = conectar(cfg, cfg.database_url_admin)
+    quien = conn.execute("SELECT usuario_id FROM usuarios WHERE usuario = 'gerente1'").fetchone()[0]
+    for i, estado in enumerate(("activa", "pendiente")):
+        conn.execute("INSERT INTO imagenes (entidad, entidad_id, llave_s3, tipo_contenido, bytes, estado, subida_por)"
+                     " VALUES ('productos', 'FR-101', ?, 'image/png', 10, ?, ?)", (f"imagenes/productos/FR-101/{i}.png", estado, quien))
+    pr = next(x for x in cliente.get("/api/productos", headers=entrar(cliente, "gerente1")).json() if x["sku"] == "FR-101")
+    assert pr["fotos"] == 1
+
+
+def _h(cliente):
+    """Encabezados de la sesión de gerencia: inicia sesión solo si aún no hay una (cada inicio deja su propia entrada)."""
+    token = cliente.cookies.get("carsystem_csrf")
+    return {"X-CSRF-Token": token} if token else entrar(cliente, "gerente1")
+
+
+def _eventos(cliente, accion):
+    return cliente.get(f"/api/auditoria?accion={accion}", headers=_h(cliente)).json()
+
+
+def test_evento_crear_producto_con_usuario_y_proveedor_guardado(cliente):
+    assert crear(cliente, proveedor="distribuidora andina de frenos").status_code == 201
+    (e,) = _eventos(cliente, "crear_producto")
+    assert e["usuario"] == "gerente1" and e["tabla"] == "productos" and e["registro_id"] == "FR-103" and e["antes"] is None
+    d = json.loads(e["despues"])
+    assert d["proveedor"] == "Distribuidora Andina de Frenos"  # como está guardado, no como se escribió
+    assert d["nombre"] == "Líquido de frenos DOT 4" and d["precio_cop"] == 38000 and d["costo_promedio_cop"] == 24000
+    assert d["compatibilidad_texto"] == "Toyota Corolla (2014–2019)"
+
+
+# ---------- Editar ----------
+
+def cambio(**cambios) -> dict:
+    datos = nuevo(**cambios)
+    datos.pop("sku", None)
+    datos.pop("precio_cop", None)
+    return datos
+
+
+def editar(cliente, sku="FR-101", **cambios):
+    """Parte del detalle guardado: solo cambia lo que se pide."""
+    h = _h(cliente)
+    base = cliente.get(f"/api/productos/{sku}").json()
+    base.pop("sku"), base.pop("precio_cop")
+    return cliente.put(f"/api/productos/{sku}", json=base | cambios, headers=h)
+
+
+def detalle(cliente, sku="FR-101"):
+    return cliente.get(f"/api/productos/{sku}").json()
+
+
+def ids_compat(cfg, sku="FR-101"):
+    return [f[0] for f in conectar(cfg).execute("SELECT compatibilidad_id FROM compatibilidades WHERE sku = ? ORDER BY 1", (sku,)).fetchall()]
+
+
+def ultimo_id(cliente):
+    return cliente.get("/api/auditoria?detalle=true", headers=_h(cliente)).json()[0]["id"]
+
+
+def test_editar_datos(cliente):
+    entrar(cliente, "gerente1")
+    antes = detalle(cliente)
+    r = editar(cliente, nombre="Pastillas delanteras", ubicacion="Estantería B-9", proveedor="Frenos del Sur")
+    assert r.status_code == 200 and r.json() == {"sku": "FR-101"}
+    d = detalle(cliente)
+    assert (d["nombre"], d["ubicacion"], d["proveedor"]) == ("Pastillas delanteras", "Estantería B-9", "Frenos del Sur")
+    assert d["precio_cop"] == antes["precio_cop"] == 128000
+
+
+def test_editar_vehiculos_toca_solo_los_cambiados(cliente, cfg):
+    entrar(cliente, "gerente1")
+    antes = detalle(cliente)["vehiculos"]
+    ids = ids_compat(cfg)
+    mazda2 = next(v for v in antes if v["linea"] == "2")
+    final = [v for v in antes if v is not mazda2] + [vehiculo(marca="Mazda", linea="6", anio_desde=2014, anio_hasta=2018)]
+    ultimo = ultimo_id(cliente)
+    assert editar(cliente, vehiculos=final).status_code == 200
+    despues = ids_compat(cfg)
+    conservados = [i for k, i in enumerate(ids) if antes[k] is not mazda2]
+    assert despues[:2] == conservados and len(despues) == 3 and despues[2] > max(ids)
+    filas = [e for e in cliente.get("/api/auditoria?detalle=true&limite=200", headers=_h(cliente)).json()
+             if e["id"] > ultimo and e["tabla"] == "compatibilidades"]
+    assert sorted(e["accion"] for e in filas) == ["DELETE", "INSERT"]
+    assert detalle(cliente)["vehiculos"] == final
+    texto = conectar(cfg).execute("SELECT compatibilidad_texto FROM productos WHERE sku = 'FR-101'").fetchone()[0]
+    assert texto == "Mazda 3 (2014–2019); Mazda CX-30 (2020–2022); Mazda 6 (2014–2018)"
+
+
+def test_editar_sin_vehiculos_conserva_el_texto(cliente, cfg):
+    texto = lambda: conectar(cfg).execute("SELECT compatibilidad_texto FROM productos WHERE sku = 'FR-101'").fetchone()[0]
+    antes = texto()
+    assert editar(cliente, nombre="Otro nombre").status_code == 200
+    assert texto() == antes
+
+
+def test_fi601_conserva_asesor(cliente, cfg):
+    entrar(cliente, "gerente1")
+    vs = detalle(cliente, "FI-601")["vehiculos"]
+    logan = next(i for i, v in enumerate(vs) if v["linea"] == "Logan")
+    vs[logan] = vs[logan] | {"nota": "Nota corregida"}
+    assert editar(cliente, "FI-601", vehiculos=vs).status_code == 200
+    filas = conectar(cfg).execute("SELECT requiere_asesor, nota FROM compatibilidades WHERE sku = 'FI-601'").fetchall()
+    assert len(filas) == 3 and all(f["requiere_asesor"] == 1 for f in filas)
+    assert any(f["nota"] == "Nota corregida" for f in filas)
+
+
+def _datos(cfg, sku="FR-101"):
+    f = conectar(cfg).execute("SELECT p.nombre, e.costo_promedio_cop FROM productos p JOIN existencias e USING (sku) WHERE sku = ?", (sku,)).fetchone()
+    return tuple(dict(f).values())
+
+
+def test_subir_costo_sobre_el_margen(cliente, cfg):
+    entrar(cliente, "gerente1")
+    antes = _datos(cfg)
+    r = editar(cliente, nombre="Nombre nuevo", costo_promedio_cop=100000)
+    assert r.status_code == 409 and "mínimo" in r.json()["error"]["mensaje"]
+    assert _datos(cfg) == antes
+
+
+def test_datos_sin_cambio_de_costo_no_revisan_margen(cliente, cfg):
+    admin = conectar(cfg, cfg.database_url_admin)
+    admin.execute("UPDATE existencias SET costo_promedio_cop = 100000 WHERE sku = 'FR-101'")  # ya por encima del margen
+    assert editar(cliente, nombre="Nombre nuevo").status_code == 200
+    assert _datos(cfg) == ("Nombre nuevo", 100000)
+
+
+def test_put_rechaza_sku_y_precio(cliente):
+    h = entrar(cliente, "gerente1")
+    assert cliente.put("/api/productos/FR-101", json=cambio() | {"sku": "FR-101"}, headers=h).status_code == 422
+    assert cliente.put("/api/productos/FR-101", json=cambio() | {"precio_cop": 1000}, headers=h).status_code == 422
+    assert cliente.put("/api/productos/ZZ-999", json=cambio(), headers=h).status_code == 404
+
+
+def test_put_pide_sesion_y_gerencia(cliente):
+    assert cliente.put("/api/productos/FR-101", json=cambio()).status_code == 401
+    assert cliente.put("/api/productos/FR-101", json=cambio(), headers=entrar(cliente, "asesor1")).status_code == 403
+
+
+def test_guardar_sin_cambios_no_audita(cliente, cfg):
+    h = _h(cliente)
+    skus = [p["sku"] for p in cliente.get("/api/productos", headers=h).json()]
+    assert len(skus) == 12
+    ultimo, ids = ultimo_id(cliente), {s: ids_compat(cfg, s) for s in skus}
+    for sku in skus:
+        r = editar(cliente, sku)
+        assert r.status_code == 200, (sku, r.text)
+    assert ultimo_id(cliente) == ultimo  # ni siquiera una fila técnica
+    assert {s: ids_compat(cfg, s) for s in skus} == ids
+
+
+def test_marca_que_solo_tiene_linea_en_la_fila_que_se_quita(cliente):
+    assert crear(cliente).status_code == 201  # Toyota nace aquí, con Corolla
+    r = editar(cliente, "FR-103", vehiculos=[{"marca": "Toyota"}])
+    assert r.status_code == 422 and "Agregue al menos una línea de Toyota" in r.json()["error"]["mensaje"]
+
+
+def test_una_accion_una_entrada(cliente):
+    h = _h(cliente)
+    ultimo = ultimo_id(cliente)
+    visibles = lambda: [(e["accion"], e["tabla"]) for e in cliente.get("/api/auditoria", headers=h).json()
+                        if e["id"] > ultimo and e["accion"] != "login"]
+    assert crear(cliente).status_code == 201
+    assert visibles() == [("crear_producto", "productos")]
+    assert _eventos(cliente, "crear_producto")[0]["usuario"] == "gerente1"
+
+    ultimo = ultimo_id(cliente)
+    vs = detalle(cliente, "FR-101")["vehiculos"][1:] + [vehiculo(marca="Mazda", linea="6")]
+    assert editar(cliente, nombre="Otro nombre", costo_promedio_cop=82500, vehiculos=vs).status_code == 200
+    assert visibles() == [("cambiar_producto", "productos")]
+    e = _eventos(cliente, "cambiar_producto")[0]
+    assert e["usuario"] == "gerente1" and e["registro_id"] == "FR-101"
+    antes, despues = json.loads(e["antes"]), json.loads(e["despues"])
+    assert antes["nombre"] == "Pastillas de freno delanteras" and despues["nombre"] == "Otro nombre"
+    assert (antes["costo_promedio_cop"], despues["costo_promedio_cop"]) == (82000, 82500)
+    assert "ubicacion" not in antes and "categoria" not in despues  # solo lo que cambió
+
+    ultimo = ultimo_id(cliente)
+    assert editar(cliente, nombre="Y otro", proveedor="Proveedor Nuevo S.A.S.").status_code == 200
+    assert sorted(visibles()) == [("INSERT", "proveedores"), ("cambiar_producto", "productos")]

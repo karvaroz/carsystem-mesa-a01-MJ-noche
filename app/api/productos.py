@@ -2,6 +2,7 @@
 
 Costo y proveedor solo salen por aquí: el catálogo y Existencias no los incluyen. El dinero son pesos enteros con IVA
 incluido, tanto en el costo como en el precio; el sistema nunca suma el IVA."""
+import unicodedata
 from contextlib import contextmanager
 from typing import Literal
 
@@ -9,6 +10,7 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import Field, field_validator, model_validator
 
+from app.agente.montos import extraer
 from app.api.negocio import Estricto
 from app.auth.seguridad import requiere_rol
 from app.db.conexion import ahora, auditar, filas, transaccion
@@ -23,6 +25,14 @@ def _nulo_si_vacio(v: str | None) -> str | None:
     return v or None
 
 
+def _sin_control(v: str | None) -> str | None:
+    """Rechaza saltos de línea y caracteres invisibles o de dirección (categorías Cc y Cf de Unicode): el texto se copia
+    a mensajes y a la auditoría. Los espacios de los extremos ya se recortaron."""
+    if v and any(unicodedata.category(c) in ("Cc", "Cf") for c in v):
+        raise ValueError("No use saltos de línea ni caracteres de control.")
+    return v
+
+
 class Vehiculo(Estricto):
     marca: str | None = Field(None, max_length=40)
     linea: str | None = Field(None, max_length=40)
@@ -32,6 +42,15 @@ class Vehiculo(Estricto):
     nota: str | None = Field(None, max_length=120)
 
     _vacios = field_validator("marca", "linea", "motor", "nota")(_nulo_si_vacio)
+    _control = field_validator("marca", "linea", "motor", "nota")(_sin_control)
+
+    @field_validator("linea")
+    @classmethod
+    def _sin_comodines(cls, v: str | None) -> str | None:
+        """El catálogo usa la línea guardada como patrón LIKE: estos caracteres harían coincidir otras líneas."""
+        if v and any(c in v for c in "%_\\"):
+            raise ValueError("La línea no puede llevar %, _ ni \\.")
+        return v
 
     @model_validator(mode="after")
     def _coherente(self):
@@ -69,6 +88,16 @@ class ProductoCambio(Estricto):
     vehiculos: list[Vehiculo] = Field(min_length=1, max_length=50)
 
     _vacios = field_validator("especificacion")(_nulo_si_vacio)
+    _control = field_validator("nombre", "marca", "referencia_fabricante", "especificacion", "proveedor", "ubicacion")(_sin_control)
+
+    @field_validator("nombre")
+    @classmethod
+    def _sin_montos(cls, v: str) -> str:
+        """El nombre se copia al texto oficial de WhatsApp y a la instrucción de la IA: una cifra de dinero ahí se
+        confundiría con un precio. Usa el mismo detector que revisa las respuestas del agente."""
+        if any(m.tipo == "dinero" for m in extraer(v)):
+            raise ValueError("No escriba precios ni cifras grandes en el nombre.")
+        return v
 
     @field_validator("vehiculos")
     @classmethod
@@ -131,14 +160,14 @@ def _normalizar(conn, vehiculos: list[Vehiculo], sku: str) -> list[Vehiculo]:
     return resultado
 
 
-def _proveedor(conn, nombre: str) -> int:
-    """Id del proveedor, sin distinguir mayúsculas; si no existe, lo crea. Quien llama ya tiene el bloqueo global de
+def _proveedor(conn, nombre: str) -> tuple[int, str]:
+    """Id y nombre guardado del proveedor, sin distinguir mayúsculas; si no existe, lo crea. Quien llama ya tiene el bloqueo global de
     escritura, así que dos altas simultáneas del mismo nombre no lo duplican."""
-    f = conn.execute("SELECT proveedor_id FROM proveedores WHERE lower(nombre) = lower(?) ORDER BY proveedor_id LIMIT 1",
+    f = conn.execute("SELECT proveedor_id, nombre FROM proveedores WHERE lower(nombre) = lower(?) ORDER BY proveedor_id LIMIT 1",
                      (nombre,)).fetchone()
     if f:
-        return f["proveedor_id"]
-    return conn.execute("INSERT INTO proveedores (nombre) VALUES (?) RETURNING proveedor_id", (nombre,)).fetchone()["proveedor_id"]
+        return f["proveedor_id"], f["nombre"]
+    return conn.execute("INSERT INTO proveedores (nombre) VALUES (?) RETURNING proveedor_id", (nombre,)).fetchone()["proveedor_id"], nombre
 
 
 def _pesos(n: int) -> str:
@@ -185,7 +214,7 @@ def crear_producto(datos: ProductoNuevo, conn=Depends(obtener_conn), u=Depends(g
     # inmediata=True: el bloqueo global evita que dos altas simultáneas dupliquen un proveedor o la escritura de una marca.
     with _sin_duplicados(datos.sku), transaccion(conn, inmediata=True, usuario_id=u["id"]):
         vehiculos = _normalizar(conn, datos.vehiculos, datos.sku)
-        proveedor_id = _proveedor(conn, datos.proveedor)
+        proveedor_id, proveedor = _proveedor(conn, datos.proveedor)
         texto = texto_compatibilidad(vehiculos)
         conn.execute(
             "INSERT INTO productos (sku, nombre, categoria, precio_cop, marca, referencia_fabricante, compatibilidad_texto,"
@@ -200,8 +229,73 @@ def crear_producto(datos: ProductoNuevo, conn=Depends(obtener_conn), u=Depends(g
         _exigir_margen(conn, datos.sku, datos.precio_cop)
         auditar(conn, u["id"], "crear_producto", "productos", datos.sku, None,
                 {"nombre": datos.nombre, "categoria": datos.categoria, "marca": datos.marca, "precio_cop": datos.precio_cop,
-                 "costo_promedio_cop": datos.costo_promedio_cop, "proveedor": datos.proveedor, "compatibilidad_texto": texto})
+                 "costo_promedio_cop": datos.costo_promedio_cop, "proveedor": proveedor, "compatibilidad_texto": texto})
     return {"sku": datos.sku}
+
+
+_CAMPOS_PRODUCTO = ("nombre", "categoria", "marca", "referencia_fabricante", "especificacion", "garantia_meses")
+_CAMPOS_EXISTENCIAS = ("ubicacion", "stock_minimo", "tiempo_reposicion_dias", "costo_promedio_cop")
+_VEHICULO = ("marca", "linea", "anio_desde", "anio_hasta", "motor", "nota")
+
+
+@router.put("/productos/{sku}")
+def editar_producto(sku: str, datos: ProductoCambio, conn=Depends(obtener_conn), u=Depends(gerencia)):
+    """Guarda solo lo que cambió y deja una sola entrada de auditoría (cambiar_producto); sin cambios no escribe nada.
+    El SKU y el precio de lista no se editan aquí. Todo o nada, con el mismo bloqueo global que el alta."""
+    t = ahora()
+    with _sin_duplicados(), transaccion(conn, inmediata=True, usuario_id=u["id"]):
+        actual = conn.execute(
+            "SELECT p.nombre, p.categoria, p.marca, p.referencia_fabricante, p.especificacion, p.garantia_meses,"
+            " p.proveedor_id, pr.nombre AS proveedor, p.precio_cop, p.compatibilidad_texto, e.ubicacion, e.stock_minimo,"
+            " e.tiempo_reposicion_dias, e.costo_promedio_cop FROM productos p JOIN existencias e ON e.sku = p.sku"
+            " JOIN proveedores pr ON pr.proveedor_id = p.proveedor_id WHERE p.sku = ?", (sku,)).fetchone()
+        if actual is None:
+            raise HTTPException(404, "Referencia no encontrada.")
+        antes, despues = {}, {}
+        nuevo = datos.model_dump()
+        cambios_p = {c: nuevo[c] for c in _CAMPOS_PRODUCTO if nuevo[c] != actual[c]}
+        cambios_e = {c: nuevo[c] for c in _CAMPOS_EXISTENCIAS if nuevo[c] != actual[c]}
+        proveedor_id, proveedor = _proveedor(conn, datos.proveedor)
+        if proveedor_id != actual["proveedor_id"]:
+            cambios_p["proveedor_id"] = proveedor_id
+            antes["proveedor"], despues["proveedor"] = actual["proveedor"], proveedor
+
+        # Vehículos: la lista enviada es la final. Las filas iguales (con la nota) no se tocan.
+        guardados = [dict(f) for f in conn.execute(
+            "SELECT compatibilidad_id, marca_vehiculo AS marca, linea, anio_desde, anio_hasta, motor, nota FROM compatibilidades"
+            " WHERE sku = ? ORDER BY compatibilidad_id", (sku,)).fetchall()]
+        finales = _normalizar(conn, datos.vehiculos, sku)
+        nuevos = []
+        sobran = list(guardados)
+        for v in finales:
+            fila_v = {c: getattr(v, c) for c in _VEHICULO}
+            igual = next((g for g in sobran if all(g[c] == fila_v[c] for c in _VEHICULO)), None)
+            if igual:
+                sobran.remove(igual)
+            else:
+                nuevos.append(v)
+        if sobran or nuevos:
+            texto = texto_compatibilidad(finales)
+            if texto != actual["compatibilidad_texto"]:
+                cambios_p["compatibilidad_texto"] = texto
+            for g in sobran:
+                conn.execute("DELETE FROM compatibilidades WHERE compatibilidad_id = ?", (g["compatibilidad_id"],))
+            _insertar_vehiculos(conn, sku, nuevos)
+            antes["vehiculos"] = [{c: g[c] for c in _VEHICULO} for g in sobran]
+            despues["vehiculos"] = [{c: getattr(v, c) for c in _VEHICULO} for v in nuevos]
+
+        for tabla, cambios in (("productos", cambios_p), ("existencias", cambios_e)):
+            if cambios:
+                conn.execute(f"UPDATE {tabla} SET {', '.join(c + ' = ?' for c in cambios)}, actualizado_en = ?, actualizado_por = ?"
+                             " WHERE sku = ?", (*cambios.values(), t, u["id"], sku))
+        if "costo_promedio_cop" in cambios_e:
+            _exigir_margen(conn, sku, actual["precio_cop"])
+        for c, v in (cambios_p | cambios_e).items():
+            if c != "proveedor_id":
+                antes[c], despues[c] = actual[c], v
+        if antes or despues:
+            auditar(conn, u["id"], "cambiar_producto", "productos", sku, antes, despues)
+    return {"sku": sku}
 
 
 @router.get("/productos/{sku}")
