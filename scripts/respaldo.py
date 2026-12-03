@@ -7,7 +7,7 @@ json_populate_recordset, que convierte cada valor a su tipo (boolean, timestampt
   python -m scripts.respaldo --restaurar F --destino URL
                                                    restaura F en la base de URL, que no debe tener el esquema carsystem
   python -m scripts.respaldo --probar              respalda, restaura en una base temporal y compara conteos
-                                                   (requiere permiso CREATEDB; en Supabase no se puede)
+                                                   (requiere superusuario; en Supabase y en RDS no se puede)
 """
 import argparse
 import json
@@ -20,7 +20,7 @@ import psycopg
 from psycopg import conninfo, sql
 
 from app.config import RAIZ, Config, cargar_config
-from app.db.conexion import ESQUEMA, MIGRACIONES, conectar, preparar_base, version_esquema
+from app.db.conexion import ESQUEMA, MIGRACIONES, VERSION, conectar, preparar_base, version_esquema
 
 
 def _tablas(conn) -> list[str]:
@@ -96,6 +96,29 @@ def conteos(cfg: Config, url: str | None = None) -> dict:
         conn.close()
 
 
+def comparar(origen: dict, destino: dict, version_respaldo: int, version_codigo: int = VERSION) -> tuple[bool, list[str]]:
+    """(correcto, líneas para mostrar). Con la misma versión, los conteos deben ser iguales. Al restaurar un respaldo de una
+    versión anterior se aplican las migraciones, que pueden agregar filas y tablas, pero nunca deben quitarlas."""
+    anterior = version_respaldo < version_codigo
+    errores, agregado = [], []
+    for t in sorted(origen.keys() | destino.keys()):
+        antes, despues = origen.get(t), destino.get(t)
+        if antes == despues:
+            continue
+        if not anterior or despues is None or (antes is not None and despues < antes):
+            errores.append(f"  {t}: {'no está' if antes is None else antes} en la base, {'no está' if despues is None else despues} en la copia")
+        elif antes is None:
+            agregado.append(f"  {t}: tabla nueva, {despues} filas")
+        else:
+            agregado.append(f"  {t}: {despues - antes} más ({antes} → {despues})")
+    if errores:
+        return False, ["ERROR, conteos distintos", *errores]
+    if agregado:
+        return True, [f"OK, no falta ninguna fila. El respaldo es de la versión {version_respaldo} y la copia quedó en la"
+                      f" {version_codigo}: las migraciones agregaron", *agregado]
+    return True, ["OK, mismos conteos"]
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--restaurar", type=Path)
@@ -119,12 +142,13 @@ def main() -> int:
         try:
             url = conninfo.make_conninfo(admin_url, dbname=nombre)
             restaurar(copia, cfg, url)
-            iguales = conteos(cfg, url) == conteos(cfg, admin_url)
-            print("Prueba de restauración:", "OK, mismos conteos" if iguales else "ERROR, conteos distintos")
+            version = json.loads(copia.read_text(encoding="utf-8"))["version_esquema"]
+            correcto, lineas = comparar(conteos(cfg, admin_url), conteos(cfg, url), version)
+            print("Prueba de restauración:", "\n".join(lineas))
         finally:
             with psycopg.connect(admin_url, autocommit=True) as c:
                 c.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(nombre)))
-        return 0 if iguales else 1
+        return 0 if correcto else 1
     return 0
 
 

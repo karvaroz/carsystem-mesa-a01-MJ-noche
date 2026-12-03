@@ -131,7 +131,7 @@ El costo estimado es de unos 80 USD al mes a precio de lista (diciembre de 2026)
 | `MAKE_WEBHOOK_URL` | Un escenario de Make con router por el campo `tipo` envía todos los correos (cotizaciones, avisos al personal, invitaciones, restablecer contraseña). Ver [docs/make-correos.md](docs/make-correos.md) |
 | `APP_URL` | URL pública para los enlaces de los correos (por defecto `http://127.0.0.1:8000`) |
 | `VIGENCIA_DIAS` (7), `ROAS_UMBRAL`, `SEGUIMIENTO_MINUTOS` (2) | Reglas de negocio. Sin `ROAS_UMBRAL`, el umbral es 1 ÷ margen mínimo (3,70) |
-| `MARGEN_MINIMO_PCT` (37) | Margen sobre el costo (37 % sobre el costo es 27,0 % del precio). **Solo es un respaldo:** manda la regla `margen_minimo` de la base (36,99 desde la migración v8), que gerencia no edita en la interfaz. Este valor se usa si no hay regla y para sembrarla al preparar una base nueva |
+| `MARGEN_MINIMO_PCT` (37) | Margen sobre el costo (37 % sobre el costo es 27,0 % del precio). **Solo es un respaldo:** manda la regla `margen_minimo` de la base (36,99 desde la migración v8), que gerencia no edita en la interfaz. Este valor se usa solo si no hay ninguna regla activa: `python -m app.db.cargar` crea entonces una con él |
 | `KPI_TOKEN` | Si se define, `/api/kpi` exige `?token=` |
 
 ## Estructura

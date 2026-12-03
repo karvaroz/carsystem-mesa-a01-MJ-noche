@@ -205,6 +205,58 @@ def test_respaldo_anterior_a_v4_se_restaura(cliente, cfg, tmp_path, base_vacia):
     assert destino.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "8"
 
 
+@pytest.mark.parametrize("origen, destino, version, ok, textos", [
+    ({"a": 2, "b": 5}, {"a": 2, "b": 5}, 8, True, ["mismos conteos"]),
+    ({"a": 2, "b": 5}, {"a": 2, "b": 6}, 8, False, ["b: 5 en la base, 6 en la copia"]),
+    ({"a": 2}, {"a": 2, "c": 0}, 8, False, ["c: no está en la base, 0 en la copia"]),
+    ({"a": 2, "b": 5}, {"a": 2, "b": 9}, 7, True, ["b: 4 más (5 → 9)", "migraciones"]),
+    ({"a": 2, "b": 5}, {"a": 2, "b": 5, "c": 3}, 7, True, ["c: tabla nueva, 3 filas", "migraciones"]),
+    ({"a": 2, "b": 5}, {"a": 2, "b": 5}, 7, True, ["mismos conteos"]),
+    ({"a": 2, "b": 5}, {"a": 1, "b": 9}, 7, False, ["a: 2 en la base, 1 en la copia"]),
+    ({"a": 2, "b": 0}, {"a": 2}, 7, False, ["b: 0 en la base, no está en la copia"]),
+], ids=["igual", "misma_version_fila_de_mas", "misma_version_tabla_de_mas", "anterior_crece", "anterior_tabla_nueva",
+        "anterior_sin_cambios", "anterior_pierde_una_fila", "anterior_pierde_una_tabla"])
+def test_comparar_conteos_del_respaldo(origen, destino, version, ok, textos):
+    from scripts.respaldo import comparar
+
+    bien, lineas = comparar(origen, destino, version, 8)
+    assert bien is ok
+    assert lineas[0].startswith("OK" if ok else "ERROR")
+    assert all(t in "\n".join(lineas) for t in textos)
+
+
+@pytest.mark.parametrize("version, perder, codigo", [(8, False, 0), (7, False, 0), (7, True, 1)])
+def test_probar_respaldo_segun_la_version(cfg, tmp_path, monkeypatch, capsys, version, perder, codigo):
+    """Un respaldo de la versión 7 gana al restaurarse las cuatro reglas de v8 y su auditoría: no es un error."""
+    from scripts import respaldo
+
+    if version == 7:
+        admin = conectar(cfg, cfg.database_url_admin)
+        admin.execute("DELETE FROM reglas_precio WHERE tipo = 'volumen' OR porcentaje = 36.99")
+        admin.execute("UPDATE meta SET valor = '7' WHERE clave = 'version_esquema'")
+        admin.close()
+    if perder:
+        restaurar = respaldo.restaurar
+
+        def con_perdida(copia, c, url):
+            restaurar(copia, c, url)
+            destino = conectar(c, url)
+            destino.execute("DELETE FROM hist_publicaciones WHERE ctid = (SELECT min(ctid) FROM hist_publicaciones)")
+            destino.close()
+        monkeypatch.setattr(respaldo, "restaurar", con_perdida)
+    monkeypatch.setattr(respaldo, "cargar_config", lambda: cfg)
+    monkeypatch.setattr(respaldo, "RAIZ", tmp_path)
+    monkeypatch.setattr("sys.argv", ["respaldo", "--probar"])
+    assert respaldo.main() == codigo
+    salida = capsys.readouterr().out
+    if perder:
+        assert "ERROR" in salida and "hist_publicaciones: 22 en la base, 21 en la copia" in salida
+    elif version == 7:
+        assert "OK" in salida and "reglas_precio: 4 más" in salida and "auditoria: 4 más" in salida
+    else:
+        assert "OK, mismos conteos" in salida
+
+
 RAIZ_REPO = Path(__file__).resolve().parents[1]
 
 

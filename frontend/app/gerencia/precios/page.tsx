@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils"
 
 type Producto = { sku: string; producto: string; precio_cop: number; costo_promedio_cop: number }
 type Regla = { id: number; tipo: "segmento" | "oferta" | "volumen"; segmento: string | null; sku: string | null; subtotal_minimo_cop: number | null; porcentaje: number; vigente_desde: string | null; vigente_hasta: string | null; activo: number }
-type Margen = { porcentaje: number; del_precio_pct: number }
+type Margen = { porcentaje: number; del_precio_pct?: number }
 type Datos = { productos: Producto[]; reglas: Regla[]; margen: Margen }
 
 const cargar = async (): Promise<Datos> => {
@@ -62,7 +62,9 @@ export default function Precios() {
   useAvisoSinGuardar(Object.keys(editados).length > 0 || editando !== null)
   const datos = ("datos" in r && r.datos) || null
   const margen = datos?.margen
-  const textoMargen = margen ? `${numero(margen.del_precio_pct)} % del precio con IVA (${numero(margen.porcentaje)} % sobre el costo)` : "—"
+  // Durante un despliegue, o si se vuelve a la imagen anterior, la API todavía no envía del_precio_pct.
+  const textoMargen = !margen ? "—" : margen.del_precio_pct == null ? `${numero(margen.porcentaje)} % sobre el costo`
+    : `${numero(margen.del_precio_pct)} % del precio con IVA (${numero(margen.porcentaje)} % sobre el costo)`
   const bajoMinimo = (precio: number, costo: number) => margen !== undefined && precio < costo * (1 + margen.porcentaje / 100)
 
   const productos = useMemo(() => {
@@ -210,7 +212,7 @@ export default function Precios() {
           <b>Volumen:</b> descuento según el valor del pedido. El del segmento se suma al mayor entre oferta y volumen.
         </p>
         <p className="mb-3 text-sm text-muted-foreground">
-          El precio nunca baja del <b>margen mínimo:</b> {textoMargen}. Lo fija la configuración del sistema, no esta pantalla.
+          El precio nunca baja del <b>margen mínimo:</b> {textoMargen}. No se edita en esta pantalla.
         </p>
         {datos && datos.reglas.length === 0 && <EstadoVacio titulo="Aún no hay reglas" texto="Todos pagan precio de lista." />}
         {datos && datos.reglas.length > 0 && (

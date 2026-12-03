@@ -109,8 +109,8 @@ def _fin_exclusivo(dia: str | None) -> str | None:
     return (date.fromisoformat(dia) + timedelta(days=1)).isoformat() + "T00:00:00Z"
 
 
-# Vigencias como 'AAAA-MM-DD' (la interfaz las reenvía al editar). El margen mínimo lo fija MARGEN_MINIMO_PCT al preparar
-# la base: aquí se muestra (GET /margen-minimo) pero no se edita.
+# Vigencias como 'AAAA-MM-DD' (la interfaz las reenvía al editar). El margen mínimo es otra regla de la base
+# (la siembra la migración v8; MARGEN_MINIMO_PCT solo si no hay una activa): aquí se muestra (GET /margen-minimo) pero no se edita.
 REGLAS = ("SELECT regla_id AS id, tipo, segmento, sku, subtotal_minimo_cop, porcentaje, (vigente_desde AT TIME ZONE 'UTC')::date AS vigente_desde,"
           " ((vigente_hasta AT TIME ZONE 'UTC') - interval '1 day')::date AS vigente_hasta, activo, actualizado_en, actualizado_por"
           " FROM reglas_precio WHERE tipo <> 'margen_minimo'")
@@ -145,7 +145,7 @@ def crear_regla(datos: Regla, conn=Depends(obtener_conn), u=Depends(gerencia)):
 @router.put("/reglas-precio/{rid}")
 def editar_regla(rid: int, datos: Regla, conn=Depends(obtener_conn), u=Depends(gerencia)):
     with _tramo_unico(), transaccion(conn, usuario_id=u["id"]):
-        # El margen mínimo no se edita desde esta pantalla (lo fija MARGEN_MINIMO_PCT al preparar la base).
+        # El margen mínimo no se edita desde esta pantalla (es una regla de la base que siembra la migración v8).
         antes = conn.execute(REGLAS + " AND regla_id = ?", (rid,)).fetchone()
         if antes is None:
             raise HTTPException(404, "Regla no encontrada.")
