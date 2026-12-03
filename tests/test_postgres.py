@@ -202,13 +202,13 @@ def test_respaldo_anterior_a_v4_se_restaura(cliente, cfg, tmp_path, base_vacia):
     respaldo.restaurar(copia, cfg, base_vacia)
     destino = conectar(cfg, base_vacia)
     assert destino.execute("SELECT DISTINCT origen FROM solicitud_items").fetchall() == [{"origen": "web"}]
-    assert destino.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "11"
+    assert destino.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "10"
 
 
 @pytest.mark.parametrize("origen, destino, version, ok, textos", [
-    ({"a": 2, "b": 5}, {"a": 2, "b": 5}, 11, True, ["mismos conteos"]),
-    ({"a": 2, "b": 5}, {"a": 2, "b": 6}, 11, False, ["b: 5 en la base, 6 en la copia"]),
-    ({"a": 2}, {"a": 2, "c": 0}, 11, False, ["c: no está en la base, 0 en la copia"]),
+    ({"a": 2, "b": 5}, {"a": 2, "b": 5}, 10, True, ["mismos conteos"]),
+    ({"a": 2, "b": 5}, {"a": 2, "b": 6}, 10, False, ["b: 5 en la base, 6 en la copia"]),
+    ({"a": 2}, {"a": 2, "c": 0}, 10, False, ["c: no está en la base, 0 en la copia"]),
     ({"a": 2, "b": 5}, {"a": 2, "b": 9}, 7, True, ["b: 4 más (5 → 9)", "migraciones"]),
     ({"a": 2, "b": 5}, {"a": 2, "b": 5, "c": 3}, 7, True, ["c: tabla nueva, 3 filas", "migraciones"]),
     ({"a": 2, "b": 5}, {"a": 2, "b": 5}, 7, True, ["mismos conteos"]),
@@ -219,13 +219,13 @@ def test_respaldo_anterior_a_v4_se_restaura(cliente, cfg, tmp_path, base_vacia):
 def test_comparar_conteos_del_respaldo(origen, destino, version, ok, textos):
     from scripts.respaldo import comparar
 
-    bien, lineas = comparar(origen, destino, version, 11)
+    bien, lineas = comparar(origen, destino, version, 10)
     assert bien is ok
     assert lineas[0].startswith("OK" if ok else "ERROR")
     assert all(t in "\n".join(lineas) for t in textos)
 
 
-@pytest.mark.parametrize("version, perder, codigo", [(11, False, 0), (7, False, 0), (7, True, 1)])
+@pytest.mark.parametrize("version, perder, codigo", [(10, False, 0), (7, False, 0), (7, True, 1)])
 def test_probar_respaldo_segun_la_version(cfg, tmp_path, monkeypatch, capsys, version, perder, codigo):
     """Un respaldo de la versión 7 gana al restaurarse las cuatro reglas de v8 y su auditoría: no es un error."""
     from scripts import respaldo

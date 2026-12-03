@@ -24,10 +24,16 @@ def test_sobre_v3_existente_solo_agrega_v4_sin_perder_datos(cfg, base_vacia):
     conn.execute("ALTER TABLE usuarios DROP COLUMN correo")  # como el v3 original
     antes = conn.execute("SELECT count(*) FROM hist_interacciones").fetchone()[0]
     assert preparar_base(conn) is False
-    assert version_esquema(conn) == 11
+    assert version_esquema(conn) == 10
     assert conn.execute("SELECT count(*) FROM hist_interacciones").fetchone()[0] == antes == 204
     assert conn.execute("SELECT 1 FROM information_schema.columns WHERE table_schema = 'carsystem'"
                         " AND table_name = 'usuarios' AND column_name = 'correo'").fetchone()
+
+
+def test_no_falta_ninguna_migracion():
+    """Una versión saltada no se aplicaría nunca en una base que ya pasó de ella: preparar_base solo mira hacia adelante."""
+    from app.db.conexion import MIGRACIONES, VERSION
+    assert [n for n, _ in MIGRACIONES] == list(range(4, VERSION + 1))
 
 
 def test_migracion_v4_es_idempotente(cfg):

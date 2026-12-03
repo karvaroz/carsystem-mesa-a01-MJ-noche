@@ -56,12 +56,15 @@ export function Portada({ fotos = [], nombre, ilustracion }: { fotos?: Foto[]; n
   )
 }
 
-/** Miniaturas con subida y borrado, para el personal. El servidor verifica los permisos. */
-export function Fotos({ entidad, entidadId, nombre, fotos = [], puedeBorrar, puedeSubir = true, alCambiar }: {
+/** Miniaturas con subida y borrado, para el personal. El servidor verifica los permisos.
+ *  `alOcupar` avisa mientras sube un archivo. `alFallar` recibe los errores de la API en lugar del manejo común (aviso, o ir a iniciar sesión). */
+export function Fotos({ entidad, entidadId, nombre, fotos = [], puedeBorrar, puedeSubir = true, alCambiar, alOcupar, alFallar }: {
   entidad: EntidadFoto; entidadId: string; nombre: string; fotos?: Foto[]; puedeBorrar: boolean; puedeSubir?: boolean; alCambiar: () => void
+  alOcupar?: (ocupado: boolean) => void; alFallar?: (e: unknown) => void
 }) {
   const avisos = useAvisos()
-  const manejar = useManejarError()
+  const manejarComun = useManejarError()
+  const manejar = alFallar ?? manejarComun
   const { confirmar, dialogo } = useConfirmar()
   const entrada = useRef<HTMLInputElement>(null)
   const grupo = useRef<HTMLDivElement>(null)
@@ -71,6 +74,7 @@ export function Fotos({ entidad, entidadId, nombre, fotos = [], puedeBorrar, pue
 
   async function subir(archivo: File) {
     setSubiendo(true)
+    alOcupar?.(true)
     try {
       await subirFoto(entidad, entidadId, archivo)
       avisos.exito("Foto agregada.")
@@ -78,7 +82,7 @@ export function Fotos({ entidad, entidadId, nombre, fotos = [], puedeBorrar, pue
     } catch (e) {
       if (e instanceof ErrorFoto) avisos.error(e.message)
       else manejar(e)
-    } finally { setSubiendo(false) }
+    } finally { setSubiendo(false); alOcupar?.(false) }
   }
 
   const borrar = (f: Foto, n: number) => confirmar({

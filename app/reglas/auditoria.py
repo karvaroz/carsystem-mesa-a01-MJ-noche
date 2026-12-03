@@ -16,7 +16,12 @@ CAMPOS_INTERNOS = ["actualizado_en", "actualizado_por", "intentos_fallidos", "bl
 # imagenes: una subida que nunca llegó a ser una foto visible (pendiente, rechazada o abandonada) no es una acción.
 # Las comparaciones van con IN sobre subconsultas independientes: PostgreSQL las resuelve con una tabla hash, sin recorrer
 # la auditoría una vez por fila. COALESCE evita que un registro_id nulo vuelva nula (y oculte) la condición.
-_EVENTOS = f"SELECT creado_en, tabla, COALESCE(registro_id, '') FROM auditoria WHERE accion NOT IN {TECNICAS}"
+# crear_producto y cambiar_producto también esconden las filas de existencias y compatibilidades del mismo SKU (el
+# trigger de cada tabla usa el SKU como registro_id). No esconden las de proveedores: un proveedor nuevo se ve.
+_EVENTOS = (f"SELECT creado_en, tabla, COALESCE(registro_id, '') FROM auditoria WHERE accion NOT IN {TECNICAS}"
+            " UNION ALL SELECT a.creado_en, t.tabla, COALESCE(a.registro_id, '') FROM auditoria a"
+            " CROSS JOIN (VALUES ('existencias'), ('compatibilidades')) AS t (tabla)"
+            " WHERE a.accion IN ('crear_producto', 'cambiar_producto')")
 _VISIBLE = f"""(a.accion NOT IN {TECNICAS} OR (
   (a.creado_en,
    CASE a.tabla WHEN 'cierres' THEN 'solicitudes' WHEN 'conteos_inventario' THEN 'existencias' ELSE a.tabla END,
