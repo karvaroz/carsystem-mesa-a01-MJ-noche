@@ -29,6 +29,7 @@ const GERENCIA = [
   { href: "/gerencia/clientes/", texto: "Clientes" },
   { href: "/gerencia/rfm/", texto: "Cartera RFM" },
   { href: "/gerencia/campanas/", texto: "Campañas" },
+  { href: "/marketing/", texto: "Marketing" },
   { href: "/gerencia/conocimiento/", texto: "Preguntas de la IA" },
   { href: "/gerencia/usuarios/", texto: "Usuarios" },
   { href: "/gerencia/auditoria/", texto: "Auditoría" },

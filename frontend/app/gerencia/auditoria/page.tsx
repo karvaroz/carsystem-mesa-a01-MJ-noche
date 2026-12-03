@@ -36,7 +36,7 @@ const OBJETOS: Record<string, string> = {
 }
 const CAMPOS: Record<string, string> = {
   precio_cop: "Precio", valor_cotizado: "Valor cotizado", valor_cop: "Valor", estado: "Estado", motivo: "Motivo", rol: "Rol", activo: "Activo", usuario: "Usuario",
-  borrador: "Respuesta", porcentaje: "Porcentaje", segmento: "Segmento", sku: "SKU", tipo: "Tipo", vigente_desde: "Desde", vigente_hasta: "Hasta", correo: "Correo",
+  borrador: "Respuesta", porcentaje: "Porcentaje", subtotal_minimo_cop: "Pedido desde", segmento: "Segmento", sku: "SKU", tipo: "Tipo", vigente_desde: "Desde", vigente_hasta: "Hasta", correo: "Correo",
   contrasena: "Contraseña", invitacion: "Con invitación", existencias: "Existencias", nota: "Motivo", nombre: "Nombre", categoria: "Categoría", marca: "Marca",
   ubicacion: "Ubicación", stock_minimo: "Mínimo", costo_promedio_cop: "Costo promedio", tiempo_reposicion_dias: "Reposición (días)", canal: "Canal", codigo: "Código",
   mensaje_cliente: "Mensaje", motivo_bandeja: "Por qué fue a la bandeja", vehiculo_marca: "Marca del vehículo", vehiculo_linea: "Línea", vehiculo_anio: "Año",
@@ -56,7 +56,7 @@ const FILTROS = { accion: "", usuario: "", dia_desde: "", dia_hasta: "", detalle
 
 function valor(k: string, v: unknown) {
   if (v === null || v === undefined || v === "") return "—"
-  if (typeof v === "number" && /precio|valor|costo|inversion/.test(k)) return pesos(v)
+  if (typeof v === "number" && /precio|valor|costo|inversion|subtotal/.test(k)) return pesos(v)
   if (typeof v === "boolean" || (k === "activo" && typeof v === "number")) return v ? "Sí" : "No"
   const s = VALORES[String(v)] ?? String(v)
   return s.length > 60 ? s.slice(0, 60) + "…" : s
