@@ -28,6 +28,7 @@ const GERENCIA = [
     { href: "/marketing/", texto: "Marketing" },
   ] },
   { grupo: "Ventas", enlaces: [
+    { href: "/gerencia/productos/", texto: "Productos" },
     { href: "/gerencia/precios/", texto: "Precios y reglas" },
     { href: "/gerencia/clientes/", texto: "Clientes" },
     { href: "/gerencia/rfm/", texto: "Cartera RFM" },

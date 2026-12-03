@@ -22,8 +22,9 @@ La coordinación comercial autoriza hoy los descuentos a talleres [H: 03-operaci
 
 | Entidad | Qué es | Dueño (rol que la cambia) | Origen |
 |---|---|---|---|
-| Producto | Una de las 12 referencias: SKU, nombre, categoría, precio de lista con IVA, marca, garantía | gerencia | `productos.csv` [H] |
-| Compatibilidad | SKU ↔ (marca, línea, año desde/hasta, motor, nota), normalizada a mano desde el texto libre | gerencia | Derivada de `productos.compatibilidad` [S: normalización manual] |
+| Producto | Una referencia del catálogo: SKU, nombre, categoría, precio de lista con IVA, marca, garantía y proveedor. Las 12 iniciales vienen de la carga; desde v9 gerencia agrega más y corrige sus datos (el SKU no cambia, el precio se cambia en *Precios y reglas*). No se oculta ni se borra | gerencia | `productos.csv` [H] y la página *Productos* ([DESIGN-PROD-01](DESIGN-PROD-01.md)) |
+| Compatibilidad | SKU ↔ (marca, línea, año desde/hasta, motor, nota), normalizada a mano desde el texto libre. Desde v9 gerencia la escribe en el formulario del producto; «requiere asesor» lo calcula la API (falta marca, línea o algún año) | gerencia | Derivada de `productos.compatibilidad` [S: normalización manual] |
+| Proveedor | Nombre comercial de quien surte el producto; se escribe en el formulario de producto y solo lo ve gerencia. No se edita ni se borra desde la aplicación | gerencia | Tabla de v3; desde v9 la API puede crear proveedores (ADR-011) |
 | Existencia | Saldo por SKU: mínimo, tiempo de reposición, costo promedio | sistema (por movimientos) | `inventario.csv`, saldo inicial = `stock_fisico` [H + K-5] |
 | MovimientoStock | Entrada, salida por venta o ajuste; el saldo se calcula, no se edita | sistema / gerencia (ajuste) | Propuesta §4.5 [H] |
 | Cliente | Ficha: segmento, condición de pago, autorización de datos | sistema (al crear la solicitud), gerencia | `clientes.csv` [H] |
@@ -38,7 +39,7 @@ La coordinación comercial autoriza hoy los descuentos a talleres [H: 03-operaci
 | Auditoría | Quién cambió qué y cuándo | sistema (solo inserta) | Nueva (SEC-06) |
 | Histórico | Cotizaciones, ventas, interacciones y PQR de jul–sep, de solo lectura, para líneas base | — (solo lectura) | CSV [H] |
 
-Relaciones: Cliente 1—N Solicitud · Solicitud 1—N SolicitudItem N—1 Producto · Producto 1—N Compatibilidad · Producto 1—1 Existencia 1—N MovimientoStock · Solicitud 0—1 Cierre · Solicitud 0—2 Recordatorio · Solicitud N—0..1 Campaña.
+Relaciones: Cliente 1—N Solicitud · Solicitud 1—N SolicitudItem N—1 Producto · Producto N—1 Proveedor · Producto 1—N Compatibilidad · Producto 1—1 Existencia 1—N MovimientoStock · Solicitud 0—1 Cierre · Solicitud 0—2 Recordatorio · Solicitud N—0..1 Campaña.
 
 ## 3. Flujo y estados de la Solicitud
 
@@ -70,7 +71,7 @@ stateDiagram-v2
 |---|---|---|
 | BR-01 | El precio lo calcula solo la API. Descuento de la línea = regla del segmento + el mayor entre la oferta vigente y el tramo de volumen del pedido. Precio unitario = `max(lista × (1 − descuento), piso)`, a la centena, con `piso = costo_promedio_cop × (1 + margen mínimo)` hacia arriba a la centena. El margen mínimo es 27 % del precio con IVA, es decir 36,99 % sobre el costo. El tramo se elige con la suma de *lista × cantidad* de las referencias elegibles (las que admiten al menos 1 % de descuento hasta su piso), una vez por cotización: 1 % desde $500.000, 2 % desde $1.000.000 y 3 % desde $2.000.000, editables por gerencia ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [DESIGN-MKT-01](DESIGN-MKT-01.md) §4) | R1-07, NEG-11/12/14 · valores [DD-01…DD-04]; tramos y margen: APR-MKT-01 |
 | BR-02 | La cotización vence después de N días | R1-07 · N [DD-02] |
-| BR-03 | Respuesta automática solo si **todas** las referencias tienen existencias ≥ cantidad y compatibilidad clara | R1-07, R1-08 |
+| BR-03 | Respuesta automática solo si **todas** las referencias tienen existencias ≥ cantidad y compatibilidad clara. Dos líneas coinciden si el nombre de una empieza con el de la otra (CX-3 y CX-30); la dueña decidió mantenerlo el 2026-12-03 ([DESIGN-PROD-01](DESIGN-PROD-01.md#límites-conocidos), sección 14) | R1-07, R1-08 |
 | BR-04 | Motivos de pérdida: Precio, Compró a competidor, Respuesta tardía, Sin seguimiento, Sin disponibilidad | RD-06 [H: cotizaciones.csv] |
 | BR-05 | Reorden cuando saldo ≤ `stock_minimo` | NEG-14 [H: inventario.csv] |
 | BR-06 | Seguimiento solo con autorización separada; máximo 2 recordatorios; baja en cualquier momento; plazo configurable (2 min para el jurado) | SEC-11, R4-02 · plazo de producción [DD-06] |

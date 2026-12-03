@@ -332,7 +332,7 @@ La API envía todos los correos a **un solo webhook** con un campo `tipo`; los t
 | `restablecer_contrasena` | `correo` | `Cambia tu contraseña` |
 | `contrasena_cambiada` | `correo` | `Tu contraseña cambió` |
 
-6. Al mapear textos en un contenido **HTML**, use la función `escapeHTML()` de Make con los que escribe una persona o la IA (`nombre`, `mensaje`). En `respuesta` y `recordatorio` incluya siempre `enlace_baja` si viene. Para no enviar dos veces, vea «Duplicados» en [make-correos.md](make-correos.md).
+6. Al mapear textos en un contenido **HTML**, use la función `escapeHTML()` de Make con los que escribe una persona o la IA (`nombre`, `mensaje` y `items[].producto`). Desde la página *Productos*, el nombre de un producto lo escribe gerencia: la API le prohíbe saltos de línea, caracteres invisibles, cifras de dinero y porcentajes, pero no `<` ni `&`, así que el escenario que ya está publicado debe escaparlo (revíselo según «Publicar la página Productos» en [despliegue.md](despliegue.md#publicar-la-página-productos)). En `respuesta` y `recordatorio` incluya siempre `enlace_baja` si viene. Para no enviar dos veces, vea «Duplicados» en [make-correos.md](make-correos.md).
 7. Reloj → **Immediately** → **Save** → **ON**. Después cargue la dirección del webhook en el parámetro `/carsystem/prod/app/MAKE_WEBHOOK_URL` y reemplace los servidores, con los comandos del [paso 8 de la guía de Meta](meta-whatsapp-paso-a-paso.md#paso-8--llevar-el-número-a-la-api-y-a-la-web).
 8. Compruebe: cree una cotización en la web con su propio correo → llega el correo `respuesta`.
 

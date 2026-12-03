@@ -104,4 +104,4 @@ unset CODIF
 ESTADO=0
 DATABASE_URL_ADMIN="$URL" DATABASE_URL="$URL" "$PY" -m app.db.cargar || ESTADO=$?
 unset URL
-[ $ESTADO -eq 0 ] && echo "Base lista: v3 con todas las migraciones." || { echo "cargar terminó con código $ESTADO (revise los conteos arriba). Si la base está en uso y solo sale ERR en clientes, es normal: las migraciones ya se aplicaron. Compruébelo con el SQL de docs/despliegue.md."; exit $ESTADO; }
+[ $ESTADO -eq 0 ] && echo "Base lista: v3 con todas las migraciones." || { echo "cargar terminó con código $ESTADO (revise los conteos arriba). Compruebe la base con el SQL de docs/despliegue.md."; exit $ESTADO; }
