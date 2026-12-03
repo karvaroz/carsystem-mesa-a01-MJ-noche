@@ -23,6 +23,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { mailto, api, fecha, pesos, type SolicitudBandeja } from "@/lib/api"
+import { compraConfirmada, confirmadasPrimero, detallePorCerrar } from "@/lib/bandeja"
 import { cn } from "@/lib/utils"
 
 const MOTIVOS = ["Precio", "Compró a competidor", "Respuesta tardía", "Sin seguimiento", "Sin disponibilidad"]
@@ -30,8 +31,8 @@ const URGENCIA = { alta: { tono: "peligro", texto: "Urgencia alta" }, media: { t
 type Cierre = { resultado: "ganada" | "perdida"; valor_cop: number | null; reorden: { sku: string; existencias: number; stock_minimo: number }[] }
 const PASOS: DriveStep[] = [
   { element: "#kpis-bandeja", popover: { title: "Su día de un vistazo", description: "Cuántas solicitudes esperan respuesta, cuántas son urgentes, qué correos están pendientes y qué ventas faltan por cerrar." } },
-  { element: "#pestanas-bandeja", popover: { title: "Tres listas", description: "«Requieren acción»: escriba la respuesta, revise el precio y envíelo. «Por cerrar»: ya tienen precio; regístrelas como venta o pérdida. «Cerradas»: el historial, con valor o motivo." } },
-  { element: "#buscar-bandeja", popover: { title: "Encuentre una solicitud", description: "Busque por cliente, SKU, vehículo o número." } },
+  { element: "#pestanas-bandeja", popover: { title: "Tres listas", description: "«Requieren acción»: escriba la respuesta, revise el precio y envíelo. «Por cerrar»: ya tienen precio; regístrelas como venta o pérdida; las compras confirmadas por WhatsApp van primero. «Cerradas»: el historial, con valor o motivo." } },
+  { element: "#buscar-bandeja", popover: { title: "Encuentre una solicitud", description: "Busque por cliente, vendedor, SKU, vehículo, código o número." } },
   { element: "#primera-solicitud", popover: { title: "Cada solicitud", description: "Muestra por qué llegó a la bandeja, lo pedido frente a las existencias y el mensaje del cliente. La respuesta nunca lleva precio: el sistema lo calcula y usted lo revisa antes de enviarlo." } },
 ]
 
@@ -47,7 +48,7 @@ const cargar = async (): Promise<Datos> => {
     api<SolicitudBandeja[]>("GET", "/api/bandeja?estado=pendientes"),
     api<SolicitudBandeja[]>("GET", "/api/bandeja?estado=abiertas"),
   ])
-  return { pendientes, abiertas }
+  return { pendientes, abiertas: confirmadasPrimero(abiertas) }
 }
 
 function hace(iso: string) {
@@ -72,7 +73,7 @@ export default function Bandeja() {
   const datos = useMemo(() => ("datos" in r && r.datos) || SIN_DATOS, [r])
   const lista = useMemo(() => {
     const q = texto.trim().toLowerCase()
-    return (pestana === "cerradas" ? [] : datos[pestana]).filter((s) => !q || [s.cliente, s.correo, s.codigo, s.vehiculo_marca, s.vehiculo_linea, ...s.items.map((i) => `${i.sku} ${i.producto}`), `#${s.id}`]
+    return (pestana === "cerradas" ? [] : datos[pestana]).filter((s) => !q || [s.cliente, s.correo, s.codigo, s.vendedor, s.vehiculo_marca, s.vehiculo_linea, ...s.items.map((i) => `${i.sku} ${i.producto}`), `#${s.id}`]
       .join(" ").toLowerCase().includes(q))
   }, [datos, pestana, texto])
 
@@ -125,6 +126,7 @@ export default function Bandeja() {
 
   const urgentes = datos.pendientes.filter((s) => s.urgencia === "alta").length
   const correos = datos.pendientes.filter((s) => s.envio_pendiente).length
+  const confirmadas = datos.abiertas.filter(compraConfirmada).length
   const skuValido = !cierre?.sku || /^[A-Za-z]{2}-\d{3}$/.test(cierre.sku)
 
   return (
@@ -136,7 +138,7 @@ export default function Bandeja() {
             <Kpi etiqueta="Sin responder" valor={datos.pendientes.filter((s) => s.estado === "en_bandeja").length} detalle="Sin precio automático" />
             <Kpi etiqueta="Urgentes" valor={urgentes} detalle="Clasificadas por la IA" tono={urgentes ? "alerta" : undefined} />
             <Kpi etiqueta="Correos pendientes" valor={correos} detalle={correos ? "No han salido: escríbales usted" : "Todos salieron"} tono={correos ? "alerta" : undefined} />
-            <Kpi etiqueta="Por cerrar" valor={datos.abiertas.length} detalle="Con precio, sin resultado" />
+            <Kpi etiqueta="Por cerrar" valor={datos.abiertas.length} detalle={detallePorCerrar(confirmadas)} tono={confirmadas ? "alerta" : undefined} />
           </Kpis>
 
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -151,7 +153,7 @@ export default function Bandeja() {
           {pestana === "cerradas" ? <Historial /> : <>
           <BarraHerramientas id="buscar-bandeja" resultado={`${lista.length} ${lista.length === 1 ? "solicitud" : "solicitudes"}`}>
             <input type="search" value={texto} onChange={(e) => setTexto(e.target.value)} aria-label="Buscar en la bandeja"
-              placeholder="Buscar por cliente, SKU, vehículo o número…" className={cn(claseCampo, "min-w-[190px] flex-1")} />
+              placeholder="Buscar por cliente, vendedor, SKU, vehículo o número…" className={cn(claseCampo, "min-w-[190px] flex-1")} />
           </BarraHerramientas>
 
           {r.estado === "cargando" && !("datos" in r && r.datos) && <CargandoTarjetas />}
@@ -175,9 +177,17 @@ export default function Bandeja() {
                       <p className="mt-0.5 text-xs text-[#6d7d8d]">
                         {s.canal} · <time dateTime={s.first_message_at} title={fecha(s.first_message_at)}>{hace(s.first_message_at)}</time> · {veh}
                       </p>
+                      {(s.codigo || s.vendedor) && (
+                        <p className="mt-0.5 text-xs text-[#6d7d8d]">
+                          {s.codigo && <>Cotización <b className="text-navy">{s.codigo}</b></>}
+                          {s.codigo && s.vendedor && " · "}
+                          {s.vendedor && <>Vendedor: <b className="text-navy">{s.vendedor}</b></>}
+                        </p>
+                      )}
                       {s.correo && <p className="mt-1 text-xs"><a className="inline-block py-1 font-semibold break-all text-navy underline" href={enlaceCorreo(s)}>{s.correo}</a></p>}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
+                      {compraConfirmada(s) && <Insignia tono="ok">Compra confirmada por WhatsApp</Insignia>}
                       {s.urgencia && <Insignia tono={URGENCIA[s.urgencia].tono}>{URGENCIA[s.urgencia].texto}</Insignia>}
                       {enBandeja ? <Insignia tono="alerta">Necesita respuesta</Insignia> : <Insignia tono={s.envio_pendiente ? "info" : "ok"}>{s.envio_pendiente ? "Precio confirmado" : "Precio enviado"}</Insignia>}
                       {!!s.envio_pendiente && <Insignia tono="alerta">El correo no ha salido</Insignia>}

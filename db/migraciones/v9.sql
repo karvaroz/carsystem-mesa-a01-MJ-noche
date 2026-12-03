@@ -1,6 +1,5 @@
--- v9: pedido web (TASK-PEDIDO-01) y vista de existencias disponibles (docs/design/pedido-web.md §5).
--- En toda base real la v8 (marketing) va PRIMERO: al quedar en 9, preparar_base ya no aplicaría la 8. Empezar desde v7 solo
--- vale en las bases de prueba, y solo hasta que la v8 se fusione en esta rama.
+-- v9 sobre v8: pedido web (TASK-PEDIDO-01) y vista de existencias disponibles (docs/design/pedido-web.md §5).
+-- Va después de la v8 (marketing): con la base en 9, preparar_base ya no aplicaría la 8. MIGRACIONES las aplica en ese orden.
 -- Solo agrega; nunca renombra ni borra nada. Idempotente: se puede aplicar varias veces.
 -- La ejecuta el dueño de las tablas (python -m app.db.cargar), no la API.
 -- pedidos guarda teléfono y dirección (Ley 1581): NO lleva el trigger fn_auditar, que copia la fila completa

@@ -5,8 +5,8 @@ from tests.conftest import entrar
 def test_reglas_de_precio_conservan_fechas_y_se_pueden_reenviar(cliente):
     h = entrar(cliente, "gerente1")
     reglas = cliente.get("/api/reglas-precio", headers=h).json()
-    assert reglas and all(r["tipo"] in ("segmento", "oferta") for r in reglas)  # el margen mínimo no se edita aquí
-    r = reglas[0]
+    assert reglas and all(r["tipo"] in ("segmento", "oferta", "volumen") for r in reglas)  # el margen mínimo no se edita aquí
+    r = next(r for r in reglas if r["tipo"] == "segmento")  # la interfaz de volumen llega con otra tarea
     assert len(r["vigente_desde"]) == 10 and isinstance(r["id"], int)
     # La interfaz reenvía lo que recibió al activar o desactivar una regla.
     cuerpo = {k: r[k] for k in ("tipo", "segmento", "sku", "porcentaje", "vigente_desde", "vigente_hasta")} | {"activo": False}

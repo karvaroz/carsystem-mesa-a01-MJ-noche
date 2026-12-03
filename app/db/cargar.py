@@ -38,7 +38,7 @@ def _completar_datos_app(conn, cfg: Config) -> None:
     if not conn.execute("SELECT 1 FROM reglas_precio WHERE tipo = 'segmento' AND segmento = 'Taller'").fetchone():
         conn.execute("INSERT INTO reglas_precio (tipo, segmento, porcentaje, vigente_desde)"
                      " VALUES ('segmento', 'Taller', 5, '2026-01-01T00:00:00Z')")
-    # Margen mínimo: la base lo exige con precio_minimo(); se toma de MARGEN_MINIMO_PCT para que coincidan.
+    # Margen mínimo: la base lo exige con precio_minimo(). Lo siembra la migración v8; MARGEN_MINIMO_PCT solo si no hay regla activa.
     if not conn.execute("SELECT 1 FROM reglas_precio WHERE tipo = 'margen_minimo' AND activo").fetchone():
         conn.execute("INSERT INTO reglas_precio (tipo, porcentaje, vigente_desde) VALUES ('margen_minimo', ?, '2026-01-01T00:00:00Z')",
                      (cfg.margen_minimo_pct,))

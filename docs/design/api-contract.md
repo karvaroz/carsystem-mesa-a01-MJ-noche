@@ -45,10 +45,12 @@
 | `GET /api/kpi` | powerbi (lectura, [DD-11]) | solicitudes, cierres, recordatorios, campanas, hist_* | → `{indicadores:[{id, nombre, linea_base, meta, valor_actual}], por_canal, por_segmento, por_campana:[{embudo:{contactos, cotizaciones, ventas}, talleres, conversion_pct, costo_por_venta_cop, roas, ventas_recuperadas}]}` **sin datos personales** | R2-11, KPI-01…09 |
 | `GET /api/kpi/solicitudes` | powerbi | solicitudes, cierres | → filas sin nombre ni correo: `{id, canal, segmento, campana, first_message_at, price_sent_at, estado}` | R1-10, H4 |
 | `GET /api/clientes?q` | asesor, gerencia | clientes | → hasta 100 `{id, nombre, segmento, ciudad, condicion_pago, dias_credito, tiene_correo}`; nunca el correo (SR-18) | SEC-05 |
+| `POST /api/clientes` | **gerencia** | clientes, auditoria | `{nombre, segmento, ciudad, dias_credito, correo?, acepta_ley_1581}` → 201 `{id}`; el código lo asigna la API. Correo de otro cliente: 409; sin autorización de datos: 422. La auditoría no guarda nombre ni correo. Aprobado por el dueño el 2026-12-02 | NEG-11 |
 | `PUT /api/clientes/{id}` | gerencia | clientes | `{nombre, segmento, ciudad, dias_credito}` (0 = contado) | NEG-11 |
 | `GET, POST /api/campanas` · `PUT /api/campanas/{id}` | gerencia | campanas | `{nombre, canal, tipo, fecha_inicio, fecha_fin, objetivo, inversion_cop}`; el código lo asigna la API. Las del expediente no se editan (409) | NEG-01, NEG-02 |
 | `GET, POST /api/conocimiento` · `PUT /api/conocimiento/{id}` | gerencia | conocimiento | `{pregunta, respuesta, activo}`; sin precios (422) y con 40 activas como máximo (409) | NEG-05 |
 | `GET /api/kpi/publico` | público | Igual que `/api/kpi` | → `{generado_en, indicadores (KPI-01…04), segmentos, campanas}`: solo agregados, con inversión y ventas por campaña, **sin datos personales**. Se recalcula como máximo una vez por minuto. Aprobado por el dueño el 2026-12-02 (proyecto educativo) | R2-11 |
+| `GET /api/contacto` | público | — | → `{whatsapp_numero}`: solo dígitos, o `null` si `WHATSAPP_NUMERO` no está configurado. Para el botón flotante. Aprobado por el dueño (2026-12-02) | — |
 | `GET /api/salud` | público | — | → `{ok: true}` (sin versión ni detalles) | R2-16 |
 
 ### Pedido web
@@ -124,9 +126,9 @@ Sin cambios de esquema propios (las fotos, ADR-008, exigen v6). Rutas nuevas:
 
 | Método y ruta | Rol | Qué hace |
 |---|---|---|
-| `GET /api/resultados` | gerencia | Indicadores de `kpi.calcular`, ventas por mes, motivos de pérdida, trabajo de hoy y `correo_configurado` |
+| `GET /api/resultados` | gerencia | Indicadores de `kpi.calcular`, ventas por mes, motivos de pérdida, trabajo de hoy, `correo_configurado` y `roas_umbral` |
 | `GET /api/clientes/{id}/compras` | gerencia | Compras de un cliente de la cartera RFM |
-| `GET /api/margen-minimo` | gerencia | `{porcentaje}`; solo lectura (viene de la configuración) |
+| `GET /api/margen-minimo` | gerencia | `{porcentaje, del_precio_pct}`: margen sobre el costo (36,99) y como parte del precio (27,0); solo lectura (viene de la regla `margen_minimo` y, sin regla, de `MARGEN_MINIMO_PCT`) |
 | `GET /api/existencias/{sku}/movimientos` | asesor, gerencia | Últimos 50 movimientos |
 | `POST /api/existencias/{sku}/movimientos` | **gerencia** | `{tipo: entrada\|conteo, cantidad, nota}`; la nota es obligatoria y queda en la auditoría |
 | `GET /api/solicitudes/{id}/precio` | asesor, gerencia | El precio que saldría al confirmar; no guarda nada |
@@ -140,9 +142,39 @@ Rutas que cambian:
 | `POST /api/solicitudes` | Agrega `correo_enviado`; el mensaje solo dice que el correo salió si salió |
 | `GET /api/bandeja` | Agrega `estado=cerradas` con `q` y `resultado`; las filas incluyen `borrador_editado` y, solo en las abiertas, el `correo` del cliente |
 | `POST /api/solicitudes/{id}/confirmar` | Acepta `total_esperado`: 409 si el precio cambió desde que el asesor lo vio. Devuelve `correo_enviado` |
-| `POST/PUT /api/reglas-precio` | 422 si el SKU no existe, falta el segmento o una oferta activa no tiene `vigente_hasta` |
+| `POST/PUT /api/reglas-precio` | 422 si el SKU no existe, falta el segmento o una oferta activa no tiene `vigente_hasta` (v8 agrega el tipo `volumen`: ver el final de este documento) |
 | `GET /api/rfm` | La recencia se cuenta hasta hoy (Bogotá). `correo` solo si el cliente autorizó seguimiento y no se dio de baja (Ley 1581) |
 | `GET /api/auditoria` | Filtros `accion`, `usuario`, `dia_desde`, `dia_hasta`. Por defecto, una fila por acción; `detalle=true` devuelve todas las filas. Los cambios hechos fuera de la aplicación se muestran, también el de una contraseña. Excepción: uno disfrazado de intento fallido de acceso (sube solo el contador) se ve únicamente con `detalle=true` |
 | Contraseñas nuevas | Máximo 72 bytes (límite de bcrypt): más largas dan 422 en vez de 500 |
 | `correo` en `POST /api/solicitudes` | Ya no acepta separadores de URL ni de destinatarios (`? & % , ;`…) |
 | Reenvío automático y recordatorios | Una cotización vencida no se envía sola |
+
+## Descuento por volumen y página Marketing (2026-12-02)
+
+Esquema v8 ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [DESIGN-MKT-01](DESIGN-MKT-01.md) §6 y §7). La aplicación exige la versión 9, que incluye la 8.
+
+| Método y ruta | Rol | Cambio |
+|---|---|---|
+| `GET /api/marketing?corte=AAAA-MM-DD` | **gerencia** | Nuevo, solo lectura. `corte` es opcional (hoy, en Bogotá); solo acepta `AAAA-MM-DD`: una fecha futura, que no existe o con otro formato da 422. Sin sesión 401; asesor 403 |
+| `GET /api/reglas-precio` | gerencia | Cada regla trae `subtotal_minimo_cop` (nulo salvo en `volumen`). Sigue sin listar la regla `margen_minimo` |
+| `POST` y `PUT /api/reglas-precio` | gerencia | Aceptan `tipo: "volumen"` con `subtotal_minimo_cop` (entero de 1 a 2.000.000.000). 422 si el tipo `volumen` no lo trae o trae segmento o SKU, y 422 si otro tipo lo trae. 409 si ya hay un tramo **activo** con ese valor, aunque su fecha final haya pasado: desactívelo primero |
+| `GET /api/margen-minimo` | gerencia | Agrega `del_precio_pct` |
+| `GET /api/resultados` | gerencia | Agrega `roas_umbral`; el color del ROAS usa el mismo umbral que *Marketing* |
+
+Respuesta de `GET /api/marketing`:
+
+| Campo | Contenido |
+|---|---|
+| `corte` | Fecha usada, `AAAA-MM-DD` |
+| `margen` | `{sobre_costo_pct, del_precio_pct}`, por ejemplo 36,99 y 27,0 |
+| `roas_umbral` | `ROAS_UMBRAL` si está configurado; si no, 1 ÷ margen del precio, calculado con el margen sin redondear y mostrado con dos decimales (3,70). Nulo si el margen mínimo es 0 |
+| `campanas` | Los campos de `campanas.metricas` y, por campaña, `costo_maximo_venta_cop` (valor promedio por venta × `del_precio_pct`; nulo sin ventas) y `estado`: `verde` sobre el umbral, `amarillo` igual (a dos decimales), `rojo` debajo, `na` sin ROAS o sin umbral |
+| `segmentos` | Un objeto por grupo, en este orden: Alto valor, Recurrentes, Compra única, Sin compras recientes, Sin compras. Cada uno con `clientes`, `compras`, `valor_cop`, `valor_pct`, `cotizaciones`, `ganadas` y `conversion_pct` |
+| `clientes` | `cliente_id`, `nombre`, `segmento`, `compras`, `valor_cop`, `dias` (nulo sin compras) y `grupo`. Sin correo ni teléfono |
+| `referencias` | Por SKU: `producto`, `margen_lista_pct`, `descuento_maximo_pct` (hasta el piso), `existencias`, `punto_reorden` (unidades de julio a septiembre × días de reposición ÷ 92, redondeado hacia arriba, más el stock mínimo) y `reponer` (saldo menor o igual) |
+
+`/api/kpi/publico`, `/api/catalogo` y `/api/existencias` no cambian sus campos: el costo, el margen y el umbral de ROAS solo salen a gerencia.
+
+**Cálculo del precio.** `cotizar()` calcula el tramo una vez por cotización con las referencias elegibles; lo usan la respuesta automática de la web, el pedido del personal, la confirmación de la bandeja y el agente de WhatsApp. Cada alternativa del agente se cotiza por separado.
+
+**Agente de WhatsApp.** `preparar_compra` conserva precios, total y vigencia si la cotización está vigente. `confirmar_compra` rechaza una cotización vencida con `{"ok": false, "error": …}`; el agente vuelve a mostrar el resumen con el total nuevo y pide otra confirmación. La lista de porcentajes oficiales se reemplaza en cada consulta. Las líneas se rotulan «Descuento N %», «Descuento ajustado» (el piso limitó el precio) o «Precio cotizado» (el cálculo de hoy no explica el precio guardado); el cliente nunca recibe «Precio mínimo».

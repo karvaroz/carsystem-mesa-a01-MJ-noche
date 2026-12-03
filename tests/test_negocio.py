@@ -158,6 +158,49 @@ def test_gerencia_corrige_un_cliente(cliente, cfg):
     assert cliente.put("/api/clientes/C999", headers=h, json=cuerpo).status_code == 404
 
 
+CLIENTE = {"nombre": "Taller Recién Creado", "segmento": "Taller", "ciudad": "Bello", "dias_credito": 30, "correo": "Alta@Example.com",
+           "acepta_ley_1581": True}
+
+
+def test_gerencia_crea_un_cliente_sin_cotizar(cliente, cfg, enviados):
+    h = entrar(cliente, "gerente1")
+    r = cliente.post("/api/clientes", headers=h, json=CLIENTE)
+    assert r.status_code == 201 and r.json() == {"id": "C101"}
+    c = cliente.get("/api/clientes?q=C101").json()[0]
+    assert (c["nombre"], c["segmento"], c["ciudad"], c["condicion_pago"], c["dias_credito"], c["tiene_correo"]) == (
+        "Taller Recién Creado", "Taller", "Bello", "Crédito", 30, 1)
+    conn = conectar(cfg)
+    f = conn.execute("SELECT correo, autoriza_datos, autoriza_datos_en FROM clientes WHERE cliente_id = 'C101'").fetchone()
+    assert f["correo"] == "alta@example.com" and f["autoriza_datos"] and f["autoriza_datos_en"]
+    assert conn.execute("SELECT COUNT(*) FROM solicitudes").fetchone()[0] == 0 and enviados == []
+    # La auditoría es permanente: ni el nombre ni el correo quedan en ella
+    e = [x for x in cliente.get("/api/auditoria").json() if x["accion"] == "crear_cliente"]
+    assert [(x["registro_id"], x["usuario"]) for x in e] == [("C101", "gerente1")]
+    textos = str(conn.execute("SELECT antes::text, despues::text FROM auditoria").fetchall())
+    assert "Recién Creado" not in textos and "alta@example.com" not in textos.lower()
+    # Un pedido con el mismo correo usa este cliente; el siguiente nuevo toma otro código
+    cliente.post("/api/solicitudes", json=solicitud(correo="alta@example.com"))
+    assert conectar(cfg).execute("SELECT cliente_id FROM solicitudes").fetchone()[0] == "C101"
+    minimo = {"nombre": "Otra Persona", "segmento": "Particular", "dias_credito": 0, "acepta_ley_1581": True}
+    assert cliente.post("/api/clientes", headers=h, json=minimo).json() == {"id": "C102"}
+    assert cliente.get("/api/clientes?q=C102").json()[0]["condicion_pago"] == "Contado"
+
+
+def test_crear_cliente_con_el_correo_de_otro_se_rechaza(cliente):
+    h = entrar(cliente, "gerente1")
+    cliente.post("/api/clientes", headers=h, json=CLIENTE)
+    r = cliente.post("/api/clientes", headers=h, json=CLIENTE | {"nombre": "Otro Taller"})
+    assert r.status_code == 409 and "C101" in r.json()["error"]["mensaje"]
+    assert len(cliente.get("/api/clientes").json()) == 13
+
+
+@pytest.mark.parametrize("cambio", [{"acepta_ley_1581": False}, {"correo": "sin-arroba"}, {"nombre": " "}, {"segmento": "Mayorista"},
+                                    {"dias_credito": 121}, {"dias_credito": -1}])
+def test_crear_cliente_valida_los_datos(cliente, cambio):
+    assert cliente.post("/api/clientes", headers=entrar(cliente, "gerente1"), json=CLIENTE | cambio).status_code == 422
+    assert len(cliente.get("/api/clientes").json()) == 12
+
+
 # ---------- Campañas ----------
 
 CAMPANA = {"nombre": "Campaña de prueba", "canal": "Instagram", "tipo": "Pauta", "fecha_inicio": "2026-12-01", "fecha_fin": "2026-12-31",
@@ -240,6 +283,7 @@ def test_preguntas_sin_precios_y_con_cupo(cliente, monkeypatch):
 
 @pytest.mark.parametrize("metodo, ruta, cuerpo", [
     ("PUT", "/api/clientes/C001", {"nombre": "Xx", "segmento": "Taller", "dias_credito": 0}),
+    ("POST", "/api/clientes", CLIENTE),
     ("GET", "/api/campanas", None), ("POST", "/api/campanas", CAMPANA), ("PUT", "/api/campanas/CMP-06", CAMPANA),
     ("GET", "/api/conocimiento", None), ("POST", "/api/conocimiento", {"pregunta": "¿Prueba?", "respuesta": "Prueba."}),
     ("PUT", "/api/conocimiento/1", {"pregunta": "¿Prueba?", "respuesta": "Prueba."}),
