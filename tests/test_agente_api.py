@@ -1465,9 +1465,9 @@ def test_la_bandeja_no_muestra_pedido_web_y_compra_por_whatsapp_juntos(api, cfg_
     r = api.patch(f"/api/solicitudes/{web['id']}/vendedor", headers=h, json={"vendedor_id": vendedor["id"]})
     assert r.status_code == 200  # gerencia puede asignar un vendedor a un pedido web: eso no lo convierte en compra por WhatsApp
     filas = api.get("/api/bandeja", params={"estado": "abiertas"}).json()
-    assert [f["id"] for f in filas] == [web["id"], wa["id"]]  # el orden de la API; la página pone primero las de WhatsApp
-    assert [(f["pedido"] is not None, f["estado_conversacion"] == "compra_confirmada") for f in filas] == [(True, False), (False, True)]
-    assert filas[0]["vendedor"] == vendedor["nombre"] and filas[0]["codigo"] == web["codigo"]
-    assert filas[1]["vendedor"] == "Ana Vendedora" and filas[1]["codigo"] == wa["codigo"]
-    assert filas[0]["pedido"]["telefono"] == ENTREGA["telefono"]
+    assert [f["id"] for f in filas] == [wa["id"], web["id"]]  # la API pone la compra por WhatsApp antes del pedido web sin confirmar
+    assert [(f["pedido"] is not None, f["estado_conversacion"] == "compra_confirmada") for f in filas] == [(False, True), (True, False)]
+    assert filas[1]["vendedor"] == vendedor["nombre"] and filas[1]["codigo"] == web["codigo"]
+    assert filas[0]["vendedor"] == "Ana Vendedora" and filas[0]["codigo"] == wa["codigo"]
+    assert filas[1]["pedido"]["telefono"] == ENTREGA["telefono"]
     assert [f["id"] for f in api.get("/api/bandeja").json()] == [web["id"]]  # solo el pedido web está por confirmar

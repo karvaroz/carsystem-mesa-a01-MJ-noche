@@ -1339,6 +1339,43 @@ def test_cien_pedidos_vencidos_no_tapan_una_solicitud_urgente(cliente, cfg):
     assert all(s["pedido"]["reserva_vencida"] for s in lista[2:])
 
 
+def conversacion(conn, sid, estado):
+    conn.execute("INSERT INTO conversaciones_whatsapp (solicitud_id, wa_id, estado) VALUES (?, ?, ?)", (sid, f"57300{sid:07d}", estado))
+
+
+def test_orden_de_las_abiertas(cliente, cfg):
+    """Confirmados en la web, compras por WhatsApp, pedidos web que aún apartan y el resto; dentro de cada grupo, urgencia y
+    antigüedad. Se crean al revés: por antigüedad sola, la lista saldría invertida."""
+    conn = conectar(cfg)
+    nueva = lambda n: cotizar(cliente, correo=f"o{n}@example.com")["id"]
+    simple, vencido, chat, urgente = (nueva(n) for n in range(4))
+    insertar_pedido(conn, vencido, reservado="-1 minute")
+    conversacion(conn, chat, "abierta")
+    activo, activo_urgente = nueva(4), nueva(5)
+    compra, compra_urgente = nueva(6), nueva(7)
+    confirmado, confirmado_vencido = nueva(8), nueva(9)
+    for sid in (activo, activo_urgente):
+        insertar_pedido(conn, sid)
+    for sid in (compra, compra_urgente):
+        conversacion(conn, sid, "compra_confirmada")
+    insertar_pedido(conn, confirmado, confirmado=True)
+    insertar_pedido(conn, confirmado_vencido, reservado="-1 minute", confirmado=True)  # confirmado: la reserva ya no vence
+    for sid in (urgente, activo_urgente, compra_urgente, confirmado_vencido):
+        conn.execute("UPDATE solicitudes SET urgencia = 'alta' WHERE solicitud_id = ?", (sid,))
+    entrar(cliente, "asesor1")
+    assert [s["id"] for s in cliente.get("/api/bandeja", params={"estado": "abiertas"}).json()] == [
+        confirmado_vencido, confirmado, compra_urgente, compra, activo_urgente, activo, urgente, simple, vencido, chat]
+
+
+def test_cien_pedidos_vencidos_no_tapan_una_compra_por_whatsapp(cliente, cfg):
+    compra = cotizar(cliente, correo="w@example.com")["id"]
+    conversacion(conectar(cfg), compra, "compra_confirmada")
+    cien_iguales(cfg, cotizar(cliente, correo="falso@example.com")["id"], con_pedido_vencido=True)
+    entrar(cliente, "asesor1")
+    lista = cliente.get("/api/bandeja", params={"estado": "abiertas"}).json()
+    assert len(lista) == 100 and lista[0]["id"] == compra and lista[0]["estado_conversacion"] == "compra_confirmada"
+
+
 def en_orden(cfg, *acciones) -> list:
     """Corre las acciones a la vez, pero haciendo fila en el bloqueo global en el orden dado."""
     guardia, mira = conectar(cfg), conectar(cfg)

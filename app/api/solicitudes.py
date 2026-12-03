@@ -14,7 +14,7 @@ from app.ia import gemini
 from app.integraciones import make, seguimiento
 from app.reglas import campanas
 from app.reglas.fotos import fotos_de
-from app.reglas.pedidos import confirmado_propio, exigir_total_aceptado, exigir_unidades_de_venta, sql_apartado_por_otros
+from app.reglas.pedidos import confirmado_propio, exigir_total_aceptado, exigir_unidades_de_venta, reserva_activa, sql_apartado_por_otros
 from app.reglas.precio import TOTAL_MAXIMO, TotalFueraDeRango, cotizar
 
 router = APIRouter(prefix="/api", tags=["solicitudes"])
@@ -345,11 +345,14 @@ def bandeja(estado: Literal["pendientes", "abiertas", "cerradas"] = "pendientes"
         por_confirmar = "(pe.solicitud_id IS NOT NULL AND pe.confirmado_en IS NULL)"
         where = f"(s.estado = 'en_bandeja' OR (s.estado = 'precio_enviado' AND (s.envio_pendiente OR {por_confirmar})))"
         # Primero los pedidos que todavía apartan unidades; los vencidos, en su orden: muchos no deben tapar lo urgente.
-        orden = f"({por_confirmar} AND pe.reservado_hasta > now()) DESC, {orden}"
+        orden = f"({por_confirmar} AND {reserva_activa('s', 'pe')}) DESC, {orden}"
     elif estado == "abiertas":
         where = "s.estado = 'precio_enviado'"
         # Un pedido confirmado solo aparece aquí y aparta unidades hasta que se cierre: no puede quedar fuera de las 100 filas.
-        orden = f"CASE WHEN pe.confirmado_en IS NOT NULL THEN 0 WHEN pe.solicitud_id IS NOT NULL THEN 1 ELSE 2 END, {orden}"
+        # Después, las compras de WhatsApp y los pedidos web que todavía apartan unidades (decisión del dueño, 2026-12-03). Los
+        # vencidos van con el resto. Sin pedido o sin conversación la condición es NULL, que en un CASE no se cumple.
+        orden = (f"CASE WHEN pe.confirmado_en IS NOT NULL THEN 0 WHEN w.estado = 'compra_confirmada' THEN 1"
+                 f" WHEN {reserva_activa('s', 'pe')} THEN 2 ELSE 3 END, {orden}")
     else:
         where, orden = "s.estado IN ('ganada', 'perdida')", "ci.creado_en DESC, ci.cierre_id DESC"
         if resultado:

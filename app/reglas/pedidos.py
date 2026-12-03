@@ -1,7 +1,7 @@
 """Pedido web: unidades apartadas, creación y confirmación del pedido (docs/design/pedido-web.md BR-11 a BR-16, BR-19 y BR-20).
 
 Una reserva está activa mientras la solicitud siga en precio_enviado y el pedido esté confirmado o su reservado_hasta no haya
-pasado. RESERVA_ACTIVA es la única definición en Python; la vista disponible_actual (db/migraciones/v9.sql) dice lo mismo en SQL
+pasado. reserva_activa es la única definición en Python; la vista disponible_actual (db/migraciones/v9.sql) dice lo mismo en SQL
 y tests/test_pedidos.py comprueba que coinciden. El saldo (movimientos_stock) no cambia: el reorden sigue usándolo."""
 from datetime import datetime, timezone
 
@@ -11,7 +11,13 @@ from app.agente import horario
 from app.agente.correo_vendedor import pesos
 from app.db.conexion import ahora, auditar, filas, transaccion
 
-RESERVA_ACTIVA = "q.estado = 'precio_enviado' AND (p.confirmado_en IS NOT NULL OR p.reservado_hasta > now())"
+
+def reserva_activa(solicitud: str, pedido: str) -> str:
+    """La condición con los alias de cada consulta: fragmentos fijos del código, nunca valores."""
+    return f"{solicitud}.estado = 'precio_enviado' AND ({pedido}.confirmado_en IS NOT NULL OR {pedido}.reservado_hasta > now())"
+
+
+RESERVA_ACTIVA = reserva_activa("q", "p")
 
 
 def saldo_de(conn, sku: str) -> int:

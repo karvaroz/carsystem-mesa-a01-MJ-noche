@@ -68,7 +68,7 @@ El `mensaje_id` de `salida` debe ser el mismo de `entrada`: con él se comprueba
 ## Gerencia
 - `GET /api/vendedores` y `PATCH /api/vendedores/{id}` con `{activo}`: un vendedor inactivo deja de recibir compras.
 - `PATCH /api/solicitudes/{id}/vendedor` con `{vendedor_id}`: reasigna una compra. Queda en la auditoría.
-- En la bandeja, cada solicitud trae `codigo`, `estado_conversacion` y `vendedor`. La página muestra el código, el vendedor y, con `compra_confirmada`, la insignia «Compra confirmada por WhatsApp»; esas compras van primero en «Por cerrar».
+- En la bandeja, cada solicitud trae `codigo`, `estado_conversacion` y `vendedor`. La página muestra el código, el vendedor y, con `compra_confirmada`, la insignia «Compra confirmada por WhatsApp»; en «Por cerrar», esas compras van después de los pedidos web confirmados y antes de los demás.
 
 ## Instrucciones del agente
 - Sin herramientas (el de la guía): [docs/prompts/agente_v2.md](prompts/agente_v2.md).
