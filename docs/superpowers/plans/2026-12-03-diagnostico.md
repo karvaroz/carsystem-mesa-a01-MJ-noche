@@ -12,7 +12,7 @@
 
 ## Differences from the approved design
 
-Pending the owner's acceptance of this plan. All stay inside the approved scope.
+The owner accepted them in the conversation on 2026-12-03 («Yes, build it»). All stay inside the approved scope.
 
 | Design | This plan | Why |
 |---|---|---|
