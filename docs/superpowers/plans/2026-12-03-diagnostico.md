@@ -103,7 +103,7 @@ As in the [previous plan](2026-12-03-equipo-proceso.md): a disposable PostgreSQL
 | Already pending | 409 «Este problema ya está pendiente.» |
 | `resuelto: true` without a note, or `false` with one | 422 «Escriba qué se hizo.», «La nota solo va al marcarlo como resuelto.» |
 
-The row is locked with `FOR UPDATE` before checking its state. Undoing sets the three columns to null. The note uses `_sin_control`. Events `resolver_dato` and `reabrir_dato`, table `calidad_datos`, `registro_id` the id, with `{resuelto: false}` / `{regla, resuelto: true}` as before and after, and the opposite when undoing.
+The row is locked with `FOR UPDATE` before checking its state. Undoing sets the three columns to null. The note uses `_sin_control`. Events `resolver_dato` and `reabrir_dato`, table `calidad_datos`, `registro_id` the id, with `{resuelto: false}` / `{regla, resuelto: true}` as before and after, and `{resuelto: true}` / `{regla, resuelto: false}` when undoing, so that the audit page names the problem in both.
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_diagnostico.py`
 
