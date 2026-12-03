@@ -1,6 +1,6 @@
 # TASK-LIMITE-01: delete expired rate-limit rows of every prefix
 
-**Type:** BUGFIX with a security review · **Priority:** P2 · **Status:** IN_REVIEW · **Requirements:** SR-10, SR-24, BR-20
+**Type:** BUGFIX with a security review · **Priority:** P2 · **Status:** VERIFIED locally by the independent reviewer (recorded here by the author); waiting for the owner's acceptance · **Requirements:** SR-10, SR-24, BR-20
 
 **Root cause.** `LimitadorPG.permitir` deletes expired rows only for the key it checks, and `borrar_eventos_vencidos` deleted only the prefix `pedido24h:`. The IP address of a visitor who never returned stayed in `eventos_limite` for ever (personal data, Ley 1581).
 
@@ -46,3 +46,5 @@ The project has no `docs/test-runs`, so only the results are kept here. Not veri
 ## Independent review
 
 A separate agent session reviewed `e3ff0ba` with a security pass and reproduced RUN-02 (6 failed, 5 passed) and RUN-03 (11 passed); `tests/test_multiproceso.py`: 24 passed. It did not rerun the whole suite. It requested changes: a stale 24-hour sentence in `data-model.md` (blocking) and an overstated deadlock guarantee (non-blocking). Both are corrected in the next commit, which changes only text.
+
+The same reviewer approved `e3ff0ba` and `6bf881c` with no remaining findings.
