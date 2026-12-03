@@ -366,3 +366,4 @@ Las secciones 1 a 14 son las aprobadas. En las diferencias de esta tabla vale el
 |---|---|---|
 | 1 | Columna «Última asignación» y «Sin asignaciones» en Vendedores (5.1) | «Último turno» y «Sin turnos aún»: la fecha solo cambia con el turno automático del agente, no cuando gerencia cambia el vendedor a mano |
 | 1 | La conversación muestra los mensajes en orden (5.1) | Igual, y se abre en el mensaje más reciente |
+| 2 | La tabla `pqr` es la migración v10, y la parte 2 espera a que la v9 esté en `main` (6.1, 6.2 y 10) | Es la **v11**, con la misma tabla, y se construye antes pero se fusiona después. Dos ramas sin fusionar traen cada una una v9 distinta (productos y pedido web): la segunda pasa a ser la v10. Aceptado por la dueña el 2026-12-03. Las migraciones de las partes 3 y 4 se corren igual: v12 y v13 |
