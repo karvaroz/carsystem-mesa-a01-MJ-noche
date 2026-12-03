@@ -111,6 +111,9 @@ export type SolicitudBandeja = {
   vigencia_hasta: string | null
   first_message_at: string
   envio_pendiente: number
+  estado_conversacion: "sin_whatsapp" | "abierta" | "confirmando" | "compra_confirmada"
+  /** Vendedor asignado: al confirmar la compra por WhatsApp, o por gerencia antes */
+  vendedor: string | null
   cliente: string
   segmento: string
   correo: string | null
