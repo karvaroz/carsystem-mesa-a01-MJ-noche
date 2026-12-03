@@ -112,7 +112,7 @@ export type SolicitudBandeja = {
   first_message_at: string
   envio_pendiente: number
   estado_conversacion: "sin_whatsapp" | "abierta" | "confirmando" | "compra_confirmada"
-  /** Vendedor asignado: al confirmar la compra por WhatsApp, o por gerencia antes */
+  /** Vendedor asignado al confirmar la compra por WhatsApp; gerencia puede asignarlo o cambiarlo, con o sin compra */
   vendedor: string | null
   cliente: string
   segmento: string
