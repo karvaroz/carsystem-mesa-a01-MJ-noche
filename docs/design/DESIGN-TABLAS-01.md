@@ -357,3 +357,12 @@ La dueña aprobó el diseño en la conversación («Approve the design») y auto
   "conditions": ""
 }
 ```
+
+## 15. Cambios durante la construcción
+
+Las secciones 1 a 14 son las aprobadas. Donde el código y el texto de arriba difieren, vale el código.
+
+| Parte | Diseño | Código |
+|---|---|---|
+| 1 | Columna «Última asignación» y «Sin asignaciones» en Vendedores (5.1) | «Último turno» y «Sin turnos aún»: la fecha solo cambia con el turno automático del agente, no cuando gerencia cambia el vendedor a mano |
+| 1 | La conversación muestra los mensajes en orden (5.1) | Igual, y se abre en el mensaje más reciente |
