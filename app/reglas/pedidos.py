@@ -175,11 +175,18 @@ def _anotar_en_el_dia(conn, conexion: str) -> None:
     conn.execute("INSERT INTO eventos_limite (clave) VALUES (?)", (_CLAVE_DIA + conexion,))
 
 
+HORAS_EVENTOS = 25  # más que la ventana más larga que cuenta filas de eventos_limite: las 24 horas de BR-20
+
+
 def borrar_eventos_vencidos(conn) -> int:
-    """Borra las direcciones del límite diario (BR-20) de más de 24 horas, de todas las conexiones: una dirección no se guarda
-    más de lo necesario. Solo las de este límite (prefijo _CLAVE_DIA); el conteo ya ignora las vencidas. Devuelve cuántas borró."""
-    return conn.execute("DELETE FROM eventos_limite WHERE starts_with(clave, ?) AND creado_en <= now() - interval '24 hours'",
-                        (_CLAVE_DIA,)).rowcount
+    """Borra las filas de más de HORAS_EVENTOS de todos los límites: guardan direcciones IP (Ley 1581) y LimitadorPG solo borra las
+    de la clave que consulta, así que las de quien no vuelve quedarían para siempre. Ningún límite las cuenta ya. Devuelve cuántas borró.
+
+    LimitadorPG puede estar borrando las mismas filas en otro orden: con lock_timeout menor que deadlock_timeout (1 s) quien se
+    rinde es este borrado, que se repite en la pasada siguiente, y no la petición de un visitante."""
+    with transaccion(conn):
+        conn.execute("SET LOCAL lock_timeout = '500ms'")
+        return conn.execute("DELETE FROM eventos_limite WHERE creado_en <= now() - make_interval(hours => ?)", (HORAS_EVENTOS,)).rowcount
 
 
 def crear(conn, solicitud_id: int, datos, conexion: str) -> bool:
