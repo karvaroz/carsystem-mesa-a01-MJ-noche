@@ -217,7 +217,7 @@ No acepta `Idempotency-Key`: si se pierde la conexión y se envía otra vez, se 
 | `continua_en`, `continua_a` | En la histórica, el código de la nueva; en la nueva, el de la histórica. Una histórica con `continua_en` conserva `estado: "Abierta"`, pero cuenta como cerrada en el filtro |
 | `cerrada_en`, `cerrada_por` | Cuándo se cerró y el usuario que la cerró. Nulos en una abierta y en toda histórica: el expediente no guarda hora ni usuario |
 
-Orden: primero las abiertas, por `fecha`, de la más antigua a la más reciente; después las demás, de la cerrada más reciente a la más antigua. El día de cierre de una histórica es `fecha` más sus días de resolución, y solo se usa para ordenar.
+Orden: primero las abiertas, por `fecha`, de la más antigua a la más reciente; después las demás, de la cerrada más reciente a la más antigua. El día de cierre de una histórica es `fecha` más sus días de resolución; el de una histórica continuada es el momento en que se continuó. Solo se usan para ordenar.
 
 **Errores**
 
