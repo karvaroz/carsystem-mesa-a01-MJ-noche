@@ -33,7 +33,7 @@
 | Auditoría | `/gerencia/auditoria` | gerencia | `GET /api/auditoria` | … | — |
 | Resultados | `/gerencia/` | gerencia | `GET /api/resultados` | … | La tabla de campañas colorea el ROAS con `roas_umbral`; si es nulo, va sin color |
 | Marketing | `/marketing/` | gerencia | `GET /api/marketing?corte=` | Tarjetas de carga · «Aún no hay campañas», «Sin clientes hasta esa fecha» y «Sin referencias» por sección · error con reintento; sin permiso para el asesor · tablas y escenario | Solo lectura. Corte «Hoy» o «30 sep 2026» |
-| Indicadores | `/indicadores/` | público (también en el menú de Gerencia) | `GET /api/kpi/publico` | Tarjetas de carga · «Sin datos» por indicador · mensaje y reintento · tarjetas y tablas | Sin datos personales. El ROAS va sin color: el umbral revelaría el margen |
+| Indicadores | `/indicadores/` | gerencia (menú de Gerencia) | `GET /api/kpi/publico` | Tarjetas de carga · «Sin datos» por indicador · mensaje y reintento · tarjetas y tablas | Sin datos personales. Sin sesión lleva al ingreso; el asesor ve «no disponible para su rol». El ROAS va sin color |
 | Cambiar mi contraseña | `/cuenta` | asesor, gerencia | `POST /api/auth/contrasena` | … · … · … · "Contraseña actualizada" | Contraseña con la política de [DD-07] |
 
 Un asesor que abre una ruta de `/gerencia/*` recibe 403 de la API; la interfaz muestra "No tienes permiso".

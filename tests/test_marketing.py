@@ -137,6 +137,10 @@ def test_solo_gerencia_y_corte_valido(cliente):
         assert cliente.get("/api/marketing", headers=h, params={"corte": corte}).status_code == 422, corte
 
 
-def test_lo_publico_no_gana_campos(cliente):
-    texto = cliente.get("/api/kpi/publico").text + cliente.get("/api/catalogo").text
+def test_catalogo_e_indicadores_no_ganan_campos(cliente):
+    catalogo = cliente.get("/api/catalogo")
+    entrar(cliente, "gerente1")
+    indicadores = cliente.get("/api/kpi/publico")
+    assert catalogo.status_code == indicadores.status_code == 200
+    texto = indicadores.text + catalogo.text
     assert not any(x in texto for x in ("costo_promedio", "margen", "costo_maximo", "umbral"))

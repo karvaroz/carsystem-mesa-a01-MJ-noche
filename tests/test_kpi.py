@@ -122,34 +122,47 @@ def test_registro_de_accesos_no_guarda_el_token():
     assert "/api/catalogo?marca=Mazda" in linea("/api/catalogo?marca=Mazda")
 
 
-def test_indicadores_publicos_sin_token_ni_datos_personales(cfg, enviados):
+def test_indicadores_solo_los_ve_gerencia(cliente):
+    """También con la respuesta ya guardada en memoria: el rol se verifica antes de leerla."""
+    def sin_acceso():
+        cliente.cookies.clear()
+        assert cliente.get("/api/kpi/publico").status_code == 401
+        entrar(cliente, "asesor1")
+        assert cliente.get("/api/kpi/publico").status_code == 403
+
+    sin_acceso()
+    entrar(cliente, "gerente1")
+    assert cliente.get("/api/kpi/publico").status_code == 200
+    sin_acceso()
+
+
+def test_indicadores_de_gerencia_sin_datos_personales(cliente):
     import dataclasses
-    from fastapi.testclient import TestClient
-    from app.main import crear_app
-    app = crear_app(dataclasses.replace(cfg, kpi_token="t0k3n"), seguimiento_activo=False)
-    with TestClient(app) as c:
-        r = c.get("/api/kpi/publico")
-        assert r.status_code == 200
-        d = r.json()
-        assert set(d) == {"generado_en", "indicadores", "segmentos", "campanas"}
-        assert [i["id"] for i in d["indicadores"]] == ["KPI-01", "KPI-02", "KPI-03", "KPI-04"]
-        assert all(set(i) == {"id", "nombre", "linea_base", "valor_actual", "meta", "sentido", "n"} for i in d["indicadores"])
-        assert d["segmentos"] == [{"segmento": "Taller", "linea_base": 48.1, "valor_actual": None, "cerradas": 0},
-                                  {"segmento": "Particular", "linea_base": 42.9, "valor_actual": None, "cerradas": 0}]
-        # El dueño aprobó publicar inversión y ventas por campaña (2026-12-02): es un proyecto educativo.
-        cmp2 = next(x for x in d["campanas"] if x["campana_id"] == "CMP-02")
-        assert cmp2["inversion_cop"] == 850000 and cmp2["valor_ventas_cop"] == 1539000 and cmp2["roas"] == 1.81
-        assert set(cmp2) == {"campana_id", "nombre", "tipo", "inversion_cop", "embudo", "valor_ventas_cop", "roas",
-                             "costo_por_venta_cop", "conversion_pct", "talleres", "ventas_recuperadas"}
-        # Lo demás sigue cerrado.
-        assert c.get("/api/kpi").status_code == 401 and c.get("/api/kpi/solicitudes").status_code == 401
+    cliente.app.state.cfg = dataclasses.replace(cliente.app.state.cfg, kpi_token="t0k3n")
+    entrar(cliente, "gerente1")
+    r = cliente.get("/api/kpi/publico")
+    assert r.status_code == 200
+    d = r.json()
+    assert set(d) == {"generado_en", "indicadores", "segmentos", "campanas"}
+    assert [i["id"] for i in d["indicadores"]] == ["KPI-01", "KPI-02", "KPI-03", "KPI-04"]
+    assert all(set(i) == {"id", "nombre", "linea_base", "valor_actual", "meta", "sentido", "n"} for i in d["indicadores"])
+    assert d["segmentos"] == [{"segmento": "Taller", "linea_base": 48.1, "valor_actual": None, "cerradas": 0},
+                              {"segmento": "Particular", "linea_base": 42.9, "valor_actual": None, "cerradas": 0}]
+    # Inversión y ventas por campaña: las ve gerencia.
+    cmp2 = next(x for x in d["campanas"] if x["campana_id"] == "CMP-02")
+    assert cmp2["inversion_cop"] == 850000 and cmp2["valor_ventas_cop"] == 1539000 and cmp2["roas"] == 1.81
+    assert set(cmp2) == {"campana_id", "nombre", "tipo", "inversion_cop", "embudo", "valor_ventas_cop", "roas",
+                         "costo_por_venta_cop", "conversion_pct", "talleres", "ventas_recuperadas"}
+    # La sesión no reemplaza el token de Power BI.
+    assert cliente.get("/api/kpi").status_code == 401 and cliente.get("/api/kpi/solicitudes").status_code == 401
 
 
-def test_indicadores_publicos_se_calculan_una_vez_por_minuto(cliente, monkeypatch):
-    """Endpoint abierto a internet: muchas visitas no deben repetir las consultas a la base."""
+def test_indicadores_se_calculan_una_vez_por_minuto(cliente, monkeypatch):
+    """Muchas visitas no deben repetir las consultas a la base."""
     from app.api import kpi
     reloj = [1000.0]
     monkeypatch.setattr(kpi, "_reloj", lambda: reloj[0])
+    entrar(cliente, "gerente1")
     n = lambda: cliente.get("/api/kpi/publico").json()["indicadores"][0]["n"]
     assert n() == 0
     cliente.post("/api/solicitudes", json=solicitud())
