@@ -333,12 +333,13 @@ No empiece si falta alguna:
    SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'carsystem'
                   AND table_name = 'reglas_precio' AND column_name = 'subtotal_minimo_cop') AS volumen,
           has_table_privilege('carsystem_api', 'carsystem.compatibilidades', 'DELETE') AS productos,
+          to_regclass('carsystem.pqr') AS pqr,
           has_table_privilege('carsystem_api', 'carsystem.festivos', 'INSERT') AS festivos,
+          to_regclass('carsystem.pedidos') AS pedidos,
           EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'carsystem'
-                  AND table_name = 'pedidos' AND column_name = 'nombres_productos') AS nombres,
-          to_regclass('carsystem.pqr') AS pqr, to_regclass('carsystem.pedidos') AS pedidos;
+                  AND table_name = 'pedidos' AND column_name = 'nombres_productos') AS nombres;
    ```
-   Compare los siete datos con esta tabla:
+   Compare la versión y estos seis datos, que salen en el mismo orden, con la tabla:
 
    | Versión | `volumen` | `productos` | `pqr` | `festivos` | `pedidos` | `nombres` | Qué hacer |
    |---|---|---|---|---|---|---|---|
@@ -352,7 +353,13 @@ No empiece si falta alguna:
    **Con cualquier otra combinación, deténgase y pregunte.** `cargar` solo mira el número y no aplicaría la migración que falta: por ejemplo, con 12 y `nombres` o `festivos` en `False`, con 12 y `pedidos` en `None`, o con 8 o más y `volumen` en `False`. También deténgase si la versión es mayor que la del código o sale un error como «relation … does not exist»: puede ser otra base.
 
    **`pedidos` en `carsystem.pedidos` en una fila que no es la de la versión 12** es una base **de desarrollo** que ya tenía los pedidos web de esta rama, cuando su migración se llamaba v9, v10 o v11. Puede decir 9, 10 u 11, o 12 si alguien ya ejecutó `cargar`, y le falta algo de *Productos*, *PQR*, *Proveedores y festivos* o la columna de los nombres. `cargar` no la arregla: no aplica las migraciones con un número que la base ya pasó, y la tabla que ya existe no recibe la columna nueva.
-   - **Si es de desarrollo,** créela de nuevo: borre esa base y cárguela vacía, como en «Ejecución local». Se pierde lo que tenía.
+   - **Primero mire a qué servidor apunta `DATABASE_URL_ADMIN`.** Esto lo muestra sin la contraseña:
+     ```bash
+     python -c 'import os; from psycopg.conninfo import conninfo_to_dict as c; d = c(os.environ["DATABASE_URL_ADMIN"]); print(d.get("host"), d.get("hostaddr"), d.get("port"), d.get("dbname"))'
+     ```
+     Con el túnel de esta guía sale el nombre del servidor de AWS y `127.0.0.1`: **es producción**. Si solo sale `127.0.0.1` o `localhost`, cierre los túneles y repita la consulta del paso: si ya no conecta, no era local.
+   - **Solo si es una base local de su equipo (`127.0.0.1` o `localhost`, sin túnel) y nadie usa sus datos,** créela de nuevo: borre esa base y cárguela vacía, como en «Ejecución local». Se pierde lo que tenía.
+   - **Si es Supabase, cualquier otro servidor, o tiene datos que alguien usa, no la borre:** haga un respaldo (`python -m scripts.respaldo`) y pregunte.
    - **Si es la de producción, deténgase y pregunte:** nunca la cree de nuevo. Producción no ha tenido la tabla `pedidos`, así que ese estado significa que algo no es lo que parece: otra base, o un cambio que nadie registró.
 2. **Respaldo.** Anote el SHA que funciona («Despliegue de rutina») y siga el paso 1 de «Publicar el descuento por volumen…», con sus paradas. No migre sin respaldo.
 3. **Migraciones: v8 (marketing), v9 (productos), v10 (PQR), v11 (proveedores y festivos) y v12 (pedido web).** Un solo comando aplica las que falten, en ese orden y en una sola transacción:

@@ -228,16 +228,20 @@ def base_en(monkeypatch, cfg, url, version):
     return conn
 
 
+COLUMNAS = ["volumen", "productos", "pqr", "festivos", "pedidos", "nombres"]  # las de la consulta y las de la tabla, en este orden
+
+
 def consulta_de_la_guia(conn) -> tuple:
     """La consulta del paso 1 de «Publicar el pedido web» (docs/despliegue.md), tal como la copia el dueño."""
     from app.config import RAIZ
 
     guia = (RAIZ / "docs" / "despliegue.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1]
-    fin = guia.index("to_regclass('carsystem.pedidos') AS pedidos;")
+    fin = guia.index("AS nombres;")
     conn.execute("SET search_path TO public")  # la función `consulta` de la guía no fija esquema
     f = conn.execute(guia[guia.rindex("```sql", 0, fin) + 6:guia.index(";", fin)]).fetchone()
     conn.execute("SET search_path TO carsystem, pg_temp")
-    return bool(f["volumen"]), bool(f["productos"]), f["pqr"], bool(f["festivos"]), f["pedidos"], bool(f["nombres"])
+    assert list(f) == COLUMNAS
+    return tuple(bool(v) if isinstance(v, int) else v for v in f.values())
 
 
 COMPLETA = (True, True, "carsystem.pqr", True, "carsystem.pedidos", True)
@@ -250,7 +254,7 @@ def la_guia_dice(conn) -> str | None:
 
     guia = (RAIZ / "docs" / "despliegue.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1].split("\n2. **Respaldo.**")[0]
     tabla = [[celda.strip(" `") for celda in linea.strip().strip("|").split("|")] for linea in guia.splitlines() if linea.startswith("   |")]
-    assert tabla[0] == ["Versión", "volumen", "productos", "pqr", "festivos", "pedidos", "nombres", "Qué hacer"] and len(tabla) == 8
+    assert tabla[0] == ["Versión", *COLUMNAS, "Qué hacer"] and len(tabla) == 8
     assert "**Con cualquier otra combinación, deténgase y pregunte.**" in guia
     version = version_esquema(conn)
     leido = ["Menor que 8" if version < 8 else str(version), *map(str, consulta_de_la_guia(conn))]
@@ -277,6 +281,16 @@ def listas_de_v11(conn) -> tuple:
         " WHERE tgname = 'auditar' AND tgrelid = 'carsystem.festivos'::regclass) AS f").fetchone().values())
 
 
+def esperar_las_reglas_recien_sembradas(conn) -> None:
+    """Una regla de precio rige desde el now() en que se sembró. En WSL el reloj retrocede unas décimas cada tanto: justo después de
+    migrar, la regla puede quedar por un instante en el futuro y precio_minimo no la ve."""
+    for _ in range(100):
+        if conn.execute("SELECT 1 FROM reglas_precio WHERE vigente_desde > clock_timestamp()").fetchone() is None:
+            return
+        time.sleep(0.05)
+    raise AssertionError("las reglas sembradas siguen en el futuro después de 5 segundos")
+
+
 def efectos_de_v8_a_v12(conn) -> None:
     from app.db.conexion import version_esquema
 
@@ -284,6 +298,7 @@ def efectos_de_v8_a_v12(conn) -> None:
     tramos = conn.execute("SELECT subtotal_minimo_cop, porcentaje FROM reglas_precio WHERE tipo = 'volumen' AND activo ORDER BY 1").fetchall()
     assert [tuple(t.values()) for t in tramos] == [(500_000, 1), (1_000_000, 2), (2_000_000, 3)]
     assert conn.execute("SELECT COUNT(*) FROM reglas_precio WHERE tipo = 'margen_minimo' AND porcentaje = 36.99").fetchone()[0] == 1
+    esperar_las_reglas_recien_sembradas(conn)
     assert conn.execute("SELECT precio_minimo('EL-401')").fetchone()[0] == 379_463  # 27 % del precio, en la base
     assert conn.execute("SELECT 1 FROM pg_indexes WHERE indexname = 'reglas_precio_tramo_activo'").fetchone()
     assert conn.execute("SELECT saldo, reservado, disponible FROM disponible_actual WHERE sku = 'FR-101'").fetchone() == {
@@ -360,6 +375,8 @@ def test_la_guia_manda_crear_de_nuevo_solo_las_bases_de_desarrollo():
 
     paso = (RAIZ / "docs" / "despliegue.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1].split("\n2. **Respaldo.**")[0]
     assert "**Si es la de producción, deténgase y pregunte:** nunca la cree de nuevo" in paso and "créela de nuevo" in paso
+    assert paso.index("Primero mire a qué servidor apunta `DATABASE_URL_ADMIN`") < paso.index("créela de nuevo") and "127.0.0.1" in paso
+    assert "**Si es Supabase, cualquier otro servidor, o tiene datos que alguien usa, no la borre:**" in paso
     assert "consulta < db/migraciones" not in paso and "python -m app.db.cargar\n" not in paso  # nada que ejecutar a mano
     comprobar = (RAIZ / "docs" / "despliegue.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1].split("\n3. **Migraciones")[1].split("\n4. **Terraform")[0]
     assert "nombres_productos" in comprobar
