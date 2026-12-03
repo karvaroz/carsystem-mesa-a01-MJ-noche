@@ -23,6 +23,9 @@ from app.reglas import precio
 
 FRONTEND = Path(os.environ.get("CARSYSTEM_FRONTEND", Path(__file__).resolve().parent.parent / "frontend" / "out"))
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+# httpx anota en INFO la dirección completa de cada petición y la del webhook de Make es un secreto (MAKE_WEBHOOK_URL).
+# make.py y gemini.py registran el resultado sin la dirección.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def _ocultar_token(registro: logging.LogRecord) -> bool:
