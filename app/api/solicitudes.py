@@ -14,7 +14,7 @@ from app.ia import gemini
 from app.integraciones import make, seguimiento
 from app.reglas import campanas
 from app.reglas.fotos import fotos_de
-from app.reglas.pedidos import confirmado_propio, exigir_unidades_de_venta, sql_apartado_por_otros
+from app.reglas.pedidos import confirmado_propio, exigir_total_aceptado, exigir_unidades_de_venta, sql_apartado_por_otros
 from app.reglas.precio import TOTAL_MAXIMO, TotalFueraDeRango, cotizar
 
 router = APIRouter(prefix="/api", tags=["solicitudes"])
@@ -512,6 +512,7 @@ def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obte
         t = ahora()
         valor, apartadas = None, {}
         if datos.resultado == "ganada":
+            exigir_total_aceptado(conn, sid)  # el de la cotización guardada: lo que se agregue abajo sí puede subir la venta
             propio = confirmado_propio(conn, sid)  # antes de agregar productos: lo agregado no está apartado para este cliente
             if datos.items_adicionales:
                 adicionales = [i.model_dump() for i in datos.items_adicionales]

@@ -32,7 +32,8 @@ def cotizar(cliente, cantidad=1, correo="taller@example.com", **cambios) -> dict
 
 def insertar_pedido(conn, sid, reservado="1 day", confirmado=False):
     conn.execute("INSERT INTO pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta)"
-                 " VALUES (?, 'recoger', '3001112233', 128000, now(), now() + ?::interval)", (sid, reservado))
+                 " SELECT solicitud_id, 'recoger', '3001112233', valor_cotizado, now(), now() + ?::interval FROM solicitudes"
+                 " WHERE solicitud_id = ?", (reservado, sid))  # el total que aceptó el cliente es el de su cotización
     if confirmado:
         conn.execute("UPDATE pedidos SET confirmado_en = now(), confirmado_por = (SELECT MIN(usuario_id) FROM usuarios)"
                      " WHERE solicitud_id = ?", (sid,))
@@ -1431,6 +1432,61 @@ def test_tres_pedidos_falsos_no_impiden_vender_en_el_mostrador(cliente, cfg):
     assert not [d for d in ("3001112233", "Calle 10", "falso", "Taller Prueba") if d in str(evento)]
     assert [s["id"] for s in cliente.get("/api/bandeja").json()] == ids  # no se cancelan
     assert [confirmar(cliente, h, sid).status_code for sid in ids] == [200, 200, 409]  # quedan 10: alcanza para dos
+
+
+# ---------- El total que aceptó el cliente: otra versión de la aplicación pudo cambiar la cotización después del pedido ----------
+
+CAMBIO = ("El total de la cotización cambió después del pedido: el cliente aceptó $128.000 y ahora es $256.000. Llámelo, cierre esta"
+          " solicitud como perdida y registre una nueva.")
+
+
+def cambiar_total(cfg, sid, total=256000):
+    conectar(cfg).execute("UPDATE solicitudes SET valor_cotizado = ? WHERE solicitud_id = ?", (total, sid))
+
+
+def test_no_se_confirma_un_total_que_el_cliente_no_acepto(cliente, cfg):
+    cot = cotizar(cliente)
+    assert pedir(cliente, cot).status_code == 201
+    cambiar_total(cfg, cot["id"])
+    h = entrar(cliente, "asesor1")
+    r = confirmar(cliente, h, cot["id"])
+    assert r.status_code == 409 and mensaje_error(r) == CAMBIO, r.text
+    assert fila_pedido(cfg, cot["id"])["confirmado_en"] is None and auditados(cfg, "confirmar_pedido") == []
+    cambiar_total(cfg, cot["id"], 128000)
+    assert confirmar(cliente, h, cot["id"]).status_code == 200
+
+
+def test_un_pedido_ya_confirmado_responde_igual_aunque_cambie_el_total(cliente, cfg):
+    sid = con_pedido(cliente, cfg, 1, "a@example.com")
+    h = entrar(cliente, "asesor1")
+    primera = confirmar(cliente, h, sid)
+    assert primera.status_code == 200
+    cambiar_total(cfg, sid)
+    repetida = confirmar(cliente, h, sid)
+    assert repetida.status_code == 200 and repetida.json() == primera.json() and len(auditados(cfg, "confirmar_pedido")) == 1
+
+
+@pytest.mark.parametrize("confirmado", [False, True])
+def test_no_se_vende_un_total_que_el_cliente_no_acepto(cliente, cfg, confirmado):
+    sid = con_pedido(cliente, cfg, 1, "a@example.com", confirmado=confirmado)
+    cambiar_total(cfg, sid)
+    h = entrar(cliente, "asesor1")
+    for cambios in ({}, {"items_adicionales": [{"sku": "FR-101", "cantidad": 1}]}):  # con el extra, la venta sí valdría $256.000
+        r = ganar(cliente, h, sid, True, **cambios)
+        assert r.status_code == 409 and r.json()["error"] == {"codigo": "CONFLICTO", "mensaje": CAMBIO}, r.text
+    conn = conectar(cfg)
+    assert disponible(conn)[0] == 12 and auditados(cfg, "cierre_ganada") == []
+    assert conn.execute("SELECT cantidad FROM solicitud_items WHERE solicitud_id = ?", (sid,)).fetchone()[0] == 1
+    assert cliente.post(f"/api/solicitudes/{sid}/cierre", json={"resultado": "perdida", "motivo": "Precio"}, headers=h).status_code == 201
+
+
+def test_agregar_productos_al_cerrar_no_es_un_cambio_de_total(cliente, cfg):
+    con, sin = con_pedido(cliente, cfg, 1, "a@example.com"), cotizar(cliente, correo="b@example.com")["id"]
+    cambiar_total(cfg, sin)  # sin pedido web no hay un total aceptado que comparar
+    h = entrar(cliente, "asesor1")
+    r = ganar(cliente, h, con, items_adicionales=[{"sku": "FR-101", "cantidad": 1}])
+    assert r.status_code == 201 and r.json()["valor_cop"] == 256000, r.text
+    assert ganar(cliente, h, sin).status_code == 201
 
 
 # ---------- N2: los avisos salen aunque falle la respuesta ----------

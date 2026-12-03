@@ -106,6 +106,7 @@ stateDiagram-v2
 | Pedido web repetido (doble clic o reintento) | La llave es la solicitud: se devuelve el pedido que ya existe, sin cambiarlo ni volver a avisar |
 | La cotización cambia, vence o se agota mientras el cliente confirma | El pedido se decide después de bloquear la solicitud: 409 con el motivo y ningún pedido parcial |
 | Un conteo físico deja menos unidades que las de los pedidos confirmados | Ninguno de esos pedidos se puede cerrar como venta (BR-15) hasta que el personal cancele alguno o registre una entrada |
+| El total de la cotización cambia después del pedido web (solo lo puede hacer la versión anterior de la aplicación durante un despliegue) | Ni confirmar ni cerrar como venta: 409 con los dos totales. El personal llama al cliente, cierra la solicitud como perdida y registra una nueva |
 | Dos pedidos sin confirmar y unidades para uno solo (por ejemplo, después de una venta con BR-19) | Se confirma el primero que elija el personal; el otro recibe 409 y sigue en la bandeja hasta que haya unidades o se cierre ([ejemplo](pedido-web.md#reglas)) |
 | Se agota un producto entre el resumen de WhatsApp y el «sí» | No se compra (BR-18); la conversación vuelve a `abierta` |
 | Recordatorio para un cliente que se dio de baja | No se envía (verificación al momento del envío) |

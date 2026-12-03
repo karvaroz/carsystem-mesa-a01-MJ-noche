@@ -103,6 +103,7 @@ Si se descontara lo que apartan todos, A y B se bloquearían entre sí aunque al
 | Se agregan productos al cerrar un pedido | Rige la regla de volumen de [DESIGN-MKT-01](DESIGN-MKT-01.md) §4.2: el tramo de lo agregado sale solo de lo agregado, y lo ya pedido conserva su precio, también si se suman unidades. El valor de la venta es la suma de todo y es el total que muestra el enlace; `total_cop` sigue siendo lo que aceptó el cliente |
 | Gerencia cambia un tramo, un precio o el margen con la cotización vigente | El total no cambia y el pedido se acepta con el que se mostró. Cambia solo si el cliente modifica el carrito por WhatsApp o si vence y WhatsApp la renueva: entonces la página responde que el total cambió |
 | Hay más de 100 solicitudes en una lista de la bandeja | La lista se corta en 100 filas. Los pedidos web van primero en `abiertas`, y en `pendientes` solo los que todavía apartan unidades, para que muchos pedidos falsos vencidos no tapen una solicitud urgente. La página lo avisará (tarea de pantallas) |
+| El total de la cotización cambia después del pedido (la versión anterior, durante un despliegue) | 409 al confirmar y al cerrar como venta, con el total aceptado y el actual; no cambia nada. Un pedido ya confirmado sigue respondiendo 200 al repetir la confirmación, pero tampoco se cierra como venta. Cerrar como perdida siempre se puede. Los productos agregados al cerrar no cuentan como cambio |
 | Alguien confirma un pedido mientras el mostrador lee el aviso de BR-19 | El cierre vuelve a revisar: esas unidades ya están protegidas y da 409 sin ofrecer la opción |
 | Make caído | El pedido queda guardado y visible en la bandeja. La página no afirma que salió un correo |
 | `SECRET_KEY` cambia | Los enlaces anteriores dejan de servir (ya pasa con los de baja) |
@@ -172,6 +173,8 @@ El borrado corre en el ciclo de seguimiento (`seguimiento.ciclo`, que el bucle r
 4. `terraform apply` con las páginas `/repuesto` y `/pedido` en `rutas.js`, **antes** de publicar la interfaz [H: comentario de `rutas.js`].
 5. Interfaz.
 
+**Mientras las dos versiones corren a la vez** (durante el paso 3, y al regresar), la anterior no conoce los pedidos: no respeta sus reservas y WhatsApp puede cambiar una cotización que ya tiene pedido. Si el total cambió, el personal ve un 409 con los dos totales al confirmar o al cerrar como venta; llama al cliente, cierra la solicitud como perdida y registra una nueva.
+
 Para regresar, se publica la versión anterior; la tabla queda sin uso y no se borra. Los pedidos abiertos deben atenderse antes, porque la versión anterior no los muestra ni respeta sus reservas.
 
 ## 6. API
@@ -190,7 +193,7 @@ El enlace es `{APP_URL}/pedido/#<token>`, con token `firmar("pedido:<solicitud_i
 |---|---|---|---|
 | `GET /api/pedido` | Quien tenga el enlace | → `{codigo, estado, items[], total, vigencia_hasta, puede_pedir, motivo?, pedido?: {estado, entrega, creado_en, reservado_hasta}}`. **Sin** nombre, correo, teléfono ni dirección | 404 con token inválido |
 | `POST /api/pedido` | Quien tenga el enlace | `{entrega, telefono, municipio?, direccion?, notas?, total_esperado, acepta_datos: true}` → 201, o 200 si ya existía: lo mismo que el `GET`, más `plazo` de contacto mientras el pedido esté `recibido` | 404 · 409 (vencida, ya comprada por WhatsApp, total distinto, sin unidades) · 422 · 429 |
-| `POST /api/solicitudes/{id}/pedido/confirmar` | asesor, gerencia (con CSRF) | → `{confirmado_en}`; repetirlo no cambia nada | 404 (sin pedido) · 409 (cerrada, o sin unidades: BR-14) |
+| `POST /api/solicitudes/{id}/pedido/confirmar` | asesor, gerencia (con CSRF) | → `{confirmado_en}`; repetirlo no cambia nada | 404 (sin pedido) · 409 (cerrada, total distinto del que aceptó el cliente, o sin unidades: BR-14) |
 
 - **Límite:** `POST /api/pedido` usa el valor actual de `LIMITE_SOLICITUDES_10MIN`, con su propia clave por IP. Además, 3 pedidos creados por conexión en 24 horas (BR-20): el siguiente da 429.
 - **`plazo`:** sale de `horario.texto_plazo`, que ya usa el agente. No descuenta festivos [H]. Solo va mientras el pedido esté `recibido`: confirmado, entregado o cancelado, no se promete otra llamada.
@@ -199,7 +202,7 @@ El enlace es `{APP_URL}/pedido/#<token>`, con token `firmar("pedido:<solicitud_i
 |---|---|
 | `POST /api/solicitudes` | Con precio, agrega `pedido_url` |
 | `GET /api/bandeja` | Cada solicitud agrega `condicion_pago` y `dias_credito` del cliente, y `pedido` con los datos de entrega y `telefono_verificado` (`null` si no hay pedido o está cerrada). Cada producto agrega `reservado_otros` y `reservado_otros_confirmado`. Los pedidos por confirmar salen en `pendientes`, primero si la reserva sigue activa; en `abiertas`, los pedidos web van primero y los confirmados antes que los demás. Máximo 100 filas por lista |
-| `POST /api/solicitudes/{id}/cierre` | Aplica BR-15; el 409 dice cuántas unidades están reservadas. Agrega `usar_apartadas_sin_confirmar` (BR-19) |
+| `POST /api/solicitudes/{id}/cierre` | Aplica BR-15; el 409 dice cuántas unidades están reservadas. Agrega `usar_apartadas_sin_confirmar` (BR-19). Con pedido web, 409 si el total de la cotización ya no es el que aceptó el cliente |
 | Todas las de `/api/` | `Cache-Control: no-store`, salvo que la ruta fije su propio valor |
 | `GET /api/existencias` | Agrega `reservado` |
 | `/api/agente/*` | `modificar_carrito`, `preparar_compra` y `confirmar_compra` responden 409 si hay pedido web |
@@ -225,7 +228,7 @@ Continúa la numeración de [threat-model.md](../security/threat-model.md). Nive
 | TH-17 | Exposición de teléfonos y direcciones | Baja / Alta |
 | TH-18 | Cambiar el precio o la cantidad al confirmar | Media / Alta |
 | TH-19 | Declararse «Taller» para obtener el descuento. **Ya existe** en la cotización [H: `_crear`]; con pedidos pesa más | Alta / Baja |
-| TH-20 | Quien sabe el correo de un cliente cotiza y pide a su nombre con otro teléfono; con un cliente de crédito, se lleva la mercancía y la deuda queda a nombre del cliente | Media / Alta |
+| TH-20 | Quien sabe el correo de un cliente cotiza y pide a su nombre con otro teléfono; con un cliente de crédito, se lleva la mercancía y la deuda queda a nombre del cliente. Gerencia ya puede crear clientes con crédito y correo, así que hay más cuentas expuestas | Alta / Alta |
 
 | ID | Propiedad | Mitiga | ASVS 5.0.0 (sección) | Elemento | Prueba |
 |---|---|---|---|---|---|
@@ -378,5 +381,5 @@ Aprobar el diseño **no** autoriza a programar ni a desplegar: después viene el
 - Se diseñó leyendo el código; no se ejecutó la aplicación ni se consultó producción.
 - No se sabe si en producción están configurados Make, el número de WhatsApp y el agente. RP-02 depende de Make.
 - Las compras confirmadas por WhatsApp siguen **sin** apartar unidades, como hoy: BR-18 solo comprueba que haya al preparar y al confirmar. Incluirlas es otro cambio.
-- El pedido compara el total, no los productos. Si el mismo cliente cambia por WhatsApp unos productos por otros con **exactamente** el mismo total mientras tiene abierta la página, el cambio no se detecta y se piden los productos nuevos. Siempre se usan los precios oficiales, y el asesor llama antes de entregar.
+- El pedido compara el total, no los productos; la confirmación y el cierre, también. Si el mismo cliente cambia por WhatsApp unos productos por otros con **exactamente** el mismo total mientras tiene abierta la página, el cambio no se detecta y se piden los productos nuevos. Siempre se usan los precios oficiales, y el asesor llama antes de entregar.
 - Los requisitos de §2 los redactó el autor a partir de la petición del dueño; se aprueban junto con el diseño.

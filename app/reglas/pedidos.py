@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 
 from app.agente import horario
+from app.agente.correo_vendedor import pesos
 from app.db.conexion import ahora, auditar, filas, transaccion
 
 RESERVA_ACTIVA = "q.estado = 'precio_enviado' AND (p.confirmado_en IS NOT NULL OR p.reservado_hasta > now())"
@@ -213,6 +214,16 @@ def crear(conn, solicitud_id: int, datos, conexion: str) -> bool:
     return True
 
 
+def exigir_total_aceptado(conn, solicitud_id: int) -> None:
+    """Con la solicitud bloqueada. Esta versión no cambia una cotización con pedido, pero la anterior sí puede mientras las dos
+    corren a la vez en un despliegue. Sin pedido web no hay nada que comparar."""
+    t = conn.execute("SELECT p.total_cop, s.valor_cotizado FROM pedidos p JOIN solicitudes s ON s.solicitud_id = p.solicitud_id"
+                     " WHERE p.solicitud_id = ?", (solicitud_id,)).fetchone()
+    if t and t["total_cop"] != t["valor_cotizado"]:
+        raise HTTPException(409, f"El total de la cotización cambió después del pedido: el cliente aceptó {pesos(t['total_cop'])} y ahora"
+                                 f" es {pesos(t['valor_cotizado'])}. Llámelo, cierre esta solicitud como perdida y registre una nueva.")
+
+
 def confirmar(conn, solicitud_id: int, usuario_id: int) -> str:
     """El personal confirma el pedido (BR-14). Repetirlo devuelve la misma fecha y no registra nada más.
 
@@ -228,6 +239,7 @@ def confirmar(conn, solicitud_id: int, usuario_id: int) -> str:
             raise HTTPException(409, "La solicitud ya está cerrada.")
         if s["confirmado_en"]:
             return s["confirmado_en"]
+        exigir_total_aceptado(conn, solicitud_id)
         faltan = faltantes(conn, solicitud_id, solo_confirmados=True)
         if faltan:
             detalle = "; ".join(f"{f['sku']} {f['producto']} (pide {f['cantidad']}, quedan {f['quedan']})" for f in faltan)
