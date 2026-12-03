@@ -163,11 +163,11 @@ El enlace es `{APP_URL}/pedido/#<token>`, con token `firmar("pedido:<solicitud_i
 | Ruta | Quién | Entrada → Salida | Errores |
 |---|---|---|---|
 | `GET /api/pedido` | Quien tenga el enlace | → `{codigo, estado, items[], total, vigencia_hasta, puede_pedir, motivo?, pedido?: {estado, entrega, creado_en, reservado_hasta}}`. **Sin** nombre, correo, teléfono ni dirección | 404 con token inválido |
-| `POST /api/pedido` | Quien tenga el enlace | `{entrega, telefono, municipio?, direccion?, notas?, total_esperado, acepta_datos: true}` → 201, o 200 si ya existía: lo mismo que el `GET`, más `plazo` de contacto | 404 · 409 (vencida, ya comprada por WhatsApp, total distinto, sin unidades) · 422 · 429 |
+| `POST /api/pedido` | Quien tenga el enlace | `{entrega, telefono, municipio?, direccion?, notas?, total_esperado, acepta_datos: true}` → 201, o 200 si ya existía: lo mismo que el `GET`, más `plazo` de contacto mientras el pedido esté `recibido` | 404 · 409 (vencida, ya comprada por WhatsApp, total distinto, sin unidades) · 422 · 429 |
 | `POST /api/solicitudes/{id}/pedido/confirmar` | asesor, gerencia (con CSRF) | → `{confirmado_en}`; repetirlo no cambia nada | 404 · 409 (cerrada, o reserva vencida y sin unidades) |
 
 - **Límite:** `POST /api/pedido` usa el valor actual de `LIMITE_SOLICITUDES_10MIN`, con su propia clave por IP.
-- **`plazo`:** sale de `horario.texto_plazo`, que ya usa el agente. No descuenta festivos [H].
+- **`plazo`:** sale de `horario.texto_plazo`, que ya usa el agente. No descuenta festivos [H]. Solo va mientras el pedido esté `recibido`: confirmado, entregado o cancelado, no se promete otra llamada.
 
 | Ruta que cambia | Cambio |
 |---|---|
@@ -336,4 +336,5 @@ Aprobar el diseño **no** autoriza a programar ni a desplegar: después viene el
 - Se diseñó leyendo el código; no se ejecutó la aplicación ni se consultó producción.
 - No se sabe si en producción están configurados Make, el número de WhatsApp y el agente. RP-02 depende de Make.
 - Las compras confirmadas por WhatsApp siguen **sin** apartar unidades, como hoy: BR-18 solo comprueba que haya al preparar y al confirmar. Incluirlas es otro cambio.
+- El pedido compara el total, no los productos. Si el mismo cliente cambia por WhatsApp unos productos por otros con **exactamente** el mismo total mientras tiene abierta la página, el cambio no se detecta y se piden los productos nuevos. Siempre se usan los precios oficiales, y el asesor llama antes de entregar.
 - Los requisitos de §2 los redactó el autor a partir de la petición del dueño; se aprueban junto con el diseño.

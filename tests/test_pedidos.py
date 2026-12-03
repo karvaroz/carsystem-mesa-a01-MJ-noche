@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.auth.seguridad import firmar
-from app.db.conexion import conectar
+from app.db.conexion import _BLOQUEO_ESCRITURA, conectar
 from app.integraciones import make, seguimiento
 from app.main import crear_app
 from tests.conftest import entrar, solicitud
@@ -388,6 +388,60 @@ def test_make_caido_no_cambia_la_respuesta(cliente, cfg, monkeypatch):
     assert fila_pedido(cfg, cot["id"]) is not None
 
 
+def test_make_se_llama_con_el_pedido_guardado_y_sin_bloqueos(cliente, cfg, monkeypatch):
+    """Una llamada lenta a Make no debe frenar los cierres ni los demás pedidos."""
+    cot = cotizar(cliente)
+    visto = []
+
+    def falso(_cfg, tipo, datos):  # se anota y se comprueba después: un fallo aquí dentro no cambia la respuesta
+        otra = conectar(cfg)
+        try:
+            guardado = otra.execute("SELECT COUNT(*) FROM pedidos WHERE solicitud_id = ?", (cot["id"],)).fetchone()[0]
+            libre = otra.execute("SELECT pg_try_advisory_lock(?)", (_BLOQUEO_ESCRITURA,)).fetchone()[0]
+            visto.append((tipo, guardado, libre))
+        finally:
+            otra.close()
+        return True
+
+    monkeypatch.setattr(make, "enviar", falso)
+    assert pedir(cliente, cot).status_code == 201
+    assert visto == [("aviso_asesor", 1, 1), ("pedido", 1, 1)]
+
+
+@pytest.mark.parametrize("donde", ["make", "base"])
+def test_un_error_al_avisar_no_le_quita_el_pedido_al_cliente(cliente, cfg, monkeypatch, caplog, donde):
+    cot = cotizar(cliente)
+    secreto = f"3001112233 Calle 10 Portería {cot['pedido_url']}"
+
+    def falla(*a, **k):
+        if donde == "base":
+            a[0].close()  # se cae la conexión de la petición
+        raise RuntimeError(secreto)
+
+    if donde == "make":
+        monkeypatch.setattr(make, "enviar", falla)
+    else:
+        monkeypatch.setattr(seguimiento, "datos_respuesta", falla)
+    r = pedir(cliente, cot)
+    assert r.status_code == 201 and r.json()["pedido"]["estado"] == "recibido" and r.json()["plazo"]
+    assert fila_pedido(cfg, cot["id"]) is not None
+    errores = [x for x in caplog.records if x.levelno >= logging.ERROR]
+    assert len(errores) == 1 and str(cot["id"]) in errores[0].getMessage() and "RuntimeError" in errores[0].getMessage()
+    registros = caplog.text + str([x.__dict__ for x in caplog.records])
+    assert not [d for d in ("3001112233", "Calle 10", "Portería", enlace(cot)["X-Cotizacion-Token"]) if d in registros]
+
+
+def test_un_error_antes_de_guardar_si_falla(cliente, cfg, monkeypatch, enviados):
+    from app.reglas import pedidos
+
+    cot = cotizar(cliente)
+    enviados.clear()
+    monkeypatch.setattr(pedidos, "auditar", lambda *a: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        pedir(cliente, cot)
+    assert fila_pedido(cfg, cot["id"]) is None and enviados == []
+
+
 def test_enlace_invalido(cliente, cfg):
     cot = cotizar(cliente)
     bueno = enlace(cot)["X-Cotizacion-Token"]
@@ -451,6 +505,15 @@ def test_comprada_por_whatsapp_no_se_pide(cliente, cfg):
     cot = cotizar(cliente)
     conectar(cfg).execute("INSERT INTO conversaciones_whatsapp (solicitud_id, wa_id, estado) VALUES (?, '573001112233', 'compra_confirmada')",
                           (cot["id"],))
+    no_se_puede(cliente, cfg, cot["id"], "whatsapp", "Ya confirmó esta compra por WhatsApp.")
+
+
+def test_comprada_por_whatsapp_y_vencida_dice_whatsapp(cliente, cfg):
+    """El orden de los motivos importa: a quien ya compró no se le pide cotizar de nuevo."""
+    cot = cotizar(cliente)
+    conn = conectar(cfg)
+    conn.execute("INSERT INTO conversaciones_whatsapp (solicitud_id, wa_id, estado) VALUES (?, '573001112233', 'compra_confirmada')", (cot["id"],))
+    conn.execute("UPDATE solicitudes SET vigencia_hasta = now() - interval '1 minute' WHERE solicitud_id = ?", (cot["id"],))
     no_se_puede(cliente, cfg, cot["id"], "whatsapp", "Ya confirmó esta compra por WhatsApp.")
 
 
@@ -551,8 +614,14 @@ def test_recoger_no_guarda_direccion(cliente, cfg):
     ({"municipio": "Rionegro"}, {"municipio": "Elija el municipio."}),
     ({"direccion": None}, {"direccion": "Escriba la dirección de entrega."}),
     ({"direccion": "   "}, {"direccion": "Escriba la dirección de entrega."}),
-    ({"direccion": "\u00a0\u200b"}, {"direccion": "Escriba la dirección de entrega."}),
-    ({"acepta_datos": False}, {"acepta_datos": "Necesitamos su autorización para entregar el pedido."})])
+    ({"direccion": "\u00a0"}, {"direccion": "Escriba la dirección de entrega."}),
+    ({"direccion": "# -"}, {"direccion": "Escriba la dirección de entrega."}),
+    *[({"acepta_datos": v}, {"acepta_datos": "Necesitamos su autorización para entregar el pedido."})
+      for v in (False, None, 1, 1.0, "yes", "true", [True])],
+    *[({"direccion": f"Calle 10{c}Casa 2"}, {"direccion": "Escriba la dirección en una sola línea y sin caracteres invisibles."})
+      for c in "\n\r\t\x00\x7f\x85\u2028\u2029\u200b\u200f\u202e\u2066\ufeff\u00ad"],
+    *[({"notas": f"Portería{c}Casa 2"}, {"notas": "Quite los caracteres invisibles de las notas."})
+      for c in "\t\x00\x1b\x7f\x85\u202a\u202e\u2066\u2069"]])
 def test_validaciones(cliente, cfg, cambios, campos):
     cot = cotizar(cliente)
     r = pedir(cliente, cot, **cambios)
@@ -585,6 +654,14 @@ def test_faltan_municipio_y_direccion(cliente):
     del datos["municipio"], datos["direccion"]
     r = cliente.post("/api/pedido", headers=enlace(cot), json=datos)
     assert r.status_code == 422 and set(r.json()["error"]["campos"]) == {"municipio", "direccion"}
+
+
+def test_texto_de_la_gente_se_guarda_igual(cliente, cfg):
+    cot = cotizar(cliente)
+    direccion, notas = "Cra. 43A N° 5-15, Peñón #2 🏠", "Señor José: timbre 3°\r\nCasa azul 👨‍🔧"
+    assert pedir(cliente, cot, direccion=direccion, notas=notas).status_code == 201
+    p = fila_pedido(cfg, cot["id"])
+    assert (p["direccion"], p["notas"]) == (direccion, notas)
 
 
 def test_notas_de_varias_lineas_y_en_blanco(cliente, cfg):
@@ -667,6 +744,8 @@ def test_el_enlace_muestra_el_estado_del_pedido(cliente, cfg):
     conn.execute("UPDATE pedidos SET confirmado_en = now(), confirmado_por = (SELECT MIN(usuario_id) FROM usuarios) WHERE solicitud_id = ?",
                  (a["id"],))
     assert estado(a)["pedido"]["estado"] == "confirmado"
+    repetido = pedir(cliente, a, total=256000)  # ya lo llamaron: no se promete otra llamada
+    assert repetido.status_code == 200 and "plazo" not in repetido.json()
     h = entrar(cliente, "asesor1")
     assert cliente.post(f"/api/solicitudes/{a['id']}/cierre", headers=h, json={
         "resultado": "ganada", "items_adicionales": [{"sku": "FR-101", "cantidad": 1}]}).status_code == 201
@@ -676,6 +755,9 @@ def test_el_enlace_muestra_el_estado_del_pedido(cliente, cfg):
     # Los productos y el total son los de la venta, con lo que se agregó al cerrar.
     assert entregado["items"][0]["cantidad"] == 3 and entregado["total"] == 384000
     assert estado(b)["pedido"]["estado"] == "cancelado"
+    for cot in (a, b):
+        repetido = pedir(cliente, cot)
+        assert repetido.status_code == 200 and "plazo" not in repetido.json()
 
 
 def test_correo_del_asesor_trae_el_enlace(cliente, enviados):
@@ -694,3 +776,33 @@ def test_el_reintento_del_correo_trae_el_enlace(cliente, cfg, enviados):
     enviados.clear()
     seguimiento.ciclo(cfg)
     assert [d["pedido_url"] for t, d in enviados if t == "respuesta"] == [cot["pedido_url"]]
+
+
+@pytest.mark.parametrize("cambio", ["pedido", "cierre", "enviado"])
+def test_un_recordatorio_se_revisa_justo_antes_de_enviarlo(cliente, cfg, monkeypatch, cambio):
+    """Mientras sale el primer recordatorio, el otro cliente pide (o su cotización se cierra): el suyo ya no debe salir."""
+    a, b = cotizar(cliente), cotizar(cliente, correo="otro@example.com")
+    conn = conectar(cfg)
+    conn.execute("UPDATE recordatorios SET programado_para = now() - interval '1 hour' WHERE numero = 1")
+    h = entrar(cliente, "asesor1")
+    salieron = []
+
+    def lento(_cfg, tipo, datos):
+        if tipo != "recordatorio":
+            return True
+        salieron.append(datos["solicitud_id"])
+        if len(salieron) == 1:
+            otra = b if datos["solicitud_id"] == a["id"] else a
+            if cambio == "pedido":
+                assert pedir(cliente, otra).status_code == 201
+            elif cambio == "cierre":  # el estado basta, aunque el recordatorio no esté cancelado
+                assert cliente.post(f"/api/solicitudes/{otra['id']}/cierre", headers=h,
+                                    json={"resultado": "perdida", "motivo": "Precio"}).status_code == 201
+                conn.execute("UPDATE recordatorios SET cancelado = false WHERE solicitud_id = ?", (otra["id"],))
+            else:
+                conn.execute("UPDATE recordatorios SET enviado_en = now() WHERE solicitud_id = ? AND numero = 1", (otra["id"],))
+        return True
+
+    monkeypatch.setattr(make, "enviar", lento)
+    assert seguimiento.ciclo(cfg)["recordatorios"] == 1
+    assert len(salieron) == 1

@@ -2,6 +2,7 @@
 
 El enlace es {APP_URL}/pedido/#<token>: lo que va después de # no llega al servidor y el token viaja en X-Cotizacion-Token,
 así no queda en los registros. Teléfono, dirección y notas solo se guardan; ninguna respuesta ni envío los devuelve (SR-24)."""
+import logging
 import re
 import unicodedata
 from datetime import datetime, timezone
@@ -17,6 +18,7 @@ from app.deps import obtener_cfg, obtener_conn
 from app.integraciones import make, seguimiento
 from app.reglas import pedidos
 
+log = logging.getLogger("carsystem.pedidos")
 router = APIRouter(prefix="/api", tags=["pedidos"])
 MUNICIPIOS = ("Medellín", "Bello", "Itagüí", "Envigado", "Sabaneta")  # BR-17
 
@@ -54,12 +56,20 @@ class PedidoIn(Estricto):
     def _recoger_no_guarda_direccion(cls, v, info: ValidationInfo):
         return None if info.data.get("entrega") == "recoger" else v
 
-    @field_validator("direccion", "notas")
+    @field_validator("direccion")
     @classmethod
-    def _solo_texto(cls, v: str | None) -> str | None:
-        """Sin caracteres de control (la base no guarda el nulo) ni los que cambian el orden en que se lee el texto."""
-        if v and any((unicodedata.category(c) == "Cc" and c not in "\n\r\t") or unicodedata.bidirectional(c) in _BIDI for c in v):
-            raise ValueError("Quite los caracteres especiales.")
+    def _una_linea(cls, v: str | None) -> str | None:
+        """Una sola línea, sin caracteres de control (Cc), invisibles (Cf) ni separadores de línea o párrafo (Zl, Zp)."""
+        if v and any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in v):
+            raise ValueError("Escriba la dirección en una sola línea y sin caracteres invisibles.")
+        return v
+
+    @field_validator("notas")
+    @classmethod
+    def _notas(cls, v: str | None) -> str | None:
+        """Admite saltos de línea y emoji compuestos; no otros caracteres de control ni los que cambian el orden del texto."""
+        if v and any((unicodedata.category(c) == "Cc" and c not in "\n\r") or unicodedata.bidirectional(c) in _BIDI for c in v):
+            raise ValueError("Quite los caracteres invisibles de las notas.")
         return v or None
 
     @field_validator("municipio")
@@ -76,9 +86,9 @@ class PedidoIn(Estricto):
             raise ValueError("Escriba la dirección de entrega.")
         return v
 
-    @field_validator("acepta_datos")
+    @field_validator("acepta_datos", mode="before")  # antes de convertir: "yes" o 1 no son una autorización
     @classmethod
-    def _acepta(cls, v: bool) -> bool:
+    def _acepta(cls, v):
         if v is not True:
             raise ValueError("Necesitamos su autorización para entregar el pedido.")
         return v
@@ -99,11 +109,18 @@ def crear_pedido(datos: PedidoIn, request: Request, response: Response, sid: int
     if not request.app.state.limitador.permitir(f"ped:{ip_cliente(request, cfg)}", cfg.limite_solicitudes_10min, 600):
         raise HTTPException(429, "Demasiados intentos. Intente más tarde.")
     plazo = horario.texto_plazo(datetime.now(timezone.utc))
-    if pedidos.crear(conn, sid, datos):
-        _avisar(conn, cfg, sid, datos.entrega, plazo)  # fuera de la transacción; si Make falla, el pedido ya está guardado
+    creado = pedidos.crear(conn, sid, datos)
+    respuesta = pedidos.vista(conn, sid)  # antes de avisar: nada de lo que falle al avisar le quita la respuesta al cliente
+    if respuesta["pedido"]["estado"] == "recibido":  # después ya lo llamaron: no se promete otra llamada
+        respuesta["plazo"] = plazo
+    if creado:
+        try:
+            _avisar(conn, cfg, sid, datos.entrega, plazo)  # fuera de la transacción: el pedido ya está guardado
+        except Exception as e:  # solo el tipo: el mensaje o la traza podrían llevar datos del cliente o el enlace
+            log.error("El pedido de la solicitud %s quedó guardado, pero falló el aviso: %s", sid, type(e).__name__)
     else:
         response.status_code = 200
-    return {**pedidos.vista(conn, sid), "plazo": plazo}
+    return respuesta
 
 
 def _avisar(conn, cfg, sid: int, entrega: str, plazo: str) -> None:

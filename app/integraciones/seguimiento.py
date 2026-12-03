@@ -90,6 +90,10 @@ def ciclo(cfg) -> dict:
             " AND s.estado = 'precio_enviado' AND s.baja_seguimiento_en IS NULL AND NOT s.envio_pendiente"
             " AND s.vigencia_hasta > ?", (ahora(), ahora())).fetchall()
         for r in vencidos:
+            # Mientras se enviaban los anteriores pudo llegar el pedido web, la baja o el cierre (BR-16).
+            if not conn.execute("SELECT 1 FROM recordatorios r JOIN solicitudes s ON s.solicitud_id = r.solicitud_id WHERE r.recordatorio_id = ?"
+                                " AND r.enviado_en IS NULL AND NOT r.cancelado AND s.estado = 'precio_enviado'", (r["id"],)).fetchone():
+                continue
             ok = make.enviar(cfg, "recordatorio", {
                 "solicitud_id": r["solicitud_id"], "numero": r["numero"], "version_ab": r["version_ab"],
                 "nombre": r["nombre"], "correo": r["correo"], "enlace_baja": enlace_baja(cfg, r["solicitud_id"]),

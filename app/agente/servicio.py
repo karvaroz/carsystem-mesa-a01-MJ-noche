@@ -71,6 +71,12 @@ def asignar_codigo(conn, sid: int) -> str:
     raise RuntimeError("No se pudo generar un código de cotización único")
 
 
+def _exigir_abierta(s) -> None:
+    """Va antes que _exigir_sin_pedido_web: un pedido ya cancelado o entregado no se anuncia como recién recibido."""
+    if s["estado"] != "precio_enviado":
+        raise Rechazo("La cotización no está disponible para compra; un asesor la revisa.")
+
+
 def _exigir_sin_pedido_web(conn, s) -> None:
     """Una cotización se compra por un solo canal (RP-07). Se llama con la fila de la solicitud ya bloqueada."""
     if tiene_pedido(conn, s["id"]):
@@ -273,8 +279,7 @@ def modificar_carrito(conn, cfg, codigo: str, acciones: list[dict]) -> dict:
 def preparar_compra(conn, cfg, codigo: str) -> dict:
     with transaccion(conn):
         s = _solicitud(conn, codigo, bloquear=True)
-        if s["estado"] != "precio_enviado":
-            raise Rechazo("La cotización no está disponible para compra; un asesor la revisa.")
+        _exigir_abierta(s)
         if s["estado_conversacion"] == "compra_confirmada":
             raise Rechazo(f"La compra ya está confirmada; te contactará {s['vendedor_nombre']}.")
         _exigir_sin_pedido_web(conn, s)
@@ -294,6 +299,7 @@ def confirmar_compra(conn, cfg, codigo: str, resumen: str | None, objeciones: st
     t = ahora()
     with transaccion(conn):
         s = _solicitud(conn, codigo, bloquear=True)
+        _exigir_abierta(s)  # pudo cerrarse entre el resumen y el «sí»
         _exigir_sin_pedido_web(conn, s)
         if s["estado_conversacion"] != "confirmando":
             return {"ok": False, "error": "Primero usa preparar_compra, muestra el resumen y pregunta si confirma."}
@@ -326,7 +332,8 @@ def _contexto_json(conn, cfg, codigo: str, contexto: dict) -> str:
     vista = ver_cotizacion(conn, cfg, codigo)
     datos = {"codigo": codigo, "cliente": contexto["nombre"], **{k: v for k, v in contexto.items() if k != "nombre"},
              **{k: vista[k] for k in ("items", "total", "vigencia_hasta", "promociones", "notas")},
-             "alternativas": alternativas(conn, cfg, codigo, None, None)["alternativas"]}
+             "alternativas": alternativas(conn, cfg, codigo, None, None)["alternativas"],
+             "pedido_web": tiene_pedido(conn, _solicitud(conn, codigo)["id"])}  # solo si existe, sin datos de entrega
     return json.dumps(jsonable_encoder(datos), ensure_ascii=False)
 
 
@@ -402,9 +409,9 @@ def _lineas_oficiales(vista: dict) -> str:
     return "\n".join(lineas) + f"\nTotal: {correo_vendedor.pesos(vista['total'])}"
 
 
-def _resumen_oficial(vista: dict) -> str:
+def _resumen_oficial(vista: dict, pedido_web: bool) -> str:
     return ("Te confirmo los valores oficiales de tu cotización:\n" + _lineas_oficiales(vista)
-            + "\n¿Te ayudo con algo más o quieres comprarla?")
+            + ("\n¿Te ayudo con algo más?" if pedido_web else "\n¿Te ayudo con algo más o quieres comprarla?"))
 
 
 def _escrito_tras_el_resumen(conn, s, mensaje_id: str) -> bool:
@@ -437,6 +444,8 @@ def _ejecutar_intencion(conn, cfg, s, mensaje_id: str, intencion: str, acciones:
             _conversacion(conn, s["id"], estado="abierta")
         if intencion != "modificar":
             return True, ""
+        if not acciones and s["estado"] == "precio_enviado":  # con acciones lo revisa modificar_carrito
+            _exigir_sin_pedido_web(conn, s)
         if acciones == []:  # la IA pregunta qué quiere; si además afirma un cambio, el cliente ve que no se hizo
             return True, "Tu cotización sigue así:\n" + _lineas_oficiales(ver_cotizacion(conn, cfg, codigo))
         if acciones is None:
@@ -470,7 +479,7 @@ def salida(conn, cfg, mensaje_id: str, codigo: str, respuesta: str, intencion: s
         texto = (respuesta or "").strip()[:1500 if bloque else 3500] if con_ia else ""  # WhatsApp admite 4.096 caracteres
         revisar = bool(montos.no_oficiales(texto, set(_json(s["montos_oficiales"], [])), set(_json(s["pct_oficiales"], []))))
         if revisar:
-            texto = "" if bloque else _resumen_oficial(vista)
+            texto = "" if bloque else _resumen_oficial(vista, tiene_pedido(conn, s["id"]))
         texto = "\n\n".join(x for x in (texto, bloque) if x) or "¿Te ayudo con algo más de tu cotización?"
         if s["estado_conversacion"] == "compra_confirmada" and s["vendedor_avisado_en"] is None:
             _conversacion(conn, s["id"], vendedor_avisado_en=ahora())

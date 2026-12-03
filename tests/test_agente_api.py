@@ -698,6 +698,7 @@ def llamadas(monkeypatch):
     return nombres
 
 
+NO_DISPONIBLE = "La cotización no está disponible para compra; un asesor la revisa."
 YA_PEDIDA = "Ya recibimos tu pedido por la web; un asesor te contacta para confirmarlo."
 
 
@@ -779,9 +780,66 @@ def test_una_cotizacion_cerrada_con_pedido_conserva_su_mensaje(api):
     assert pedido_web(api, cot).status_code == 201
     h = entrar(api, "asesor1")
     assert api.post(f"/api/solicitudes/{cot['id']}/cierre", headers=h, json={"resultado": "perdida", "motivo": "Precio"}).status_code == 201
-    for nombre, texto in (("carrito", "ya no se puede modificar"), ("preparar", "no está disponible"), ("confirmar", "")):
+    for nombre, texto in (("carrito", "ya no se puede modificar"), ("preparar", NO_DISPONIBLE), ("confirmar", NO_DISPONIBLE)):
         r = herramienta(api, cot["codigo"], nombre)
         assert r.status_code == 409 and texto in r.json()["error"]["mensaje"], (nombre, r.text)
+
+
+def cerrar(api, cot, resultado):
+    h = entrar(api, "asesor1")
+    r = api.post(f"/api/solicitudes/{cot['id']}/cierre", headers=h,
+                 json={"resultado": resultado, "motivo": "Precio" if resultado == "perdida" else None})
+    assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize("con_pedido", [False, True])
+@pytest.mark.parametrize("resultado", ["ganada", "perdida"])
+def test_una_cotizacion_cerrada_no_se_confirma_con_herramientas(api, cfg_agente, resultado, con_pedido):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    assert herramienta(api, cot["codigo"], "preparar").status_code == 200
+    if con_pedido:
+        assert pedido_web(api, cot).status_code == 201
+    cerrar(api, cot, resultado)
+    r = herramienta(api, cot["codigo"], "confirmar")
+    assert r.status_code == 409 and r.json()["error"]["mensaje"] == NO_DISPONIBLE, r.text
+    assert salida(api, cot["codigo"], "Listo.")["avisar_vendedor"] is False
+    sin_compra(cfg_agente, cot)
+
+
+@pytest.mark.parametrize("con_pedido", [False, True])
+@pytest.mark.parametrize("resultado", ["ganada", "perdida"])
+def test_un_si_que_entro_justo_antes_del_cierre_no_compra(api, cfg_agente, llamadas, resultado, con_pedido):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    turno(api, cot["codigo"], "quiere_comprar")
+    if con_pedido:
+        assert pedido_web(api, cot).status_code == 201
+    assert mensaje(api, "sí", mensaje_id="wamid.cierre")["modo"] == "conversacion"  # entra con la cotización abierta
+    cerrar(api, cot, resultado)
+    r = turno(api, cot["codigo"], "confirma_compra", "¡Compra hecha!", mensaje_id="wamid.cierre")
+    assert llamadas[-1] == "confirmar_compra"
+    assert r["texto_final"] == NO_DISPONIBLE and r["avisar_vendedor"] is False and r["vendedor"] is None
+    sin_compra(cfg_agente, cot)
+
+
+@pytest.mark.parametrize("acciones", ["[]", "", "no es json"])
+def test_modificar_sin_acciones_con_pedido_web_dice_que_ya_se_recibio(api, acciones):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    assert pedido_web(api, cot).status_code == 201
+    assert turno(api, cot["codigo"], "modificar", "¡Listo, ya quedó!", acciones)["texto_final"] == YA_PEDIDA
+
+
+def test_el_contexto_dice_si_hay_pedido_web_y_el_resumen_no_invita_a_comprar(api):
+    cot = cotizacion(api)
+    assert json.loads(mensaje(api, cot["codigo"])["contexto_json"])["pedido_web"] is False
+    inventado = "Te queda en $1.000."
+    assert turno(api, cot["codigo"], "consulta", inventado)["texto_final"].endswith("¿Te ayudo con algo más o quieres comprarla?")
+    assert pedido_web(api, cot).status_code == 201
+    assert json.loads(mensaje(api, "hola")["contexto_json"])["pedido_web"] is True
+    for texto in (turno(api, cot["codigo"], "consulta", inventado)["texto_final"], salida(api, cot["codigo"], inventado)["texto_final"]):
+        assert "valores oficiales" in texto and pesos(cot["precio_total"]) in texto and "comprar" not in texto
 
 
 def test_los_datos_de_entrega_no_llegan_al_agente(api):

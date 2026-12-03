@@ -84,7 +84,7 @@ stateDiagram-v2
 | BR-13 | La reserva sin confirmar dura hasta el cierre del siguiente día de atención. Al vencer libera las unidades, pero no cancela el pedido | RP-03 · PD-03 |
 | BR-14 | Confirmar un pedido con la reserva vencida exige que todavía haya unidades | RP-06 |
 | BR-15 | Cerrar una venta no puede usar unidades reservadas por **otros** pedidos | RP-06 |
-| BR-16 | Al crear el pedido se cancelan los recordatorios pendientes | RP-01 |
+| BR-16 | Al crear el pedido se cancelan los recordatorios pendientes; cada uno se vuelve a revisar justo antes de enviarlo | RP-01 |
 | BR-17 | Domicilio solo en Medellín, Bello, Itagüí, Envigado y Sabaneta. Los demás recogen en el local | [H: conocimiento.csv] |
 | BR-18 | WhatsApp no prepara ni confirma una compra si algún producto no alcanza, contando lo que apartan otros pedidos. Se dice cuál y cuántas unidades quedan, no se asigna vendedor y hace falta otro resumen para comprar. Una compra por WhatsApp no aparta unidades | Decisión del dueño, 2026-12-02 |
 
