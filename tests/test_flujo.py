@@ -21,6 +21,15 @@ def test_catalogo_por_vehiculo(cliente):
     assert "FR-101" not in {p["sku"] for p in fuera}
 
 
+def test_ficha_completa_sin_datos_internos(cliente):
+    f = cliente.get("/api/catalogo/FR-101").json()
+    assert f["referencia_fabricante"] == "FT-D1729" and f["especificacion"] and f["garantia_meses"] >= 0
+    assert {"marca": "Mazda", "linea": "3"}.items() <= f["compatibilidades"][0].items()
+    assert set(f) == {"sku", "producto", "categoria", "precio_cop", "marca_repuesto", "garantia_meses", "disponible",
+                      "especificacion", "referencia_fabricante", "fotos", "compatibilidades"}
+    assert cliente.get("/api/catalogo/ZZ-999").status_code == 404
+
+
 def test_vehiculos_para_selectores(cliente):
     v = {m["marca"]: {l["linea"]: l for l in m["lineas"]} for m in cliente.get("/api/catalogo/vehiculos").json()}
     assert set(v) == {"Chevrolet", "Mazda", "Renault"}

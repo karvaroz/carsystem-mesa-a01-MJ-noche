@@ -90,6 +90,8 @@ def ficha(sku: str, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
     if not p:
         raise HTTPException(404, "Referencia no encontrada.")
     ficha = p[0]
+    ficha.update(filas(conn.execute(
+        "SELECT especificacion, referencia_fabricante FROM productos WHERE sku = ?", (ficha["sku"],)).fetchall())[0])
     ficha["disponible"] = bool(ficha["disponible"])
     ficha["fotos"] = fotos_de(conn, cfg, "productos", [ficha["sku"]]).get(ficha["sku"], [])
     ficha["compatibilidades"] = filas(conn.execute(

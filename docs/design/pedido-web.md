@@ -1,0 +1,337 @@
+# Ficha de producto y pedido en la web
+
+**Estado:** Aprobado por el dueño en la conversación del 2026-12-02 (`DESIGN-FICHA-01`, `DESIGN-PEDIDO-WEB-01` y las propuestas PD-01 a PD-08); registro de aprobación APR-PEDIDO-WEB-01 (K088), firmado por el dueño en el [plan](../superpowers/plans/2026-12-02-ficha-y-pedido-web.md) · **Fecha:** 2026-12-02 · **Playbook:** K083
+**Dos entregas que se aprueban por separado:** `DESIGN-FICHA-01` (ficha de producto, sin cambios en la base) y `DESIGN-PEDIDO-WEB-01` (pedido en la web, con migración v8).
+**Decisión de arquitectura:** [ADR-009](../architecture/decisions/ADR-009-pedido-web.md)
+
+Es diseño, no código: describe lo que se **propone**. Lo que existe hoy está en los demás documentos de esta carpeta, que se actualizan al implementar.
+Marcas: **[H]** hecho verificado en el código o los datos · **[S]** supuesto del autor, por confirmar · **[PD-xx]** decisión del dueño (§10).
+
+## 1. Qué se busca
+
+Hoy el cliente arma una cesta y recibe un precio, pero para comprar debe escribir por WhatsApp, responder el correo o ir al mostrador [H: `frontend/app/solicitud/page.tsx`]. Se propone que pueda:
+1. ver la ficha completa de un repuesto antes de agregarlo, y
+2. convertir su cotización en un pedido sin salir de la web.
+
+**Motivo [S]:** perder menos ventas entre el precio y la compra, sin quitarle al asesor el control. El dueño no indicó el motivo; si es otro, revise §3.
+
+**Fuera de alcance:** pago en línea, cuentas de cliente o de taller, historial de compras, cancelar o editar el pedido desde la web, facturación y cambios en el precio o los descuentos.
+
+## 2. Requisitos y criterios de aceptación
+
+| ID | Requisito | Se acepta cuando | Prueba |
+|---|---|---|---|
+| RF-01 | Cada repuesto tiene una ficha pública con fotos, precio de lista, disponibilidad, especificación, garantía y vehículos compatibles | `/repuesto/?sku=FR-101` muestra esos datos; un SKU que no existe muestra «Referencia no encontrada» y un enlace al catálogo | API e interfaz |
+| RF-02 | Desde la ficha se agrega una cantidad de 1 a 50 | Elegir 4 deja 4 unidades en la cesta; si ya había 2, quedan 6; nunca más de 50 ni más de 5 referencias | Interfaz |
+| RP-01 | Un cliente con precio vigente confirma su pedido en la web | `POST /api/pedido` con enlace válido → 201 y el pedido aparece primero en la bandeja | API |
+| RP-02 | Quien recibe el precio después, por un asesor, también puede pedir | El correo `respuesta` trae `pedido_url` y ese enlace abre su cotización | API y Make |
+| RP-03 | El pedido aparta las unidades | Con 1 unidad, dos pedidos a la vez: uno 201 y otro 409 | Concurrencia |
+| RP-04 | Se paga exactamente el total que se mostró | Si el total cambió, 409 y no se crea el pedido | API |
+| RP-05 | El cliente ve el estado de su pedido | El mismo enlace muestra Recibido, Confirmado, Entregado o Cancelado | API |
+| RP-06 | El asesor confirma el pedido y después lo cierra | Confirmar conserva la reserva hasta el cierre; solo el cierre descuenta existencias | API |
+| RP-07 | Una cotización se compra por un solo canal | Con pedido web, el agente de WhatsApp no la modifica ni la confirma, y al revés | API |
+| RP-08 | Teléfono y dirección se guardan con autorización y se borran en el plazo [PD-04] | Sin autorización, 422; cumplido el plazo, quedan en `NULL` | API |
+
+## 3. Opciones consideradas
+
+| Opción | A favor | En contra |
+|---|---|---|
+| **A. Confirmar la cotización (propuesta)** | Reutiliza cesta, motor de precio, bandeja y cierre. El pedido siempre parte de un precio oficial y de compatibilidad revisada | Dos pasos: pedir precio y confirmar |
+| B. Carrito con pago directo | Un solo paso | Duplica el precio y la revisión de compatibilidad. Los repuestos por confirmar no podrían comprarse así |
+| C. Solo mejorar el paso a WhatsApp | Casi sin cambios | No resuelve lo pedido; depende del agente y de Make |
+
+## 4. Dominio
+
+**Pedido:** la decisión de compra del cliente sobre una cotización con precio. Solicitud 1—0..1 Pedido. Los productos, cantidades y precios siguen en `solicitud_items`.
+
+El estado que ve el cliente **se calcula**, no se guarda aparte:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Recibido: cliente confirma (aparta unidades hasta reservado_hasta)
+    Recibido --> Confirmado: asesor habla con el cliente y confirma
+    Recibido --> Cancelado: asesor cierra como perdida
+    Confirmado --> Entregado: asesor cierra como ganada (descuenta existencias)
+    Confirmado --> Cancelado: asesor cierra como perdida
+    Recibido --> Entregado: venta inmediata en el mostrador
+```
+
+| Estado | Condición |
+|---|---|
+| Recibido | hay pedido, `confirmado_en` nulo y solicitud en `precio_enviado` |
+| Confirmado | `confirmado_en` con valor y solicitud en `precio_enviado` |
+| Entregado | solicitud `ganada` |
+| Cancelado | solicitud `perdida` |
+
+**Por qué existe «Confirmado»:** cerrar como ganada descuenta existencias y no se puede deshacer [H: diálogo de cierre de la bandeja]. Sin este paso, el asesor tendría que cerrar antes de entregar o perder la reserva.
+
+### Reglas
+
+| ID | Regla |
+|---|---|
+| BR-11 | Solo se pide una cotización en `precio_enviado`, vigente y sin compra confirmada por WhatsApp |
+| BR-12 | **Disponible = saldo − reservado.** Reservado es la suma de los pedidos abiertos que están confirmados o cuya `reservado_hasta` no ha pasado. Nunca se muestra menos de 0 |
+| BR-13 | La reserva sin confirmar dura hasta [PD-03]. Al vencer libera las unidades, pero **no cancela el pedido**: sigue en la bandeja con aviso |
+| BR-14 | Confirmar un pedido con la reserva vencida exige que todavía haya unidades |
+| BR-15 | Cerrar una venta, propia o de mostrador, no puede usar unidades reservadas por **otros** pedidos |
+| BR-16 | Al crear el pedido se cancelan los recordatorios pendientes |
+| BR-17 | Domicilio solo en Medellín, Bello, Itagüí, Envigado y Sabaneta [H: `data/conocimiento.csv`]. Los demás recogen en el local |
+
+### Casos borde
+
+| Caso | Comportamiento |
+|---|---|
+| Doble clic o reintento | La llave es `solicitud_id`: se devuelve el pedido que ya existe, sin cambiarlo |
+| La cotización vence con la página abierta | 409: «Su cotización venció. Pida el precio de nuevo» |
+| Se agotó una referencia entre el precio y el pedido | 409 con las referencias que faltan; no se crea un pedido parcial |
+| El agente de WhatsApp cambia el carrito mientras el cliente confirma | Bloqueo de la fila y comparación de `total_esperado`: gana uno y el otro recibe un mensaje claro |
+| Un conteo físico deja el saldo por debajo de lo reservado | Disponible = 0; la bandeja marca el faltante |
+| Make caído | El pedido queda guardado y visible en la bandeja. La página no afirma que salió un correo |
+| `SECRET_KEY` cambia | Los enlaces anteriores dejan de servir (ya pasa con los de baja) |
+
+## 5. Datos (migración v8, solo agrega)
+
+### Tabla `pedidos`
+
+| Columna | Tipo y restricción |
+|---|---|
+| `solicitud_id` | bigint PK, FK a `solicitudes` |
+| `entrega` | text, `recoger` o `domicilio` |
+| `telefono` | text nulo, 10 dígitos que empiezan por 3 o por 60 |
+| `municipio` | text nulo, uno de los 5 de BR-17 |
+| `direccion` | text nulo, máximo 160 |
+| `notas` | text nulo, máximo 300 |
+| `total_cop` | integer > 0: el total que aceptó el cliente |
+| `autoriza_datos_en` | timestamptz, obligatorio |
+| `creado_en` | timestamptz, `now()` |
+| `reservado_hasta` | timestamptz, obligatorio |
+| `confirmado_en`, `confirmado_por` | nulos a la vez o con valor a la vez; FK a `usuarios` |
+| `datos_borrados_en` | timestamptz nulo |
+
+- **CHECK:** mientras `datos_borrados_en` sea nulo, `telefono` es obligatorio y, si `entrega = 'domicilio'`, también `municipio` y `direccion`.
+- **Índices:** solo la PK. Con el volumen actual no se justifica otro.
+- **Acceso:** RLS con la política `api`. `carsystem_api` recibe `SELECT, INSERT, UPDATE`, sin `DELETE`. Por la API: el cliente con su enlace (sin datos personales), asesor y gerencia.
+- **Auditoría:** **sin** el trigger `fn_auditar`, que copia la fila completa a una tabla que no se puede borrar. Se usa `registrar_evento` con `pedido_web`, `confirmar_pedido` y `borrar_datos_pedido`, sin teléfono ni dirección. Es el mismo criterio de `conversaciones_whatsapp` [H: `db/migraciones/v4.sql`].
+
+### Vista `disponible_actual`
+
+`sku, saldo, reservado, disponible` según BR-12, con `security_invoker`. `saldo_actual` no cambia. Usos:
+
+| Lugar | Hoy | Propuesto |
+|---|---|---|
+| Catálogo y ficha (`disponible`) | `saldo_actual` | `disponible_actual` |
+| Precio automático (`_motivo_bandeja`) | `saldo_actual` | `disponible_actual` |
+| Agente de WhatsApp (carrito, alternativas, existencias que muestra) | saldo | `disponible_actual` |
+| Cierre ganado | saldo | saldo − reservado por **otros** pedidos |
+| Bandeja y Existencias | saldo | saldo y, aparte, reservado |
+| Reorden (BR-05) | saldo | sin cambio |
+
+**Concurrencia:** crear y confirmar un pedido usan `transaccion(inmediata=True)`, el mismo bloqueo global del cierre, y después bloquean la fila de la solicitud (`FOR UPDATE`), como el agente.
+
+### Datos personales (Ley 1581, PRIV-DATA-002)
+
+| Dato | Para qué | Quién lo ve | Terceros | Conservación |
+|---|---|---|---|---|
+| Teléfono, municipio, dirección, notas | Confirmar y entregar el pedido | Asesor y gerencia, solo con la solicitud abierta (SR-18) | Ninguno: no van a Make ni a Gemini | [PD-04] |
+
+El borrado corre en el ciclo de seguimiento. Ese ciclo hoy termina de inmediato si no hay webhook de Make [H: `seguimiento.ciclo`], así que el borrado debe ir **antes** de esa salida. Los respaldos hechos antes del borrado conservan el dato.
+
+### Despliegue y regreso
+
+1. Respaldo y migración v8 (la ejecuta el dueño). La versión anterior de la aplicación funciona con v8.
+2. Rutas `respuesta` (botón) y `pedido` en Make.
+3. Aplicación con `VERSION = 8`.
+4. `terraform apply` con las páginas `/repuesto` y `/pedido` en `rutas.js`, **antes** de publicar la interfaz [H: comentario de `rutas.js`].
+5. Interfaz.
+
+Para regresar, se publica la versión anterior; la tabla queda sin uso y no se borra. Los pedidos abiertos deben atenderse antes, porque la versión anterior no los muestra ni respeta sus reservas.
+
+## 6. API
+
+Se mantienen las reglas comunes de [api-contract.md](api-contract.md). La fuente del contrato siguen siendo los modelos Pydantic.
+
+### Ficha (`DESIGN-FICHA-01`)
+
+`GET /api/catalogo/{sku}` · público · agrega `especificacion` y `referencia_fabricante` a lo que ya devuelve. No expone proveedor, costo ni cantidades. Sin cambio de esquema.
+
+### Pedido (`DESIGN-PEDIDO-WEB-01`)
+
+El enlace es `{APP_URL}/pedido/#<token>`, con token `firmar("pedido:<solicitud_id>")`, el mismo mecanismo de los enlaces de baja. Va después de `#` para que el navegador no lo envíe en la dirección, y a la API viaja en el encabezado `X-Cotizacion-Token`: así no queda en los registros.
+
+| Ruta | Quién | Entrada → Salida | Errores |
+|---|---|---|---|
+| `GET /api/pedido` | Quien tenga el enlace | → `{codigo, estado, items[], total, vigencia_hasta, puede_pedir, motivo?, pedido?: {estado, entrega, creado_en, reservado_hasta}}`. **Sin** nombre, correo, teléfono ni dirección | 404 con token inválido |
+| `POST /api/pedido` | Quien tenga el enlace | `{entrega, telefono, municipio?, direccion?, notas?, total_esperado, acepta_datos: true}` → 201, o 200 si ya existía: lo mismo que el `GET`, más `plazo` de contacto | 404 · 409 (vencida, ya comprada por WhatsApp, total distinto, sin unidades) · 422 · 429 |
+| `POST /api/solicitudes/{id}/pedido/confirmar` | asesor, gerencia (con CSRF) | → `{confirmado_en}`; repetirlo no cambia nada | 404 · 409 (cerrada, o reserva vencida y sin unidades) |
+
+- **Límite:** `POST /api/pedido` usa el valor actual de `LIMITE_SOLICITUDES_10MIN`, con su propia clave por IP.
+- **`plazo`:** sale de `horario.texto_plazo`, que ya usa el agente. No descuenta festivos [H].
+
+| Ruta que cambia | Cambio |
+|---|---|
+| `POST /api/solicitudes` | Con precio, agrega `pedido_url` |
+| `GET /api/bandeja` | Cada solicitud abierta agrega `pedido` con los datos de entrega. Los pedidos por confirmar salen en `pendientes`, primero |
+| `POST /api/solicitudes/{id}/cierre` | Aplica BR-15; el 409 dice cuántas unidades están reservadas |
+| `GET /api/existencias` | Agrega `reservado` |
+| `/api/agente/*` | `modificar_carrito`, `preparar_compra` y `confirmar_compra` responden 409 si hay pedido web |
+
+### Make
+
+| `tipo` | Para | Contenido |
+|---|---|---|
+| `respuesta` (existe) | Cliente | Agrega `pedido_url`; en la plantilla, botón «Confirmar pedido» |
+| `pedido` (**nuevo**) | Cliente | `correo, nombre, solicitud_id, codigo, items[], total, entrega, plazo, pedido_url`. Sin teléfono ni dirección |
+| `aviso_asesor` (existe) | Personal | Se reutiliza con `motivo: "Pedido web por confirmar"` |
+
+Si `pedido` falla no se reintenta: la página ya mostró la confirmación y el código.
+
+## 7. Seguridad
+
+Continúa la numeración de [threat-model.md](../security/threat-model.md). Nivel ASVS: el propuesto allí (L1), pendiente de DD-10.
+
+| ID | Amenaza | Prob. / Impacto |
+|---|---|---|
+| TH-15 | Pedidos falsos que apartan todo el inventario (hay referencias con pocas unidades) | Media / Media |
+| TH-16 | Adivinar o reutilizar un enlace para ver o pedir la cotización de otra persona | Baja / Media |
+| TH-17 | Exposición de teléfonos y direcciones | Baja / Alta |
+| TH-18 | Cambiar el precio o la cantidad al confirmar | Media / Alta |
+| TH-19 | Declararse «Taller» para obtener el descuento. **Ya existe** en la cotización [H: `_crear`]; con pedidos pesa más | Alta / Baja |
+
+| ID | Propiedad | Mitiga | ASVS 5.0.0 (sección) | Elemento | Prueba |
+|---|---|---|---|---|---|
+| SR-21 | El enlace lleva una firma HMAC de 128 bits y el prefijo `pedido:`. No sirve uno de baja, ni al revés, y no aparece en registros | TH-16 | 8.2, 14.2 | §6 | Token alterado, de otro tipo o ajeno → 404 |
+| SR-22 | El cliente no envía productos, cantidades ni precios. `total_esperado` solo se compara | TH-18 | 2.2, 2.3 | `POST /api/pedido` | Campo extra → 422; total distinto → 409 |
+| SR-23 | La reserva vence, hay límite por IP y el asesor puede cancelar | TH-15 | 2.4 | BR-13, §6 | Vencida → unidades disponibles; petición N+1 → 429 |
+| SR-24 | Teléfono y dirección no salen por el enlace, Make, Gemini, KPI ni auditoría; el personal los ve solo con la solicitud abierta, y se borran en el plazo | TH-17 | 14.2 | §5 | Buscar el teléfono en cada salida y en `auditoria` → no aparece |
+
+**Riesgos residuales:**
+- **TH-15:** quien use varias IP puede apartar unidades hasta que venza la reserva o un asesor cancele.
+- **TH-16:** quien reciba el enlace reenviado puede ver la cotización y confirmarla. El asesor llama antes de entregar.
+- **TH-19:** lo cubre la llamada del asesor [PD-07].
+
+## 8. Interfaz
+
+Se usan los componentes actuales (`Pagina`, `Portada`, `Insignia`, `Paso`, estados y avisos).
+
+### Ficha · `/repuesto/?sku=FR-101`
+
+Se abre desde el nombre del repuesto en el catálogo y conserva el vehículo buscado y el código de campaña. Es una página con parámetro, no una por producto, porque la interfaz se exporta como archivos estáticos (ADR-004).
+
+```
+Catálogo / Pastillas de freno delanteras
+┌───────────────────┐  FRENOS · Ref. FR-101        [Disponible]
+│      foto         │  Pastillas de freno delanteras
+│                   │  Marca: Frenotec
+└───────────────────┘  $ 128.000  precio de lista, IVA incluido
+[▫][▫][▫]              Los talleres reciben su descuento al cotizar.
+
+                       Cantidad [–] 4 [+]   [Agregar a la cotización]
+
+¿Le sirve a su vehículo?
+  Mazda 3      2014–2019
+  Mazda 2      2015–2020
+Especificación · Garantía · Referencia del fabricante
+```
+
+| Estado | Qué se ve |
+|---|---|
+| Carga | Tarjetas de carga |
+| No existe, o sin `sku` | «Referencia no encontrada» y enlace al catálogo |
+| Error | Mensaje y «Reintentar» |
+| Sin fotos | Ilustración actual |
+| Bajo pedido | Se puede agregar; avisa que un asesor responde |
+| Compatibilidad por confirmar | «Un asesor lo confirma», con texto y no solo color |
+| Cesta llena | «Su cotización ya tiene 5 referencias» |
+
+### Pedido · `/pedido/#<token>`
+
+Se llega con el botón **Confirmar pedido** de la pantalla de cotización lista o del correo.
+
+```
+Cotización COT-7K2QX · válida hasta 9 dic
+  4 × Pastillas de freno delanteras      $ 486.400
+  Total con IVA                          $ 486.400
+
+¿Cómo lo recibe?   (•) Recoger en el local   ( ) Domicilio
+Celular o teléfono *   [____________]
+  (domicilio) Municipio * [Medellín ▾]   Dirección * [__________]
+Notas (opcional)       [____________]
+[ ] Autorizo usar mi teléfono y dirección para entregar este pedido *
+Usted paga al recibir. Un asesor lo llama para confirmar.
+                               [Confirmar pedido por $ 486.400]
+```
+
+El ejemplo usa el descuento de 5 % para taller [H: `app/db/cargar.py`].
+
+| Estado | Qué se ve |
+|---|---|
+| Carga | Tarjetas de carga |
+| Enlace inválido | «Este enlace no es válido» y enlace al catálogo |
+| Vencida | «Su cotización venció» y enlace para pedir el precio de nuevo |
+| Comprada por WhatsApp | «Ya confirmó esta compra por WhatsApp» |
+| Sin unidades o total distinto | Mensaje con la referencia o el total nuevo; conserva lo escrito |
+| Enviando | Botón deshabilitado |
+| Pedido creado | Estado, código, productos, total, forma de entrega y cuándo lo llaman |
+
+**Mensajes:** «Escriba un teléfono de 10 dígitos» · «Elija el municipio» · «Escriba la dirección de entrega» · «Necesitamos su autorización para entregar el pedido».
+
+### Bandeja
+
+El pedido aparece primero en «Requieren acción», con la etiqueta **Pedido web**. Muestra entrega, teléfono, dirección, notas y hasta cuándo están apartadas las unidades. Botones: **Confirmar pedido**, **Cerrar solicitud** (venta entregada o perdida). Una vez confirmado pasa a «Por cerrar». Con la reserva vencida muestra «Reserva vencida: revise existencias».
+
+### Accesibilidad y celular
+
+- Etiqueta en cada campo, errores con `aria-describedby` y foco en el primer error.
+- La cantidad se escribe o se cambia con botones de al menos 44 px que tienen nombre accesible.
+- El cambio de entrega se anuncia; ningún estado se indica solo con color.
+- Una columna bajo 600 px, sin desplazamiento horizontal, y todo se usa con teclado.
+
+## 9. Comprobación cruzada (ARC-DES-011)
+
+| # | Comprobación | Resultado |
+|---|---|---|
+| 1 | Cada requisito está cubierto | **CUMPLE.** RF-01, RF-02 → §6 y §8 Ficha. RP-01, RP-04, RP-05 → `/api/pedido`. RP-02 → `pedido_url`. RP-03 → BR-12 y bloqueo. RP-06 → `…/pedido/confirmar`, BR-14, BR-15. RP-07 → BR-11 y `/api/agente/*`. RP-08 → §5 |
+| 2 | Cada entidad tiene regla de acceso | **CUMPLE.** `pedidos` y `disponible_actual`, §5 |
+| 3 | Cada endpoint usa entidades del modelo y dice quién lo llama | **CUMPLE.** §6 |
+| 4 | Cada pantalla usa operaciones del contrato | **CUMPLE.** Ficha: `GET /api/catalogo/{sku}`. Pedido: `GET` y `POST /api/pedido`. Bandeja: `GET /api/bandeja`, `…/pedido/confirmar`, `…/cierre` |
+| 5 | Cada mitigación apunta a un elemento | **CUMPLE con observación.** TH-19 no tiene control técnico: depende de PD-07 |
+
+## 10. Decisiones que solo puede tomar el dueño
+
+Ningún valor de «Propuesta» viene de las fuentes. El dueño aceptó las ocho propuestas en la conversación del 2026-12-02. Siguen abiertos el costo del domicilio (PD-02) y la revisión legal del texto (PD-08).
+
+| ID | Decisión | Propuesta |
+|---|---|---|
+| PD-01 | Cómo se paga un pedido web | Al recibir o en el mostrador. Los clientes con crédito, según su condición registrada |
+| PD-02 | Costo del domicilio | Desconocido. Hasta tener una cifra, el asesor lo informa al llamar y la página lo dice |
+| PD-03 | Cuánto dura la reserva sin confirmar | Hasta el cierre del siguiente día de atención |
+| PD-04 | Cuándo se borran teléfono, dirección y notas | 30 días después de cerrar la solicitud. Un pedido que nadie cierra los conserva |
+| PD-05 | Pedido mínimo | Ninguno |
+| PD-06 | Motivo al cancelar un pedido falso o sin respuesta | Usar los 5 actuales. Ninguno describe bien este caso y puede distorsionar el informe de pérdidas; agregar uno cambia una restricción de la base |
+| PD-07 | Descuento de taller sin verificar | Aceptarlo por ahora; el asesor lo revisa al llamar |
+| PD-08 | Texto de la autorización de datos | El de §8, revisado por quien responda por la Ley 1581 |
+
+## 11. Solicitud de aprobación (GOV-AUTH-012, GOV-AUTH-008)
+
+| Alcance | Autoriza a planear | Cambios que nombra |
+|---|---|---|
+| `DESIGN-FICHA-01` | La ficha de producto | 2 campos nuevos en `GET /api/catalogo/{sku}`; página `/repuesto` |
+| `DESIGN-PEDIDO-WEB-01` | El pedido en la web | Migración v8 (`pedidos`, `disponible_actual`); rutas de §6; reglas BR-11 a BR-17; página `/pedido`; 1 tipo nuevo de correo en Make; ADR-009 |
+
+```yaml
+approval_id: APR-PEDIDO-WEB-01
+approver: "<nombre>"
+granted_at: "<fecha y hora>"
+expires_at: "<fecha y hora>"
+scope: [DESIGN-FICHA-01, DESIGN-PEDIDO-WEB-01]   # quite el que no apruebe
+conditions: "PD-01 … PD-08: <aceptadas como se proponen | cambios>"
+```
+
+Aprobar el diseño **no** autoriza a programar ni a desplegar: después viene el plan de tareas, con su propia aprobación.
+
+## 12. Limitaciones
+
+- Se diseñó leyendo el código; no se ejecutó la aplicación ni se consultó producción.
+- No se sabe si en producción están configurados Make, el número de WhatsApp y el agente. RP-02 depende de Make.
+- Las compras confirmadas por WhatsApp siguen **sin** apartar unidades, como hoy. Incluirlas es otro cambio.
+- Los requisitos de §2 los redactó el autor a partir de la petición del dueño; se aprueban junto con el diseño.

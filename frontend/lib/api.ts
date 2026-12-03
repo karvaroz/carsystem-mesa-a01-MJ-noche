@@ -66,6 +66,17 @@ export type Producto = {
   fotos?: Foto[] // falta mientras responde una API anterior a ADR-008 (despliegue en curso)
 }
 
+/** Respuesta de GET /api/catalogo/{sku}. marca y linea llegan como '' cuando no aplican; requiere_asesor llega como 0/1. */
+export type Ficha = Omit<Producto, "requiere_asesor" | "notas"> & {
+  especificacion: string | null
+  referencia_fabricante: string
+  garantia_meses: number
+  compatibilidades: {
+    marca: string; linea: string; anio_desde: number | null; anio_hasta: number | null
+    motor: string | null; nota: string | null; requiere_asesor: number
+  }[]
+}
+
 /** Respuestas a «¿Cómo nos conoció?»: las mismas que acepta la API (app/api/solicitudes.py). */
 export const ORIGENES = ["Cliente recurrente", "Publicación Instagram", "Pauta Instagram", "Publicación Facebook",
   "Perfil de Google", "Referido", "Difusión WhatsApp talleres", "Otro"]
