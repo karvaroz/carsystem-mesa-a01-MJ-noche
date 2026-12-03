@@ -33,7 +33,7 @@
 | `PATCH /api/solicitudes/{id}/borrador` | asesor, gerencia | solicitudes, auditoria | `{borrador}` → 200 | R1-08 |
 | `POST /api/solicitudes/{id}/confirmar` | asesor, gerencia | solicitudes, reglas_precio, auditoria | → 200 `{precio, vigencia_hasta}`; precio calculado por la API; llama a Make | R1-08, BR-01 |
 | `POST /api/solicitudes/{id}/cierre` | asesor, gerencia | cierres, movimientos_stock, solicitud_items, auditoria | `{resultado, motivo?, items_adicionales?}` → 201; 409 si no alcanzan las existencias | R1-09, NEG-14, KPI-06 |
-| `GET /api/existencias` | asesor, gerencia | existencias, saldo_actual | → saldo, mínimo y bandera de reorden | NEG-14 |
+| `GET /api/existencias` | asesor, gerencia | existencias, disponible_actual | → saldo, `reservado` (unidades apartadas por pedidos web activos), mínimo y bandera de reorden (sobre el saldo) | NEG-14 |
 | `PUT /api/productos/{sku}/precio` | **gerencia** | productos, auditoria | `{precio_cop}` → 200 | SEC-02 |
 | `GET/POST/PUT /api/reglas-precio` | **gerencia** | reglas_precio, auditoria | CRUD de reglas | NEG-11, NEG-12, SEC-02 |
 | `GET /api/rfm` | **gerencia** | hist_ventas, clientes | → segmentos RFM por cliente | NEG-11, SEC-13 |

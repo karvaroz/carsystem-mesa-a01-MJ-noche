@@ -527,3 +527,30 @@ def test_salida_con_intencion_exige_cotizacion_vinculada(api):
     r = api.post("/api/agente/salida", headers=H, data={"mensaje_id": "wamid.x", "codigo": otra["codigo"], "respuesta": "Hola",
                                                         "intencion": "quiere_comprar"})
     assert r.status_code == 409
+
+
+def test_agente_no_ofrece_lo_apartado(api, cfg_agente):
+    # Todas las unidades de FI-601 las tiene otro pedido.
+    otro = cotizacion(api, correo="otro@example.com", items=[{"sku": "FI-601", "cantidad": 15}])
+    con_filtro = cotizacion(api)  # las cotizaciones se arman antes: con el pedido ya apartado, FI-601 iría a la bandeja
+    con_disco = cotizacion(api, correo="disco@example.com", items=[{"sku": "FR-102", "cantidad": 1}])
+    conn = conectar(cfg_agente)
+    conn.execute("INSERT INTO pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta)"
+                 " VALUES (?, 'recoger', '3001112233', 100000, now(), now() + interval '1 day')", (otro["id"],))
+    # Carrito con FI-601: sus unidades no se muestran como disponibles y no se pueden agregar más.
+    ctx = json.loads(mensaje(api, con_filtro["codigo"])["contexto_json"])
+    assert [i["existencias"] for i in ctx["items"] if i["sku"] == "FI-601"] == [0]
+    r = api.post(f"/api/agente/carrito/{con_filtro['codigo']}", headers=H,
+                 json={"acciones": [{"tipo": "agregar", "sku": "FI-601", "cantidad": 1}]}).json()
+    assert not r["ok"] and "FI-601: solo hay 0 unidades" in r["rechazos"][0]
+    # Carrito con otra referencia: FI-601 no sale entre las alternativas, ni en el contexto ni en la consulta.
+    ctx = json.loads(mensaje(api, con_disco["codigo"], wa=WA_2)["contexto_json"])
+    assert "FI-601" not in {a["sku"] for a in ctx["alternativas"]}
+    alt = api.get(f"/api/agente/alternativas/{con_disco['codigo']}", headers=H).json()
+    assert "FI-601" not in {a["sku"] for a in alt["alternativas"]}
+    # Agente de Make: la intención "modificar" tampoco puede agregarlas.
+    antes = api.get(f"/api/agente/cotizacion/{con_disco['codigo']}", headers=H).json()["total"]
+    t = turno(api, con_disco["codigo"], "modificar", "¡Listo, ya lo agregué!",
+              '[{"tipo":"agregar","sku":"FI-601","cantidad":1}]')
+    assert "ya lo agregué" not in t["texto_final"] and "FI-601" in t["texto_final"]
+    assert api.get(f"/api/agente/cotizacion/{con_disco['codigo']}", headers=H).json()["total"] == antes

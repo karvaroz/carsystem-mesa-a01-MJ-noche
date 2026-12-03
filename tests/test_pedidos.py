@@ -160,3 +160,93 @@ def test_telefono_obligatorio_hasta_que_se_borran_los_datos(cliente, cfg):
     conn.execute("INSERT INTO pedidos (solicitud_id, entrega, total_cop, autoriza_datos_en, reservado_hasta, datos_borrados_en)"
                  " VALUES (?, 'recoger', 128000, now(), now(), now())", (sid,))
     assert conn.execute("SELECT telefono FROM pedidos WHERE solicitud_id = ?", (sid,)).fetchone()["telefono"] is None
+
+
+# ---------- TASK-PEDIDO-02: las unidades apartadas cuentan donde se ofrece o se vende stock ----------
+
+def cotizar_cantidad(cliente, cantidad, sku="FR-101", correo="taller@example.com"):
+    return cliente.post("/api/solicitudes", json=solicitud(correo=correo, items=[{"sku": sku, "cantidad": cantidad}]))
+
+
+def test_catalogo_no_ofrece_lo_apartado(cliente, cfg):
+    assert cliente.get("/api/catalogo/FR-101").json()["disponible"] is True
+    insertar_pedido(conectar(cfg), cotizar(cliente, 12)["id"])
+    ficha = cliente.get("/api/catalogo/FR-101").json()
+    assert ficha["disponible"] is False
+    lista = {p["sku"]: p for p in cliente.get("/api/catalogo", params={"q": "pastilla"}).json()}
+    assert lista["FR-101"]["disponible"] is False
+    assert not {"saldo", "reservado", "existencias", "unidades"} & (set(ficha) | set(lista["FR-101"]))
+
+
+def test_precio_automatico_descuenta_lo_apartado(cliente, cfg):
+    insertar_pedido(conectar(cfg), cotizar(cliente, 5)["id"])
+    assert cotizar_cantidad(cliente, 8).json()["estado"] == "en_bandeja"
+    assert cotizar_cantidad(cliente, 7).json()["estado"] == "precio_enviado"
+
+
+def test_venta_de_mostrador_no_usa_lo_apartado(cliente, cfg):
+    a = cotizar(cliente, 8)["id"]
+    insertar_pedido(conectar(cfg), cotizar(cliente, 5, correo="otro@example.com")["id"])
+    h = entrar(cliente, "asesor1")
+    r = cliente.post(f"/api/solicitudes/{a}/cierre", json={"resultado": "ganada"}, headers=h)
+    assert r.status_code == 409, r.text
+    assert "No hay existencias suficientes de FR-101 (quedan 12, 5 reservadas para otros pedidos)." == r.json()["error"]["mensaje"]
+
+
+def test_venta_adicional_en_el_cierre_tampoco_usa_lo_apartado(cliente, cfg):
+    a = cotizar(cliente, 1)["id"]
+    insertar_pedido(conectar(cfg), cotizar(cliente, 5, correo="otro@example.com")["id"])
+    h = entrar(cliente, "asesor1")
+    r = cliente.post(f"/api/solicitudes/{a}/cierre", headers=h,
+                     json={"resultado": "ganada", "items_adicionales": [{"sku": "FR-101", "cantidad": 7}]})
+    assert r.status_code == 409 and "5 reservadas" in r.json()["error"]["mensaje"], r.text
+
+
+def test_cierre_sin_reservas_conserva_el_mensaje(cliente):
+    a = cotizar(cliente, 1)["id"]
+    h = entrar(cliente, "asesor1")
+    r = cliente.post(f"/api/solicitudes/{a}/cierre", headers=h,
+                     json={"resultado": "ganada", "items_adicionales": [{"sku": "FR-101", "cantidad": 12}]})
+    assert r.status_code == 409 and r.json()["error"]["mensaje"] == "No hay existencias suficientes de FR-101 (quedan 12)."
+
+
+def test_el_pedido_se_cierra_con_sus_propias_unidades(cliente, cfg):
+    conn = conectar(cfg)
+    sid = cotizar(cliente, 12)["id"]
+    insertar_pedido(conn, sid)
+    h = entrar(cliente, "asesor1")
+    r = cliente.post(f"/api/solicitudes/{sid}/cierre", json={"resultado": "ganada"}, headers=h)
+    assert r.status_code == 201, r.text
+    assert disponible(conn)[0] == 0
+
+
+def test_existencias_muestra_reservado(cliente, cfg):
+    h = entrar(cliente, "asesor1")
+    antes = next(r for r in cliente.get("/api/existencias", headers=h).json() if r["sku"] == "FR-101")
+    assert antes["reservado"] == 0
+    insertar_pedido(conectar(cfg), cotizar(cliente, 5)["id"])
+    despues = next(r for r in cliente.get("/api/existencias", headers=h).json() if r["sku"] == "FR-101")
+    assert (despues["existencias"], despues["reservado"]) == (12, 5)
+    assert despues["reorden"] == antes["reorden"]
+
+
+@pytest.mark.parametrize("reservado, confirmado", [("1 day", False), ("-1 minute", False), ("-1 minute", True)])
+def test_reservado_por_otros_coincide_con_la_vista(cliente, cfg, reservado, confirmado):
+    from app.reglas.pedidos import disponible_para, reservado_por_otros
+    conn = conectar(cfg)
+    sid = cotizar(cliente, 5)["id"]
+    insertar_pedido(conn, sid, reservado, confirmado)
+    en_vista = disponible(conn)[1]
+    assert reservado_por_otros(conn, "FR-101", sid + 1000) == en_vista
+    assert reservado_por_otros(conn, "FR-101", sid) == 0
+    assert disponible_para(conn, "FR-101", sid) == 12
+    assert disponible_para(conn, "FR-101", sid + 1000) == 12 - en_vista
+
+
+def test_disponible_para_no_baja_de_cero_y_reservado_no_se_recorta(cliente, cfg):
+    from app.reglas.pedidos import disponible_para, reservado_por_otros
+    conn = conectar(cfg)
+    insertar_pedido(conn, cotizar(cliente, 5)["id"])
+    conn.execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, nota) VALUES ('FR-101', 'garantia', -10, 'prueba')")
+    assert reservado_por_otros(conn, "FR-101", 0) == 5
+    assert disponible_para(conn, "FR-101", 0) == 0

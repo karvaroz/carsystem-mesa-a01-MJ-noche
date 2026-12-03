@@ -14,6 +14,7 @@ from app.ia import gemini
 from app.integraciones import make, seguimiento
 from app.reglas import campanas
 from app.reglas.fotos import fotos_de
+from app.reglas.pedidos import reservado_por_otros, saldo_de
 from app.reglas.precio import TOTAL_MAXIMO, TotalFueraDeRango, cotizar
 
 router = APIRouter(prefix="/api", tags=["solicitudes"])
@@ -159,8 +160,8 @@ def _motivo_bandeja(conn, datos: SolicitudIn) -> tuple[str | None, list[dict]]:
     v = datos.vehiculo or Vehiculo()
     for it in datos.items:
         p = conn.execute(
-            "SELECT p.nombre AS producto, COALESCE(s.saldo, 0) AS unidades FROM productos p"
-            " LEFT JOIN saldo_actual s ON s.sku = p.sku WHERE p.sku = ?", (it.sku,)).fetchone()
+            "SELECT p.nombre AS producto, COALESCE(s.disponible, 0) AS unidades FROM productos p"
+            " LEFT JOIN disponible_actual s ON s.sku = p.sku WHERE p.sku = ?", (it.sku,)).fetchone()
         if p is None:
             raise HTTPException(422, f"Referencia {it.sku} no existe.")
         motivo = None
@@ -491,10 +492,11 @@ def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obte
             items = filas(conn.execute("SELECT sku, SUM(cantidad) AS cantidad, SUM(cantidad * precio_unitario)::BIGINT AS valor"
                                        " FROM solicitud_items WHERE solicitud_id = ? GROUP BY sku", (sid,)).fetchall())
             for it in items:
-                saldo = conn.execute("SELECT COALESCE(SUM(cantidad), 0) FROM movimientos_stock WHERE sku = ?",
-                                     (it["sku"],)).fetchone()[0]
-                if saldo < it["cantidad"]:
-                    raise HTTPException(409, f"No hay existencias suficientes de {it['sku']} (quedan {saldo}).")
+                saldo = saldo_de(conn, it["sku"])
+                apartadas = reservado_por_otros(conn, it["sku"], sid)  # BR-15
+                if saldo - apartadas < it["cantidad"]:
+                    otros = f", {apartadas} reservadas para otros pedidos" if apartadas else ""
+                    raise HTTPException(409, f"No hay existencias suficientes de {it['sku']} (quedan {saldo}{otros}).")
             valor = sum(it["valor"] for it in items)
             if valor > TOTAL_MAXIMO:
                 raise TotalFueraDeRango("El valor de la venta supera el máximo permitido. Divida el pedido.")

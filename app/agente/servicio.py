@@ -13,6 +13,7 @@ from fastapi.encoders import jsonable_encoder
 from app.agente import codigos, correo_vendedor, horario, montos
 from app.api.catalogo import compatibilidades_que_aplican
 from app.db.conexion import ahora, auditar, filas, transaccion
+from app.reglas.pedidos import disponible_para
 from app.reglas.precio import cotizar, descuento_para
 
 MAX_ITEMS = 10
@@ -142,9 +143,9 @@ def _promociones(conn, cfg, s, items) -> list[dict]:
 def ver_cotizacion(conn, cfg, codigo: str) -> dict:
     s = _solicitud(conn, codigo)
     items = filas(conn.execute(
-        "SELECT i.sku, p.nombre AS producto, p.categoria, i.cantidad, COALESCE(sa.saldo, 0)::BIGINT AS existencias,"
+        "SELECT i.sku, p.nombre AS producto, p.categoria, i.cantidad, COALESCE(sa.disponible, 0)::BIGINT AS existencias,"
         " p.precio_cop AS precio_lista, i.precio_unitario, i.regla, (i.cantidad * i.precio_unitario)::BIGINT AS subtotal,"
-        " i.origen FROM solicitud_items i JOIN productos p ON p.sku = i.sku LEFT JOIN saldo_actual sa ON sa.sku = i.sku"
+        " i.origen FROM solicitud_items i JOIN productos p ON p.sku = i.sku LEFT JOIN disponible_actual sa ON sa.sku = i.sku"
         " WHERE i.solicitud_id = ? ORDER BY i.item_id", (s["id"],)).fetchall())
     promos = _promociones(conn, cfg, s, items)
     pct = [descuento_para(conn, s["segmento"], i["sku"]) for i in items] + [p["pct"] for p in promos]
@@ -168,8 +169,8 @@ def alternativas(conn, cfg, codigo: str, categoria: str | None, texto: str | Non
     compat = compatibilidades_que_aplican(conn, s["vehiculo_marca"], s["vehiculo_linea"], s["vehiculo_anio"])
     claros = {c["sku"] for c in compat if not c["requiere_asesor"]}
     candidatos = filas(conn.execute(
-        "SELECT p.sku, p.nombre AS producto, p.categoria, COALESCE(sa.saldo, 0)::BIGINT AS existencias FROM productos p"
-        " LEFT JOIN saldo_actual sa ON sa.sku = p.sku ORDER BY p.precio_cop").fetchall())
+        "SELECT p.sku, p.nombre AS producto, p.categoria, COALESCE(sa.disponible, 0)::BIGINT AS existencias FROM productos p"
+        " LEFT JOIN disponible_actual sa ON sa.sku = p.sku ORDER BY p.precio_cop").fetchall())
     q = (texto or "").strip().lower()
     elegidos = [c for c in candidatos if c["sku"] in claros and c["sku"] not in en_carrito and c["existencias"] > 0
                 and (not categoria or c["categoria"].lower() == categoria.strip().lower())
@@ -225,9 +226,9 @@ def modificar_carrito(conn, cfg, codigo: str, acciones: list[dict]) -> dict:
             if tipo not in ("agregar", "cambiar_cantidad") or nueva > 50:
                 rechazos.append(f"{sku}: acción no válida (máximo 50 unidades por producto).")
                 continue
-            saldo = conn.execute("SELECT COALESCE(SUM(cantidad), 0)::BIGINT FROM movimientos_stock WHERE sku = ?", (sku,)).fetchone()[0]
-            if saldo < nueva:
-                rechazos.append(f"{sku}: solo hay {saldo} unidades.")
+            libres = disponible_para(conn, sku, s["id"])
+            if libres < nueva:
+                rechazos.append(f"{sku}: solo hay {libres} unidades.")
                 continue
             cambios.append(f"{'Agregó' if sku not in cantidades else 'Cambió a'} {nueva} × {sku} ({producto['producto']})")
             cantidades[sku] = nueva

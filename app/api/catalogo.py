@@ -32,7 +32,7 @@ def compatibilidades_que_aplican(conn, marca: str | None, linea: str | None, ani
 def _productos(conn, skus: list[str] | None, q: str | None):
     sql = (
         "SELECT p.sku, p.nombre AS producto, p.categoria, p.precio_cop, p.marca AS marca_repuesto, p.garantia_meses,"
-        " COALESCE(s.saldo, 0) > 0 AS disponible FROM productos p LEFT JOIN saldo_actual s ON s.sku = p.sku WHERE 1 = 1"
+        " COALESCE(s.disponible, 0) > 0 AS disponible FROM productos p LEFT JOIN disponible_actual s ON s.sku = p.sku WHERE 1 = 1"
     )
     params: list = []
     if skus is not None:
