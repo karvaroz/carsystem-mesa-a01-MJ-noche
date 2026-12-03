@@ -45,10 +45,11 @@ class Salida(Estricto):
     codigo: str = Field(pattern=CODIGO)
     respuesta: str = Field(max_length=8000)
     # Agente sin herramientas (docs/make-agente.md): la API ejecuta la intención. Sin ella, solo se revisa el texto.
-    intencion: str | None = Field(None, max_length=200)
-    acciones: str | None = Field(None, max_length=4000)  # lista JSON escrita por la IA
-    resumen_conversacion: str | None = Field(None, max_length=4000)
-    objeciones: str | None = Field(None, max_length=4000)
+    # Sin límite propio: un texto largo de la IA no debe impedir la compra (el cuerpo ya tiene tope y el servicio recorta).
+    intencion: str | None = None  # vacía cuenta como enviada: anula una confirmación pendiente
+    acciones: str | None = None  # lista JSON escrita por la IA
+    resumen_conversacion: str | None = None
+    objeciones: str | None = None
 
 
 async def _cuerpo(request: Request, modelo):
@@ -109,7 +110,7 @@ _LISTA_ACCIONES = TypeAdapter(Annotated[list[Accion], Field(max_length=10)])
 def _acciones(texto: str | None) -> list[dict] | None:
     """Mismas reglas que /carrito. None si la IA escribió algo inválido: el cliente recibe una respuesta, no un error."""
     try:
-        return [a.model_dump() for a in _LISTA_ACCIONES.validate_json(texto or "[]")]
+        return [a.model_dump() for a in _LISTA_ACCIONES.validate_json(texto or "")]
     except ValidationError:
         return None
 
@@ -140,7 +141,7 @@ def confirmar(codigo: str, datos: Confirmacion | None = None, conn=Depends(obten
 async def salida(request: Request, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
     d = await _cuerpo(request, Salida)
     return _negocio(lambda: servicio.salida(
-        conn, cfg, d.mensaje_id, d.codigo, d.respuesta, (d.intencion or "").lower() or None, _acciones(d.acciones),
+        conn, cfg, d.mensaje_id, d.codigo, d.respuesta, d.intencion.lower() if d.intencion is not None else None, _acciones(d.acciones),
         d.resumen_conversacion, d.objeciones))
 
 

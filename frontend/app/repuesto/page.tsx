@@ -14,7 +14,7 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { api, ApiError, pesos, type Ficha } from "@/lib/api"
-import { agregar, limitar, MAX_ITEMS, MAX_UNIDADES, recordarCampana, useCesta } from "@/lib/cotizacion"
+import { agregar, limitar, MAX_ITEMS, MAX_UNIDADES, pasaDelTope, recordarCampana, useCesta } from "@/lib/cotizacion"
 
 const NO_EXISTE = "no_existe" as const
 
@@ -43,7 +43,7 @@ function Contenido() {
   const campana = params.get("c")
   useEffect(() => { if (campana) recordarCampana(campana) }, [campana])
 
-  // El vehículo y la campaña pasan de la ficha a la cotización. El catálogo solo recupera la campaña (c).
+  // El vehículo y la campaña pasan de la ficha a la cotización. El catálogo los recupera de la dirección para repetir la búsqueda.
   const conservar = new URLSearchParams()
   for (const k of ["marca", "linea", "anio", "c"]) if (params.get(k)) conservar.set(k, params.get(k)!)
   const hacia = (ruta: string) => ruta + (conservar.size ? "?" + conservar : "")
@@ -65,6 +65,8 @@ function Contenido() {
   const [cantidad, setCantidad] = useState("1")
   const cesta = useCesta()
   type Resultado = { tipo: "agregado" | "sumado" | "lleno"; total: number; tope: boolean; n: number }
+  // Lo último que el cliente tecleó: el campo se reescribe al salir de él, antes del clic, y el número original se perdería.
+  const [tecleada, setTecleada] = useState<number | null>(null)
   const [resultado, setResultado] = useState<Resultado | null>(null)
   const [elegida, setElegida] = useState("")
   const [avisoN, setAvisoN] = useState(0)
@@ -92,12 +94,13 @@ function Contenido() {
 
   const f = recurso.datos
   const n = limitar(Number(cantidad))
-  const ajustar = (delta: number) => { setCantidad(String(limitar(n + delta))); setResultado(null) }
+  const ajustar = (delta: number) => { setCantidad(String(limitar(n + delta))); setTecleada(null); setResultado(null) }
   const sumar = () => {
     const antes = cesta.find((i) => i.sku === f.sku)?.cantidad ?? 0
     const tipo = agregar({ sku: f.sku, producto: f.producto, precio_cop: f.precio_cop }, n)
     setCantidad(String(n))
-    setResultado({ tipo, n, total: limitar(antes + n), tope: antes + n > MAX_UNIDADES })
+    setResultado({ tipo, n, total: limitar(antes + n), tope: pasaDelTope(tecleada, antes, n) })
+    setTecleada(null)
     setAvisoN((k) => k + 1)
   }
   const fotos = f.fotos ?? []
@@ -150,7 +153,7 @@ function Contenido() {
             <div className="flex flex-wrap items-center gap-2">
               <Button type="button" variant="outline" className="size-11 text-lg" aria-label="Quitar una unidad" onClick={() => ajustar(-1)}>–</Button>
               <Input id="cantidad" type="number" inputMode="numeric" min={1} max={MAX_UNIDADES} value={cantidad} className="h-11 w-20 text-center"
-                onChange={(e) => { setCantidad(e.target.value); setResultado(null) }} onBlur={() => setCantidad(String(n))} />
+                onChange={(e) => { setCantidad(e.target.value); setTecleada(e.target.value === "" ? null : Number(e.target.value)); setResultado(null) }} onBlur={() => setCantidad(String(n))} />
               <Button type="button" variant="outline" className="size-11 text-lg" aria-label="Agregar una unidad" onClick={() => ajustar(1)}>+</Button>
               <Button type="button" variant="acento" className="h-11 px-4" onClick={sumar}>Agregar a la cotización</Button>
             </div>
