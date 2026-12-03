@@ -29,7 +29,7 @@ La coordinación comercial autoriza hoy los descuentos a talleres [H: 03-operaci
 | Cliente | Ficha: segmento, condición de pago, autorización de datos | sistema (al crear la solicitud) | `clientes.csv` [H] |
 | Solicitud | Pedido de precio de un cliente por un canal, con su reloj | cliente (crea) · asesor (avanza) | Nueva |
 | SolicitudItem | Cada referencia pedida o añadida (venta cruzada) | cliente / asesor | Nueva (RD-16) |
-| Pedido | La decisión de compra del cliente en la web sobre una cotización con precio: entrega, contacto, total aceptado y hasta cuándo se apartan las unidades ([pedido-web.md](pedido-web.md)) | cliente (crea, con su enlace) | v8 |
+| Pedido | La decisión de compra del cliente en la web sobre una cotización con precio: entrega, contacto, total aceptado y hasta cuándo se apartan las unidades ([pedido-web.md](pedido-web.md)) | cliente (crea, con su enlace) | v9 |
 | Cierre | Resultado final: ganada (con venta) o perdida (con motivo) | asesor | Nueva |
 | Recordatorio | Mensaje de seguimiento, con versión A/B y resultado | sistema | Nueva (T-19) |
 | Campaña | Código de campaña, inversión y métricas | gerencia | `campanas.csv` [H] |

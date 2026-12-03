@@ -27,7 +27,7 @@ Para las unidades: descontarlas al pedir exigiría devoluciones por cada pedido 
 - Un pedido falso aparta unidades hasta que vence la reserva o un asesor lo cancela.
 - Una venta de mostrador puede rechazarse porque las unidades están reservadas: el asesor debe cancelar antes el otro pedido.
 - Quien tenga el enlace puede ver y confirmar esa cotización.
-- Migración v8, solo agrega. Al volver a la versión anterior, la tabla queda sin uso.
+- Migración v9, solo agrega. Al volver a la versión anterior, la tabla queda sin uso.
 - Sin dependencias, infraestructura ni servicios nuevos. Make gasta un envío más al cliente y otro al personal por cada pedido.
 
 ## Historial

@@ -1,4 +1,4 @@
-"""Pedido web (docs/design/pedido-web.md): tabla y vista de v8, unidades apartadas y pedido con enlace firmado."""
+"""Pedido web (docs/design/pedido-web.md): tabla y vista de v9, unidades apartadas y pedido con enlace firmado."""
 import dataclasses
 import json
 import logging
@@ -17,7 +17,7 @@ from app.integraciones import make, seguimiento
 from app.main import crear_app
 from tests.conftest import entrar, solicitud
 
-V8 = Path(__file__).resolve().parents[1] / "db" / "migraciones" / "v8.sql"
+V9 = Path(__file__).resolve().parents[1] / "db" / "migraciones" / "v9.sql"
 
 
 def cotizar(cliente, cantidad=1, correo="taller@example.com", **cambios) -> dict:
@@ -155,10 +155,22 @@ def test_pedidos_no_tiene_trigger_de_auditoria(cfg):
     assert conn.execute("SELECT 1 FROM pg_trigger WHERE tgrelid = 'carsystem.pedidos'::regclass AND NOT tgisinternal").fetchone() is None
 
 
-def test_v8_se_puede_aplicar_dos_veces(cfg):
+def test_v9_se_aplica_sobre_una_base_en_v8(cfg):
+    from app.db.conexion import preparar_base, version_esquema
+    conn = conectar(cfg, cfg.database_url_admin)
+    conn.execute("DROP VIEW disponible_actual")
+    conn.execute("DROP TABLE pedidos")
+    conn.execute("UPDATE meta SET valor = '8' WHERE clave = 'version_esquema'")
+    assert preparar_base(conn) is False
+    assert version_esquema(conn) == 9
+    assert conn.execute("SELECT count(*) FROM pedidos").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM disponible_actual").fetchone()[0] > 0
+
+
+def test_v9_se_puede_aplicar_dos_veces(cfg):
     with psycopg.connect(cfg.database_url_admin, autocommit=True) as c:
-        c.execute(V8.read_text(encoding="utf-8"))
-        c.execute(V8.read_text(encoding="utf-8"))
+        c.execute(V9.read_text(encoding="utf-8"))
+        c.execute(V9.read_text(encoding="utf-8"))
 
 
 def test_telefono_obligatorio_hasta_que_se_borran_los_datos(cliente, cfg):

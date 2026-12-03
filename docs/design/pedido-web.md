@@ -1,7 +1,7 @@
 # Ficha de producto y pedido en la web
 
 **Estado:** Aprobado por el dueño en la conversación del 2026-12-02 (`DESIGN-FICHA-01`, `DESIGN-PEDIDO-WEB-01` y las propuestas PD-01 a PD-08); registro de aprobación APR-PEDIDO-WEB-01 (K088), firmado por el dueño en el [plan](../superpowers/plans/2026-12-02-ficha-y-pedido-web.md) · **Fecha:** 2026-12-02 · **Playbook:** K083
-**Dos entregas que se aprueban por separado:** `DESIGN-FICHA-01` (ficha de producto, sin cambios en la base) y `DESIGN-PEDIDO-WEB-01` (pedido en la web, con migración v8).
+**Dos entregas que se aprueban por separado:** `DESIGN-FICHA-01` (ficha de producto, sin cambios en la base) y `DESIGN-PEDIDO-WEB-01` (pedido en la web, con migración v9).
 **Decisión de arquitectura:** [ADR-009](../architecture/decisions/ADR-009-pedido-web.md)
 
 Es diseño, no código: describe lo que se **propone**. Lo que existe hoy está en los demás documentos de esta carpeta, que se actualizan al implementar.
@@ -91,7 +91,7 @@ stateDiagram-v2
 | Make caído | El pedido queda guardado y visible en la bandeja. La página no afirma que salió un correo |
 | `SECRET_KEY` cambia | Los enlaces anteriores dejan de servir (ya pasa con los de baja) |
 
-## 5. Datos (migración v8, solo agrega)
+## 5. Datos (migración v9, solo agrega)
 
 ### Tabla `pedidos`
 
@@ -140,9 +140,9 @@ El borrado corre en el ciclo de seguimiento. Ese ciclo hoy termina de inmediato 
 
 ### Despliegue y regreso
 
-1. Respaldo y migración v8 (la ejecuta el dueño). La versión anterior de la aplicación funciona con v8.
+1. Respaldo y migración v9 (la ejecuta el dueño). Antes debe estar aplicada la v8 (marketing, rama `feat/marketing-precios`, que se fusiona primero). La versión anterior de la aplicación funciona con v9.
 2. Rutas `respuesta` (botón) y `pedido` en Make.
-3. Aplicación con `VERSION = 8`.
+3. Aplicación con `VERSION = 9`.
 4. `terraform apply` con las páginas `/repuesto` y `/pedido` en `rutas.js`, **antes** de publicar la interfaz [H: comentario de `rutas.js`].
 5. Interfaz.
 
@@ -318,7 +318,7 @@ Ningún valor de «Propuesta» viene de las fuentes. El dueño aceptó las ocho 
 | Alcance | Autoriza a planear | Cambios que nombra |
 |---|---|---|
 | `DESIGN-FICHA-01` | La ficha de producto | 2 campos nuevos en `GET /api/catalogo/{sku}`; página `/repuesto` |
-| `DESIGN-PEDIDO-WEB-01` | El pedido en la web | Migración v8 (`pedidos`, `disponible_actual`); rutas de §6; reglas BR-11 a BR-17; página `/pedido`; 1 tipo nuevo de correo en Make; ADR-009 |
+| `DESIGN-PEDIDO-WEB-01` | El pedido en la web | Migración v9 (`pedidos`, `disponible_actual`); rutas de §6; reglas BR-11 a BR-17; página `/pedido`; 1 tipo nuevo de correo en Make; ADR-009 |
 
 ```yaml
 approval_id: APR-PEDIDO-WEB-01

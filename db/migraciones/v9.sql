@@ -1,4 +1,4 @@
--- v8 sobre v7: pedido web (TASK-PEDIDO-01) y vista de existencias disponibles (docs/design/pedido-web.md §5).
+-- v9 sobre v7 o v8 (v8 es de marketing y se aplica antes): pedido web (TASK-PEDIDO-01) y vista de existencias disponibles (docs/design/pedido-web.md §5).
 -- Solo agrega; nunca renombra ni borra nada. Idempotente: se puede aplicar varias veces.
 -- La ejecuta el dueño de las tablas (python -m app.db.cargar), no la API.
 -- pedidos guarda teléfono y dirección (Ley 1581): NO lleva el trigger fn_auditar, que copia la fila completa
@@ -50,5 +50,5 @@ LEFT JOIN (SELECT i.sku, SUM(i.cantidad) AS reservado
            GROUP BY i.sku) r ON r.sku = s.sku;
 GRANT SELECT ON disponible_actual TO carsystem_api;
 
-INSERT INTO meta (clave, valor) VALUES ('version_esquema', '8')
-  ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor WHERE meta.valor::int < 8;
+INSERT INTO meta (clave, valor) VALUES ('version_esquema', '9')
+  ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor WHERE meta.valor::int < 9;
