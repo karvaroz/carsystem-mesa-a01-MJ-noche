@@ -1,6 +1,6 @@
 # TASK-BUSCADOR-01: keep the form when the session expires during the customer search
 
-**Type:** BUGFIX · **Status:** VERIFIED locally by the independent reviewer (recorded here by the author); waiting for the owner's acceptance · **Addresses:** non-blocking note 2 of the [PQR review](2026-12-03-pqr.md#independent-review-k024-k025) · **Base:** `claude/pqr` at `394d132`; merge after it
+**Type:** BUGFIX · **Status:** DONE, accepted by Karina Vargas Rios on 2026-12-03 in the conversation, after local verification by the independent reviewer; not merged or deployed · **Addresses:** non-blocking note 2 of the [PQR review](2026-12-03-pqr.md#independent-review-k024-k025) · **Base:** `claude/pqr` at `394d132`; merge after it
 
 **Root cause.** `BuscadorCliente` passed every error to `useManejarError`, which answers a 401 with `router.push("/login/…")`. That unmounts the form, and `useAvisoSinGuardar` covers only link clicks and page unload.
 
