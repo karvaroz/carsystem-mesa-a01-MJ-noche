@@ -20,7 +20,7 @@ const ACCIONES: Record<string, string> = {
   cambiar_precio: "Cambió un precio", crear_regla: "Creó una regla de precio", editar_regla: "Editó una regla de precio",
   entrada_stock: "Registró una entrada de mercancía", conteo_stock: "Registró un conteo físico",
   editar_borrador: "Editó una respuesta", confirmar_precio: "Confirmó un precio", cierre_ganada: "Cerró una venta", cierre_perdida: "Cerró como perdida",
-  registrar_solicitud: "Registró una cotización", cambiar_cliente: "Corrigió un cliente", agregar_correo_cliente: "Agregó el correo de un cliente", crear_campana: "Creó una campaña", editar_campana: "Editó una campaña",
+  registrar_solicitud: "Registró una cotización", crear_cliente: "Creó un cliente", cambiar_cliente: "Corrigió un cliente", agregar_correo_cliente: "Agregó el correo de un cliente", crear_campana: "Creó una campaña", editar_campana: "Editó una campaña",
   crear_pregunta: "Agregó una pregunta de la IA", editar_pregunta: "Editó una pregunta de la IA",
   subir_foto: "Agregó una foto", eliminar_foto: "Eliminó una foto",
   correo_manual: "Escribió al cliente por su cuenta", baja_seguimiento: "Cliente se dio de baja",

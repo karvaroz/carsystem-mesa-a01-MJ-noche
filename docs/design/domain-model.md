@@ -26,7 +26,7 @@ La coordinación comercial autoriza hoy los descuentos a talleres [H: 03-operaci
 | Compatibilidad | SKU ↔ (marca, línea, año desde/hasta, motor, nota), normalizada a mano desde el texto libre | gerencia | Derivada de `productos.compatibilidad` [S: normalización manual] |
 | Existencia | Saldo por SKU: mínimo, tiempo de reposición, costo promedio | sistema (por movimientos) | `inventario.csv`, saldo inicial = `stock_fisico` [H + K-5] |
 | MovimientoStock | Entrada, salida por venta o ajuste; el saldo se calcula, no se edita | sistema / gerencia (ajuste) | Propuesta §4.5 [H] |
-| Cliente | Ficha: segmento, condición de pago, autorización de datos | sistema (al crear la solicitud) | `clientes.csv` [H] |
+| Cliente | Ficha: segmento, condición de pago, autorización de datos | sistema (al crear la solicitud), gerencia | `clientes.csv` [H] |
 | Solicitud | Pedido de precio de un cliente por un canal, con su reloj | cliente (crea) · asesor (avanza) | Nueva |
 | SolicitudItem | Cada referencia pedida o añadida (venta cruzada) | cliente / asesor | Nueva (RD-16) |
 | Cierre | Resultado final: ganada (con venta) o perdida (con motivo) | asesor | Nueva |

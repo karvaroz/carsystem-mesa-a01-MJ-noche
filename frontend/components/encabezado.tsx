@@ -24,6 +24,7 @@ const EQUIPO = [
 ]
 const GERENCIA = [
   { href: "/gerencia/", texto: "Resultados" },
+  { href: "/indicadores/", texto: "Indicadores" },
   { href: "/gerencia/precios/", texto: "Precios y reglas" },
   { href: "/gerencia/clientes/", texto: "Clientes" },
   { href: "/gerencia/rfm/", texto: "Cartera RFM" },
