@@ -1,5 +1,5 @@
 """Piezas del agente de WhatsApp sin base de datos: montos, códigos, horario y correo al vendedor."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from app.agente import codigos, correo_vendedor, horario, montos
 
@@ -67,24 +67,50 @@ def _utc(y, mo, d, h, mi):
     return datetime(y, mo, d, h, mi, tzinfo=timezone.utc)
 
 
+NADA = frozenset()
+DIC_8 = frozenset({date(2026, 12, 8)})
+
+
 def test_en_horario_llama_en_15_minutos():
     martes_10am = _utc(2026, 12, 1, 15, 0)  # 10:00 Bogotá
-    assert horario.en_horario(martes_10am)
-    assert horario.llamar_antes_de(martes_10am).strftime("%H:%M") == "10:15"
-    assert horario.texto_plazo(martes_10am) == "en los próximos 15 minutos"
+    assert horario.en_horario(martes_10am, NADA)
+    assert horario.llamar_antes_de(martes_10am, NADA).strftime("%H:%M") == "10:15"
+    assert horario.texto_plazo(martes_10am, NADA) == "en los próximos 15 minutos"
 
 
 def test_fuera_de_horario_va_a_la_siguiente_apertura():
     martes_9pm = _utc(2026, 12, 2, 2, 0)  # martes 21:00 Bogotá
-    assert not horario.en_horario(martes_9pm)
-    assert horario.llamar_antes_de(martes_9pm).strftime("%a %H:%M") == "Wed 07:30"
-    assert horario.texto_plazo(martes_9pm) == "mañana desde las 7:30 a. m."
+    assert not horario.en_horario(martes_9pm, NADA)
+    assert horario.llamar_antes_de(martes_9pm, NADA).strftime("%a %H:%M") == "Wed 07:30"
+    assert horario.texto_plazo(martes_9pm, NADA) == "mañana desde las 7:30 a. m."
 
 
 def test_sabado_tarde_pasa_al_lunes():
     sabado_2pm = _utc(2026, 12, 5, 19, 0)  # sábado 14:00 Bogotá (cierra 13:00)
-    assert horario.llamar_antes_de(sabado_2pm).strftime("%a %H:%M") == "Mon 07:30"
-    assert horario.texto_plazo(sabado_2pm) == "el lunes desde las 7:30 a. m."
+    assert horario.llamar_antes_de(sabado_2pm, NADA).strftime("%a %H:%M") == "Mon 07:30"
+    assert horario.texto_plazo(sabado_2pm, NADA) == "el lunes desde las 7:30 a. m."
+
+
+def test_un_festivo_es_como_un_domingo():  # CA-10
+    martes_festivo_10am = _utc(2026, 12, 8, 15, 0)
+    assert not horario.en_horario(martes_festivo_10am, DIC_8) and horario.en_horario(martes_festivo_10am, NADA)
+    assert horario.llamar_antes_de(martes_festivo_10am, DIC_8).isoformat() == "2026-12-09T07:30:00-05:00"
+    assert horario.texto_plazo(martes_festivo_10am, DIC_8) == "mañana desde las 7:30 a. m."
+
+
+def test_la_vispera_despues_de_cerrar_salta_el_festivo():
+    lunes_7pm = _utc(2026, 12, 8, 0, 0)
+    assert horario.texto_plazo(lunes_7pm, DIC_8) == "el miércoles desde las 7:30 a. m."
+
+
+def test_sabado_tarde_con_lunes_festivo_pasa_al_martes():
+    sabado_2pm = _utc(2026, 10, 10, 19, 0)
+    assert horario.texto_plazo(sabado_2pm, frozenset({date(2026, 10, 12)})) == "el martes desde las 7:30 a. m."
+
+
+def test_un_cierre_largo_dice_la_fecha():
+    cerrado = frozenset(date(2026, 12, d) for d in range(14, 20))  # lunes 14 a sábado 19
+    assert horario.texto_plazo(_utc(2026, 12, 14, 15, 0), cerrado) == "el lunes 21 de diciembre desde las 7:30 a. m."
 
 
 # ---------- Correo al vendedor ----------

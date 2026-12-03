@@ -2,6 +2,7 @@
 import dataclasses
 import json
 import time
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -594,11 +595,33 @@ def test_confirma_compra_asigna_vendedor_avisa_y_lleva_el_resumen_de_la_ia(api):
 def test_la_confirmacion_termina_en_un_solo_punto(api, monkeypatch, plazo, final):
     from app.agente import horario
 
-    monkeypatch.setattr(horario, "texto_plazo", lambda momento: plazo)
+    monkeypatch.setattr(horario, "texto_plazo", lambda momento, festivos: plazo)
     cot = cotizacion(api)
     mensaje(api, cot["codigo"])
     turno(api, cot["codigo"], "quiere_comprar")
     assert turno(api, cot["codigo"], "confirma_compra")["texto_final"] == f"¡Listo! *Ana Vendedora* te va a llamar {final}"
+
+
+def test_en_festivo_no_promete_llamar_hoy(api, cfg_agente):
+    from app.agente import correo_vendedor, horario
+
+    hoy = datetime.now(horario.BOGOTA).date()
+    conectar(cfg_agente, cfg_agente.database_url_admin).execute(
+        "INSERT INTO festivos (fecha, nombre) VALUES (?, 'Festivo de prueba') ON CONFLICT DO NOTHING", (hoy,))
+    cot = cotizacion(api)
+    assert mensaje(api, cot["codigo"])["contexto"]["en_horario"] is False
+    api.post(f"/api/agente/compra/{cot['codigo']}/preparar", headers=H)
+    c = api.post(f"/api/agente/compra/{cot['codigo']}/confirmar", headers=H, json={}).json()
+    llamar = datetime.fromisoformat(c["llamar_antes_de"])
+    assert c["ok"] and llamar.date() > hoy and "15 minutos" not in c["plazo"]
+    assert f"Llamar antes de las {correo_vendedor._hora(llamar)}" in salida(api, cot["codigo"], "Listo")["correo"]["html"]
+    # El agente sin herramientas confirma y avisa en una sola petición: la misma promesa.
+    otra = cotizacion(api, correo="otra@example.com")
+    mensaje(api, otra["codigo"])
+    turno(api, otra["codigo"], "quiere_comprar")
+    r = turno(api, otra["codigo"], "confirma_compra")
+    assert r["texto_final"] == f"¡Listo! *Beto Vendedor* te va a llamar {c['plazo']}"
+    assert f"Llamar antes de las {correo_vendedor._hora(llamar)}" in r["correo"]["html"]
 
 
 def test_confirma_compra_sin_resumen_previo_pide_confirmar_en_vez_de_comprar(api):

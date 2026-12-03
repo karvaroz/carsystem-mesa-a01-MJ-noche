@@ -1,5 +1,5 @@
 """Líneas base verificadas contra los CSV (T-14) y cálculo de indicadores."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -91,7 +91,28 @@ def test_horas_habiles():
     # Viernes 18:00 Bogotá (23:00 UTC) → lunes 8:00 Bogotá (13:00 UTC): sábado 5,5 h + lunes 0,5 h
     a = datetime(2026, 12, 4, 23, 0, tzinfo=timezone.utc)
     b = datetime(2026, 12, 7, 13, 0, tzinfo=timezone.utc)
-    assert horas_habiles(a, b) == 6.0
+    assert horas_habiles(a, b, frozenset()) == 6.0
+
+
+def test_horas_habiles_descuenta_festivos():
+    a = datetime(2026, 12, 4, 23, 0, tzinfo=timezone.utc)
+    b = datetime(2026, 12, 7, 13, 0, tzinfo=timezone.utc)
+    assert horas_habiles(a, b, frozenset({date(2026, 12, 5)})) == 0.5
+    assert horas_habiles(a, b, frozenset()) == 6.0
+
+
+def test_el_indicador_usa_los_festivos_de_la_base(cliente, cfg, monkeypatch):
+    from app.api import kpi
+    for _ in range(2):
+        assert cliente.post("/api/solicitudes", json=solicitud()).status_code == 201
+    conn = conectar(cfg, cfg.database_url_admin)
+    conn.execute("INSERT INTO festivos (fecha, nombre) VALUES ('2031-01-01', 'Año Nuevo')")
+    tabla = {date.fromisoformat(f["fecha"]) for f in conn.execute("SELECT fecha FROM festivos").fetchall()}
+    recibidos = []
+    monkeypatch.setattr(kpi, "horas_habiles", lambda inicio, fin, festivos: recibidos.append(festivos) or 2.5)
+    assert _ind(cliente, "KPI-01")["horas_habiles"] == 2.5
+    assert recibidos == [tabla, tabla] and date(2031, 1, 1) in tabla
+    assert recibidos[0] is recibidos[1]  # se leen una vez
 
 
 def test_kpi_token(cfg, enviados):

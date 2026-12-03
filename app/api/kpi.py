@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from app.agente.horario import BOGOTA, Festivos, festivos_de, turno
 from app.auth.seguridad import requiere_rol
 from app.db.conexion import filas
 from app.deps import obtener_cfg, obtener_conn
@@ -18,9 +19,6 @@ from app.reglas import campanas
 
 router = APIRouter(prefix="/api/kpi", tags=["indicadores"])
 gerencia = requiere_rol("gerencia")
-BOGOTA = timezone(timedelta(hours=-5))
-# Horario de atención (PDF del expediente): lun–vie 7:30–18:00, sáb 7:30–13:00, domingo cerrado.
-HORARIO = {0: (7.5, 18), 1: (7.5, 18), 2: (7.5, 18), 3: (7.5, 18), 4: (7.5, 18), 5: (7.5, 13)}
 
 CAMPOS_PUBLICOS = ("id", "nombre", "linea_base", "valor_actual", "meta", "sentido", "n")
 CAMPANA_PUBLICA = ("campana_id", "nombre", "tipo", "inversion_cop", "embudo", "valor_ventas_cop", "roas", "costo_por_venta_cop",
@@ -34,16 +32,17 @@ def _dt(iso: str) -> datetime:
     return datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
-def horas_habiles(inicio: datetime, fin: datetime) -> float:
-    """Horas dentro del horario de atención entre dos instantes (festivos no se descuentan)."""
+def horas_habiles(inicio: datetime, fin: datetime, festivos: Festivos) -> float:
+    """Horas dentro del horario de atención entre dos instantes; un festivo cuenta como un domingo."""
     if fin <= inicio:
         return 0.0
     a, b = inicio.astimezone(BOGOTA), fin.astimezone(BOGOTA)
     total = 0.0
     dia = a.replace(hour=0, minute=0, second=0, microsecond=0)
     while dia <= b:
-        if dia.weekday() in HORARIO:
-            h0, h1 = HORARIO[dia.weekday()]
+        horas = turno(dia.date(), festivos)
+        if horas:
+            h0, h1 = horas
             apertura = dia + timedelta(hours=h0)
             cierre = dia + timedelta(hours=h1)
             ini, fi = max(a, apertura), min(b, cierre)
@@ -82,7 +81,8 @@ def calcular(conn, cfg) -> dict:
         " FROM solicitudes s JOIN clientes c ON c.cliente_id = s.cliente_id").fetchall())
     con_precio = [s for s in sols if s["price_sent_at"]]
     corridas = [(_dt(s["price_sent_at"]) - _dt(s["first_message_at"])).total_seconds() / 3600 for s in con_precio]
-    habiles = [horas_habiles(_dt(s["first_message_at"]), _dt(s["price_sent_at"])) for s in con_precio]
+    festivos = festivos_de(conn)
+    habiles = [horas_habiles(_dt(s["first_message_at"]), _dt(s["price_sent_at"]), festivos) for s in con_precio]
     cerradas = [s for s in sols if s["estado"] in ("ganada", "perdida")]
     ganadas = [s for s in cerradas if s["estado"] == "ganada"]
 
