@@ -4,7 +4,7 @@ import json
 import pytest
 
 from app.db.cargar import ESPERADO, conteo_correcto
-from app.api.productos import Vehiculo, texto_compatibilidad
+from app.api.productos import ProductoCambio, Vehiculo, texto_compatibilidad
 from app.db.conexion import conectar, preparar_base, version_esquema
 from app.limite_cuerpo import MAX_CUERPO
 from tests.conftest import entrar, solicitud
@@ -282,15 +282,23 @@ def test_los_espacios_de_los_extremos_se_recortan_primero(cliente, cfg):
     assert conectar(cfg).execute("SELECT nombre FROM productos WHERE sku = 'FR-103'").fetchone()[0] == "Líquido de frenos"
 
 
-@pytest.mark.parametrize("nombre", ["Filtro $ 50.000", "Filtro 128000", "Filtro 59 mil", "Filtro 1,2 millones", "Filtro 5.000 COP"])
+@pytest.mark.parametrize("nombre", ["Filtro $ 50.000", "Filtro 128000", "Filtro 59 mil", "Filtro 1,2 millones", "Filtro 5.000 COP",
+                                    "Refrigerante 50 %", "Refrigerante 2,5%"])
 def test_nombre_con_monto(cliente, nombre):
     r = crear(cliente, nombre=nombre)
     assert r.status_code == 422
-    assert r.json()["error"]["campos"]["nombre"] == "No escriba precios ni cifras grandes en el nombre."
+    assert r.json()["error"]["campos"]["nombre"] == "No escriba precios, porcentajes ni cifras grandes en el nombre."
 
 
 def test_nombre_con_medidas_es_valido(cliente):
     assert crear(cliente, nombre="Batería 12 V 1000 A").status_code == 201
+
+
+def test_los_nombres_actuales_siguen_siendo_validos(cliente):
+    nombres = [p["producto"] for p in cliente.get("/api/catalogo").json()]
+    assert len(nombres) == 12
+    for nombre in nombres:
+        assert ProductoCambio(**cambio(nombre=nombre)).nombre == nombre
 
 
 @pytest.mark.parametrize("linea", ["100%", "C_rolla", "Co\\rolla"])

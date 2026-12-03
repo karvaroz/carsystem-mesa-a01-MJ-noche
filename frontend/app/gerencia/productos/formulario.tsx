@@ -292,7 +292,7 @@ export function Formulario({ sku: skuInicial, productos, cerrar, alCambiar }: {
                     <NativeSelectOption value="">Elija una categoría</NativeSelectOption>
                     {CATEGORIAS.map((c) => <NativeSelectOption key={c} value={c}>{c}</NativeSelectOption>)}
                   </NativeSelect></div>
-                {entrada("nombre", { maxLength: 80, className: "sm:col-span-2", ayuda: "Sin precios ni cifras grandes: páselas a la especificación." })}
+                {entrada("nombre", { maxLength: 80, className: "sm:col-span-2", ayuda: "Sin precios, porcentajes ni cifras grandes: páselos a la especificación." })}
                 {entrada("marca", { maxLength: 40 })}
                 {entrada("referencia_fabricante", { maxLength: 40 })}
                 {entrada("especificacion", { maxLength: 200, required: false, className: "sm:col-span-2" })}

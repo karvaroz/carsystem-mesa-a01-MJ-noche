@@ -94,9 +94,10 @@ class ProductoCambio(Estricto):
     @classmethod
     def _sin_montos(cls, v: str) -> str:
         """El nombre se copia al texto oficial de WhatsApp y a la instrucción de la IA: una cifra de dinero ahí se
-        confundiría con un precio. Usa el mismo detector que revisa las respuestas del agente."""
-        if any(m.tipo == "dinero" for m in extraer(v)):
-            raise ValueError("No escriba precios ni cifras grandes en el nombre.")
+        confundiría con un precio, y la revisión del agente reemplaza toda respuesta que repita un porcentaje no oficial.
+        Usa ese mismo detector."""
+        if extraer(v):
+            raise ValueError("No escriba precios, porcentajes ni cifras grandes en el nombre.")
         return v
 
     @field_validator("vehiculos")
