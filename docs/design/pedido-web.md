@@ -1,7 +1,7 @@
 # Ficha de producto y pedido en la web
 
 **Estado:** Implementado en el código, **sin desplegar**: falta publicarlo con la [guía](../despliegue.md#publicar-el-pedido-web). Aprobado por el dueño en la conversación del 2026-12-02 (`DESIGN-FICHA-01`, `DESIGN-PEDIDO-WEB-01` y las propuestas PD-01 a PD-08); registro de aprobación APR-PEDIDO-WEB-01 (K088), firmado por el dueño en el [plan](../superpowers/plans/2026-12-02-ficha-y-pedido-web.md) · **Fecha:** 2026-12-02 · **Playbook:** K083
-**Dos entregas que se aprueban por separado:** `DESIGN-FICHA-01` (ficha de producto, sin cambios en la base) y `DESIGN-PEDIDO-WEB-01` (pedido en la web, con migración v10; se aprobó como v9 y cambió de número porque *Productos* tomó la 9).
+**Dos entregas que se aprueban por separado:** `DESIGN-FICHA-01` (ficha de producto, sin cambios en la base) y `DESIGN-PEDIDO-WEB-01` (pedido en la web, con migración v11; se aprobó como v9 y cambió de número porque *Productos* tomó la 9 y *PQR*, la 10).
 **Decisión de arquitectura:** [ADR-009](../architecture/decisions/ADR-009-pedido-web.md)
 
 El texto conserva el tiempo de la propuesta («hoy» es antes de implementarla). El contrato, los datos y las pantallas vigentes están en los demás documentos de esta carpeta.
@@ -109,7 +109,7 @@ Si se descontara lo que apartan todos, A y B se bloquearían entre sí aunque al
 | Make caído | El pedido queda guardado y visible en la bandeja. La página no afirma que salió un correo |
 | `SECRET_KEY` cambia | Los enlaces anteriores dejan de servir (ya pasa con los de baja) |
 
-## 5. Datos (migración v10, solo agrega)
+## 5. Datos (migración v11, solo agrega)
 
 ### Tabla `pedidos`
 
@@ -163,6 +163,7 @@ El borrado corre en el ciclo de seguimiento (`seguimiento.ciclo`, que el bucle r
 
 **Lo que este borrado no cubre:**
 - **Archivos de `scripts/respaldo.py`.** Cada respaldo queda en `respaldos/`, en el equipo de quien lo ejecuta, con teléfono, dirección y notas en texto legible. Nada los borra: conservan los datos hasta que una persona elimine el archivo. **Quién lo hace y en qué plazo lo decide el dueño** [PD-08]. Restaurar uno trae los datos de vuelta, y el ciclo los borra otra vez si ya pasaron los 30 días.
+- **Textos libres.** Si alguien escribe el teléfono, la dirección o las notas en una PQR (`pqr.descripcion` o `pqr.respuesta`), quedan ahí: la API no puede borrar una PQR (SR-28) y ningún plazo la cubre. Una PQR enlazada a la venta no lee `pedidos` ni impide este borrado (`test_una_pqr_no_muestra_los_datos_de_entrega_ni_impide_borrarlos`).
 - **Sin servidor no hay borrado.** Corre dentro de la aplicación: si no hay ningún servidor encendido, o si se vuelve a la versión anterior (que no conoce `pedidos`), no se borra nada. Al encender de nuevo esta versión, la primera pasada borra lo vencido.
 
 ### Despliegue y regreso
@@ -379,7 +380,7 @@ Ningún valor de «Propuesta» viene de las fuentes. El dueño aceptó las ocho 
 | Alcance | Autoriza a planear | Cambios que nombra |
 |---|---|---|
 | `DESIGN-FICHA-01` | La ficha de producto | 2 campos nuevos en `GET /api/catalogo/{sku}`; página `/repuesto` |
-| `DESIGN-PEDIDO-WEB-01` | El pedido en la web | Migración v10, aprobada como v9 (`pedidos`, `disponible_actual`); rutas de §6; reglas BR-11 a BR-17; página `/pedido`; 1 tipo nuevo de correo en Make; ADR-009 |
+| `DESIGN-PEDIDO-WEB-01` | El pedido en la web | Migración v11, aprobada como v9 (`pedidos`, `disponible_actual`); rutas de §6; reglas BR-11 a BR-17; página `/pedido`; 1 tipo nuevo de correo en Make; ADR-009 |
 
 ```yaml
 approval_id: APR-PEDIDO-WEB-01

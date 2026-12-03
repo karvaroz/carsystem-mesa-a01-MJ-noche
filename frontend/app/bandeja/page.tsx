@@ -214,7 +214,7 @@ export default function Bandeja() {
 
   return (
     <Pagina titulo="Bandeja del asesor" descripcion="Atienda primero lo urgente y lo más antiguo. El precio lo calcula el sistema; usted lo revisa antes de enviarlo."
-      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_bandeja" automatica={"datos" in r && !!r.datos} /><Link href="/cotizar/" className={buttonVariants({ variant: "acento" })}>Registrar pedido</Link><Button variant="outline" onClick={r.recargar}>Actualizar</Button></>}>
+      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_bandeja" automatica={"datos" in r && !!r.datos} /><Link href="/cotizar/" className={buttonVariants({ variant: "acento" })}>Registrar pedido</Link><Link href="/pqr/" className={buttonVariants({ variant: "outline", className: "md:hidden" })}>PQR</Link><Button variant="outline" onClick={r.recargar}>Actualizar</Button></>}>
       {r.estado === "sin_permiso" ? <SinPermiso /> : (
         <>
           <Kpis etiqueta="Resumen de la bandeja" id="kpis-bandeja">

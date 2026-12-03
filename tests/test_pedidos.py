@@ -1,4 +1,4 @@
-"""Pedido web (docs/design/pedido-web.md): tabla y vista de v10, unidades apartadas y pedido con enlace firmado."""
+"""Pedido web (docs/design/pedido-web.md): tabla y vista de v11, unidades apartadas y pedido con enlace firmado."""
 import dataclasses
 import json
 import logging
@@ -20,7 +20,7 @@ from tests.conftest import entrar, solicitud
 from tests.test_multiproceso import clave_limite, crear_recordatorio_vencido
 
 ENVIAR = make.enviar  # el real: la prueba que usa el cliente lo reemplaza con `enviados`
-V10 = Path(__file__).resolve().parents[1] / "db" / "migraciones" / "v10.sql"
+V11 = Path(__file__).resolve().parents[1] / "db" / "migraciones" / "v11.sql"
 CON_2_PCT = 125_400  # FR-101 ($128.000) con el tramo de volumen del 2 %, desde 8 unidades ($1.024.000)
 
 
@@ -160,22 +160,22 @@ def test_pedidos_no_tiene_trigger_de_auditoria(cfg):
     assert conn.execute("SELECT 1 FROM pg_trigger WHERE tgrelid = 'carsystem.pedidos'::regclass AND NOT tgisinternal").fetchone() is None
 
 
-def test_v10_se_aplica_sobre_una_base_en_v9(cfg):
+def test_v11_se_aplica_sobre_una_base_en_v10(cfg):
     from app.db.conexion import preparar_base, version_esquema
     conn = conectar(cfg, cfg.database_url_admin)
     conn.execute("DROP VIEW disponible_actual")
     conn.execute("DROP TABLE pedidos")
-    conn.execute("UPDATE meta SET valor = '9' WHERE clave = 'version_esquema'")
+    conn.execute("UPDATE meta SET valor = '10' WHERE clave = 'version_esquema'")
     assert preparar_base(conn) is False
-    assert version_esquema(conn) == 10
+    assert version_esquema(conn) == 11
     assert conn.execute("SELECT count(*) FROM pedidos").fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM disponible_actual").fetchone()[0] > 0
 
 
-def test_v10_se_puede_aplicar_dos_veces(cfg):
+def test_v11_se_puede_aplicar_dos_veces(cfg):
     with psycopg.connect(cfg.database_url_admin, autocommit=True) as c:
-        c.execute(V10.read_text(encoding="utf-8"))
-        c.execute(V10.read_text(encoding="utf-8"))
+        c.execute(V11.read_text(encoding="utf-8"))
+        c.execute(V11.read_text(encoding="utf-8"))
 
 
 def test_telefono_obligatorio_hasta_que_se_borran_los_datos(cliente, cfg):
@@ -1392,6 +1392,54 @@ def test_un_conteo_bajo_no_deja_entregar_lo_confirmado_por_otro(cliente, cfg):
     conectar(cfg).execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, nota) VALUES ('FR-101', 'garantia', -3, 'prueba')")
     h = entrar(cliente, "asesor1")
     assert [marca(ganar(cliente, h, x, DE_SOBRA)) for x in (a, b)] == [None, None]  # 9 − 5 del otro < 5
+
+
+# ---------- Una PQR sobre una venta que fue un pedido web ----------
+
+def test_una_pqr_no_muestra_los_datos_de_entrega_ni_impide_borrarlos(cliente, cfg):
+    from app.reglas import pedidos
+
+    cargada = conectar(cfg).execute("SELECT MAX(auditoria_id) FROM auditoria").fetchone()[0]  # la carga inicial nombra municipios
+    sid = pedido_cerrado(cliente, cfg, edad="31 days")
+    cid = conectar(cfg).execute("SELECT cliente_id FROM solicitudes WHERE solicitud_id = ?", (sid,)).fetchone()[0]
+    h = entrar(cliente, "asesor1")
+    opciones = cliente.get("/api/pqr/opciones", params={"cliente_id": cid})
+    assert [v["id"] for v in opciones.json()["ventas"]] == [sid]
+    alta = cliente.post("/api/pqr", headers=h, json={"cliente_id": cid, "solicitud_id": sid, "sku": "FR-101", "tipo": "Garantía",
+                                                   "canal": "Web", "descripcion": "La pieza llegó rota", "acepta_ley_1581": True})
+    assert alta.status_code == 201, alta.text
+    ruta = f"/api/pqr/{alta.json()['id']}"
+    lista = cliente.get("/api/pqr")
+    assert alta.json()["codigo"] in lista.text
+    cierre = cliente.post(f"{ruta}/cerrar", headers=h, json={"respuesta": "Se cambió la pieza"})
+    assert cierre.status_code == 200
+    auditoria = str([dict(f) for f in conectar(cfg).execute("SELECT * FROM auditoria WHERE auditoria_id > ?", (cargada,)).fetchall()])
+    assert "crear_pqr" in auditoria and "cierre_ganada" in auditoria
+    datos = ("3001112233", "Calle 10", "Portería", "Bello")
+    antes = fila_pedido(cfg, sid)
+    assert [antes[c] for c in DATOS] == ["3001112233", "Bello", "Calle 10 # 20-30", "Portería"]  # sí estaban guardados
+    for salida in (opciones.text, alta.text, lista.text, cierre.text, cliente.get("/api/pqr", params={"estado": "cerradas"}).text, auditoria):
+        assert not [d for d in datos if d in salida]
+    for buscado in datos:  # la búsqueda tampoco los encuentra
+        assert cliente.get("/api/pqr", params={"q": buscado}).json() == []
+    assert pedidos.borrar_datos_vencidos(conectar(cfg)) == 1
+    assert [fila_pedido(cfg, sid)[c] for c in DATOS] == [None] * 4
+    f = next(x for x in cliente.get("/api/pqr").json() if x["codigo"] == alta.json()["codigo"])
+    assert (f["solicitud_id"], f["estado"], f["descripcion"]) == (sid, "Cerrada", "La pieza llegó rota")
+
+
+def test_una_pqr_no_se_enlaza_a_un_pedido_web_sin_entregar(cliente, cfg):
+    cot = cotizar(cliente)
+    assert pedir(cliente, cot).status_code == 201
+    cid = conectar(cfg).execute("SELECT cliente_id FROM solicitudes WHERE solicitud_id = ?", (cot["id"],)).fetchone()[0]
+    h = entrar(cliente, "asesor1")
+    antes = cliente.get("/api/bandeja").json()
+    assert cliente.get("/api/pqr/opciones", params={"cliente_id": cid}).json()["ventas"] == []
+    alta = {"cliente_id": cid, "tipo": "Petición", "canal": "Web", "descripcion": "Pregunta por su pedido", "acepta_ley_1581": True}
+    r = cliente.post("/api/pqr", headers=h, json=alta | {"solicitud_id": cot["id"]})
+    assert r.status_code == 422 and mensaje_error(r) == "Esa venta no es de este cliente."
+    assert cliente.post("/api/pqr", headers=h, json=alta).status_code == 201  # sin enlazarla sí se registra
+    assert cliente.get("/api/bandeja").json() == antes and fila_pedido(cfg, cot["id"])["telefono"] == "3001112233"
 
 
 # ---------- Gerencia edita un producto que está en pedidos abiertos (página Productos) ----------

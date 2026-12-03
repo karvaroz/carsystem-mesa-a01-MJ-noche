@@ -24,10 +24,10 @@ Los productos solo entran con la carga inicial. La API puede insertar en `produc
 | Marcar vehículos como inactivos en lugar de borrarlos | Agrega una columna y un filtro a cada consulta; la auditoría ya conserva la fila borrada |
 
 ## Consecuencias
-- La aplicación exige la versión 9 de la base o una mayor (hoy la 10, del pedido web): se migra antes de desplegar.
+- La aplicación exigía la versión 9 de la base (hoy la 11, por PQR y el pedido web): se migra antes de desplegar.
 - El catálogo deja de tener un número fijo de productos. `app.db.cargar` trata 12 como mínimo en `productos`, `existencias` y `clientes`, y por eso ya no termina con `ERR clientes`.
 - Un producto creado por error no se puede ocultar ni borrar desde la aplicación.
-- El pedido web también traía una migración v9: se fusionó después y tomó la v10 (ver «Publicar el pedido web» en la guía de despliegue).
+- **Resuelto (2026-12-03):** esta se fusionó como v9, PQR es la v10 y el pedido web, que también traía una v9, es la v11 (ver «Publicar el pedido web»).
 - Dos personas que editan el mismo producto a la vez: gana el último guardado. Un producto con el precio exactamente en el mínimo puede cotizarse hasta 100 pesos sobre su precio de lista, porque el piso de la cotización se redondea hacia arriba a la centena.
 - Sin servicios, dependencias ni costos nuevos.
 
