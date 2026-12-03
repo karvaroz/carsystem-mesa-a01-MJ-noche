@@ -26,9 +26,9 @@ def _nulo_si_vacio(v: str | None) -> str | None:
 
 
 def _sin_control(v: str | None) -> str | None:
-    """Rechaza saltos de línea y caracteres invisibles o de dirección (categorías Cc y Cf de Unicode): el texto se copia
+    """Rechaza saltos de línea y caracteres invisibles o de dirección (categorías Cc, Cf, Zl y Zp de Unicode): el texto se copia
     a mensajes y a la auditoría. Los espacios de los extremos ya se recortaron."""
-    if v and any(unicodedata.category(c) in ("Cc", "Cf") for c in v):
+    if v and any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in v):
         raise ValueError("No use saltos de línea ni caracteres de control.")
     return v
 
@@ -129,7 +129,8 @@ def texto_compatibilidad(vehiculos: list[Vehiculo]) -> str:
 
 def _normalizar(conn, vehiculos: list[Vehiculo], sku: str) -> list[Vehiculo]:
     """Usa la escritura que ya existe de la marca y de la línea («mazda» no crea una segunda Mazda en el buscador).
-    Primero cuentan las filas de la base y luego las anteriores de la misma solicitud.
+    Primero cuentan las filas de la base de otros SKU y luego las anteriores de la misma solicitud. Las filas de este SKU
+    no cuentan: una edición las reemplaza, y así también permite corregir las mayúsculas.
 
     Una marca sin línea solo se acepta si esa marca ya tiene alguna línea, en la base o en la misma solicitud: el
     selector público solo muestra marcas con línea. Las filas guardadas de este SKU no cuentan para eso, porque una
@@ -137,14 +138,13 @@ def _normalizar(conn, vehiculos: list[Vehiculo], sku: str) -> list[Vehiculo]:
     marcas: dict[str, str] = {}
     lineas: dict[tuple[str, str], str] = {}
     con_linea: set[str] = set()
-    for f in conn.execute("SELECT marca_vehiculo, linea, sku FROM compatibilidades WHERE marca_vehiculo IS NOT NULL"
-                          " ORDER BY compatibilidad_id").fetchall():
+    for f in conn.execute("SELECT marca_vehiculo, linea FROM compatibilidades WHERE marca_vehiculo IS NOT NULL AND sku <> ?"
+                          " ORDER BY compatibilidad_id", (sku,)).fetchall():
         m = f["marca_vehiculo"].lower()
         marcas.setdefault(m, f["marca_vehiculo"])
         if f["linea"]:
             lineas.setdefault((m, f["linea"].lower()), f["linea"])
-            if f["sku"] != sku:
-                con_linea.add(m)
+            con_linea.add(m)
     con_linea |= {v.marca.lower() for v in vehiculos if v.marca and v.linea}
     resultado = []
     for v in vehiculos:
@@ -238,6 +238,17 @@ _CAMPOS_EXISTENCIAS = ("ubicacion", "stock_minimo", "tiempo_reposicion_dias", "c
 _VEHICULO = ("marca", "linea", "anio_desde", "anio_hasta", "motor", "nota")
 
 
+def _describir(v) -> str:
+    """«Mazda 3 (2014–2019) · motor 1.8 · nota Solo sedán»: marca, línea y años primero, luego motor y nota."""
+    d = v if isinstance(v, dict) else {c: getattr(v, c) for c in _VEHICULO}
+    texto = texto_compatibilidad([Vehiculo.model_construct(**d)])
+    if d["motor"]:
+        texto += f" · motor {d['motor']}"
+    if d["nota"]:
+        texto += f" · nota {d['nota']}"
+    return texto
+
+
 @router.put("/productos/{sku}")
 def editar_producto(sku: str, datos: ProductoCambio, conn=Depends(obtener_conn), u=Depends(gerencia)):
     """Guarda solo lo que cambió y deja una sola entrada de auditoría (cambiar_producto); sin cambios no escribe nada.
@@ -248,7 +259,7 @@ def editar_producto(sku: str, datos: ProductoCambio, conn=Depends(obtener_conn),
             "SELECT p.nombre, p.categoria, p.marca, p.referencia_fabricante, p.especificacion, p.garantia_meses,"
             " p.proveedor_id, pr.nombre AS proveedor, p.precio_cop, p.compatibilidad_texto, e.ubicacion, e.stock_minimo,"
             " e.tiempo_reposicion_dias, e.costo_promedio_cop FROM productos p JOIN existencias e ON e.sku = p.sku"
-            " JOIN proveedores pr ON pr.proveedor_id = p.proveedor_id WHERE p.sku = ?", (sku,)).fetchone()
+            " JOIN proveedores pr ON pr.proveedor_id = p.proveedor_id WHERE p.sku = ? FOR UPDATE OF p", (sku,)).fetchone()
         if actual is None:
             raise HTTPException(404, "Referencia no encontrada.")
         antes, despues = {}, {}
@@ -276,13 +287,19 @@ def editar_producto(sku: str, datos: ProductoCambio, conn=Depends(obtener_conn),
                 nuevos.append(v)
         if sobran or nuevos:
             texto = texto_compatibilidad(finales)
-            if texto != actual["compatibilidad_texto"]:
+            # Una corrección de motor o nota no cambia el texto: se compara con el que daban las filas guardadas, no con
+            # el guardado (los datos del expediente se escribieron a mano).
+            if texto != texto_compatibilidad([Vehiculo.model_construct(**{c: g[c] for c in _VEHICULO}) for g in guardados]):
                 cambios_p["compatibilidad_texto"] = texto
             for g in sobran:
                 conn.execute("DELETE FROM compatibilidades WHERE compatibilidad_id = ?", (g["compatibilidad_id"],))
             _insertar_vehiculos(conn, sku, nuevos)
-            antes["vehiculos"] = [{c: g[c] for c in _VEHICULO} for g in sobran]
-            despues["vehiculos"] = [{c: getattr(v, c) for c in _VEHICULO} for v in nuevos]
+            # Solo en «despues» y como texto: la página de auditoría muestra cada valor como cadena y omite la clave
+            # cuando el anterior y el nuevo se ven igual.
+            if sobran:
+                despues["vehiculos_quitados"] = "; ".join(_describir(g) for g in sobran)
+            if nuevos:
+                despues["vehiculos_agregados"] = "; ".join(_describir(v) for v in nuevos)
 
         for tabla, cambios in (("productos", cambios_p), ("existencias", cambios_e)):
             if cambios:

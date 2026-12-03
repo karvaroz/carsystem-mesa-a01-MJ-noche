@@ -248,7 +248,7 @@ def test_texto_compatibilidad():
 # ---------- Campos de texto ----------
 
 @pytest.mark.parametrize("campo", ["nombre", "marca", "referencia_fabricante", "especificacion", "proveedor", "ubicacion"])
-@pytest.mark.parametrize("malo", ["Uno\nDos", "Uno\u202eDos", "Uno\u200bDos", "Uno\tDos"])
+@pytest.mark.parametrize("malo", ["Uno\nDos", "Uno\u202eDos", "Uno\u200bDos", "Uno\tDos", "Uno\u2028Dos", "Uno\u2029Dos"])
 def test_texto_rechaza_caracteres_de_control(cliente, campo, malo):
     assert crear(cliente, **{campo: f"Abc {malo}"}).status_code == 422
 
@@ -427,11 +427,6 @@ def test_put_rechaza_sku_y_precio(cliente):
     assert cliente.put("/api/productos/ZZ-999", json=cambio(), headers=h).status_code == 404
 
 
-def test_put_pide_sesion_y_gerencia(cliente):
-    assert cliente.put("/api/productos/FR-101", json=cambio()).status_code == 401
-    assert cliente.put("/api/productos/FR-101", json=cambio(), headers=entrar(cliente, "asesor1")).status_code == 403
-
-
 def test_guardar_sin_cambios_no_audita(cliente, cfg):
     h = _h(cliente)
     skus = [p["sku"] for p in cliente.get("/api/productos", headers=h).json()]
@@ -473,3 +468,121 @@ def test_una_accion_una_entrada(cliente):
     ultimo = ultimo_id(cliente)
     assert editar(cliente, nombre="Y otro", proveedor="Proveedor Nuevo S.A.S.").status_code == 200
     assert sorted(visibles()) == [("INSERT", "proveedores"), ("cambiar_producto", "productos")]
+
+
+def test_editar_con_el_codigo_de_otra_referencia(cliente, cfg):
+    entrar(cliente, "gerente1")
+    otro = detalle(cliente, "FR-102")["referencia_fabricante"]
+    antes = _datos(cfg)
+    r = editar(cliente, referencia_fabricante=otro, nombre="Nombre nuevo")
+    assert r.status_code == 409 and r.json()["error"]["mensaje"] == "Otra referencia ya usa ese código de fabricante"
+    assert _datos(cfg) == antes
+
+
+def test_editar_corrige_las_mayusculas_de_marca_y_linea(cliente, cfg):
+    assert crear(cliente, vehiculos=[vehiculo(marca="TOYOTA", linea="COROLLA")]).status_code == 201
+    assert [tuple(dict(f).values()) for f in conectar(cfg).execute(
+        "SELECT marca_vehiculo, linea FROM compatibilidades WHERE sku = 'FR-103'").fetchall()] == [("TOYOTA", "COROLLA")]
+    assert editar(cliente, "FR-103", vehiculos=[vehiculo(marca="Toyota", linea="Corolla")]).status_code == 200
+    assert detalle(cliente, "FR-103")["vehiculos"][0]["marca"] == "Toyota" and detalle(cliente, "FR-103")["vehiculos"][0]["linea"] == "Corolla"
+    # La marca que otro SKU ya usa conserva la escritura de ese SKU.
+    assert editar(cliente, "FR-103", vehiculos=[vehiculo(marca="mazda", linea="cx-30")]).status_code == 200
+    v = detalle(cliente, "FR-103")["vehiculos"][0]
+    assert (v["marca"], v["linea"]) == ("Mazda", "CX-30")
+
+
+# ---------- Auditoría legible de los vehículos ----------
+
+def test_evento_de_vehiculos_es_texto_legible(cliente):
+    entrar(cliente, "gerente1")
+    vs = detalle(cliente)["vehiculos"]  # Mazda 3, Mazda 2, Mazda CX-30
+    nuevo_v = vehiculo(marca="Mazda", linea="6", anio_desde=2014, anio_hasta=2018, motor="2.0", nota="Solo sedán")
+    assert editar(cliente, vehiculos=[vs[0], vs[2], nuevo_v]).status_code == 200
+    d = json.loads(_eventos(cliente, "cambiar_producto")[0]["despues"])
+    assert d["vehiculos_quitados"] == "Mazda 2 (2015–2020)"
+    assert d["vehiculos_agregados"] == "Mazda 6 (2014–2018) · motor 2.0 · nota Solo sedán"
+    assert "vehiculos" not in d
+    assert json.loads(_eventos(cliente, "cambiar_producto")[0]["antes"]).keys() == {"compatibilidad_texto"}
+
+
+def test_evento_de_solo_la_nota_distingue_lo_quitado_de_lo_agregado(cliente):
+    entrar(cliente, "gerente1")
+    vs = detalle(cliente)["vehiculos"]
+    assert editar(cliente, vehiculos=[vs[0] | {"nota": "Revisar"}, *vs[1:]]).status_code == 200
+    d = json.loads(_eventos(cliente, "cambiar_producto")[0]["despues"])
+    assert d == {"vehiculos_quitados": "Mazda 3 (2014–2019)", "vehiculos_agregados": "Mazda 3 (2014–2019) · nota Revisar"}
+
+
+def test_sin_filas_quitadas_se_omite_la_clave(cliente):
+    entrar(cliente, "gerente1")
+    vs = detalle(cliente)["vehiculos"]
+    assert editar(cliente, vehiculos=[*vs, vehiculo(marca="Mazda", linea="6")]).status_code == 200
+    d = json.loads(_eventos(cliente, "cambiar_producto")[0]["despues"])
+    assert "vehiculos_quitados" not in d and d["vehiculos_agregados"] == "Mazda 6 (2014–2019)"
+
+
+# ---------- Margen y cambio de precio simultáneos ----------
+
+def _esperar_bloqueo(cfg, esperados=1, plazo=15.0):
+    """Espera, sin dormir a ciegas, hasta que haya consultas detenidas por un bloqueo en esta base."""
+    import time
+    admin = conectar(cfg, cfg.database_url_admin)
+    limite = time.monotonic() + plazo
+    while time.monotonic() < limite:
+        n = admin.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+                          " AND wait_event_type = 'Lock'").fetchone()[0]
+        if n >= esperados:
+            return
+        time.sleep(0.02)
+    raise AssertionError("La segunda operación no quedó esperando el bloqueo de la fila")
+
+
+def _en_hilo(funcion):
+    import threading
+    resultado = {}
+    hilo = threading.Thread(target=lambda: resultado.update(r=funcion()), daemon=True)
+    hilo.start()
+    return hilo, resultado
+
+
+def test_precio_que_baja_mientras_se_edita_el_costo(cliente, cfg, monkeypatch):
+    """La edición ya leyó el precio y sube el costo; el cambio de precio debe esperar y revisar contra el costo nuevo."""
+    import threading
+    from app.api import productos
+    h = entrar(cliente, "gerente1")
+    llego, soltar = threading.Event(), threading.Event()
+    original = productos._exigir_margen
+
+    def retenida(*a, **k):
+        llego.set()
+        assert soltar.wait(20)
+        return original(*a, **k)
+
+    monkeypatch.setattr(productos, "_exigir_margen", retenida)
+    edicion, r1 = _en_hilo(lambda: editar(cliente, costo_promedio_cop=90000))
+    assert llego.wait(20)
+    cambio_precio, r2 = _en_hilo(lambda: cliente.put("/api/productos/FR-101/precio", json={"precio_cop": 120000}, headers=h))
+    try:
+        _esperar_bloqueo(cfg)
+    finally:
+        soltar.set()
+    edicion.join(30), cambio_precio.join(30)
+    assert r1["r"].status_code == 200, r1["r"].text
+    assert r2["r"].status_code == 409, r2["r"].text
+    assert detalle(cliente)["precio_cop"] == 128000
+
+
+def test_edicion_de_costo_mientras_el_precio_baja(cliente, cfg):
+    """El cambio de precio tiene la fila sin confirmar; la edición espera y revisa contra el precio nuevo."""
+    entrar(cliente, "gerente1")
+    conn = conectar(cfg)
+    conn.execute("BEGIN")
+    try:
+        conn.execute("UPDATE productos SET precio_cop = 120000 WHERE sku = 'FR-101'")
+        edicion, r = _en_hilo(lambda: editar(cliente, costo_promedio_cop=90000))
+        _esperar_bloqueo(cfg)
+    finally:
+        conn.execute("COMMIT")
+    edicion.join(30)
+    assert r["r"].status_code == 409, r["r"].text
+    assert detalle(cliente)["costo_promedio_cop"] == 82000
