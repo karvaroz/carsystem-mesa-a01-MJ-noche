@@ -1,10 +1,8 @@
 """Preparación de la base sobre el modelo v3 (ADR-007): v3 se respeta y el modelo anterior de la app se rechaza."""
 import psycopg
 import pytest
-from psycopg import conninfo, sql
 
 from app.db.conexion import EsquemaIncompatible, conectar, preparar_base, version_esquema
-from tests.conftest import URL_PRUEBAS
 
 
 def test_rechaza_el_modelo_anterior_sin_tocar_nada(cfg, base_vacia):

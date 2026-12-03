@@ -125,7 +125,7 @@ Esquema v8 ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [D
 
 | Método y ruta | Rol | Cambio |
 |---|---|---|
-| `GET /api/marketing?corte=AAAA-MM-DD` | **gerencia** | Nuevo, solo lectura. `corte` es opcional (hoy, en Bogotá); una fecha futura o con formato inválido da 422. Sin sesión 401; asesor 403 |
+| `GET /api/marketing?corte=AAAA-MM-DD` | **gerencia** | Nuevo, solo lectura. `corte` es opcional (hoy, en Bogotá); solo acepta `AAAA-MM-DD`: una fecha futura, que no existe o con otro formato da 422. Sin sesión 401; asesor 403 |
 | `GET /api/reglas-precio` | gerencia | Cada regla trae `subtotal_minimo_cop` (nulo salvo en `volumen`). Sigue sin listar la regla `margen_minimo` |
 | `POST` y `PUT /api/reglas-precio` | gerencia | Aceptan `tipo: "volumen"` con `subtotal_minimo_cop` (entero de 1 a 2.000.000.000). 422 si el tipo `volumen` no lo trae o trae segmento o SKU, y 422 si otro tipo lo trae. 409 si ya hay un tramo **activo** con ese valor, aunque su fecha final haya pasado: desactívelo primero |
 | `GET /api/margen-minimo` | gerencia | Agrega `del_precio_pct` |
@@ -137,11 +137,11 @@ Respuesta de `GET /api/marketing`:
 |---|---|
 | `corte` | Fecha usada, `AAAA-MM-DD` |
 | `margen` | `{sobre_costo_pct, del_precio_pct}`, por ejemplo 36,99 y 27,0 |
-| `roas_umbral` | `ROAS_UMBRAL` si está configurado; si no, 100 ÷ `del_precio_pct`, con dos decimales (3,70) |
-| `campanas` | Los campos de `campanas.metricas` y, por campaña, `costo_maximo_venta_cop` (valor promedio por venta × `del_precio_pct`; nulo sin ventas) y `estado`: `verde` sobre el umbral, `amarillo` igual (a dos decimales), `rojo` debajo, `na` sin ROAS |
+| `roas_umbral` | `ROAS_UMBRAL` si está configurado; si no, 1 ÷ margen del precio, calculado con el margen sin redondear y mostrado con dos decimales (3,70). Nulo si el margen mínimo es 0 |
+| `campanas` | Los campos de `campanas.metricas` y, por campaña, `costo_maximo_venta_cop` (valor promedio por venta × `del_precio_pct`; nulo sin ventas) y `estado`: `verde` sobre el umbral, `amarillo` igual (a dos decimales), `rojo` debajo, `na` sin ROAS o sin umbral |
 | `segmentos` | Un objeto por grupo, en este orden: Alto valor, Recurrentes, Compra única, Sin compras recientes, Sin compras. Cada uno con `clientes`, `compras`, `valor_cop`, `valor_pct`, `cotizaciones`, `ganadas` y `conversion_pct` |
 | `clientes` | `cliente_id`, `nombre`, `segmento`, `compras`, `valor_cop`, `dias` (nulo sin compras) y `grupo`. Sin correo ni teléfono |
-| `referencias` | Por SKU: `producto`, `margen_lista_pct`, `descuento_maximo_pct` (hasta el piso), `existencias`, `punto_reorden` y `reponer` |
+| `referencias` | Por SKU: `producto`, `margen_lista_pct`, `descuento_maximo_pct` (hasta el piso), `existencias`, `punto_reorden` (unidades de julio a septiembre × días de reposición ÷ 92, redondeado hacia arriba, más el stock mínimo) y `reponer` (saldo menor o igual) |
 
 `/api/kpi/publico`, `/api/catalogo` y `/api/existencias` no cambian sus campos: el costo, el margen y el umbral de ROAS solo salen a gerencia.
 

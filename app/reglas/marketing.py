@@ -10,15 +10,16 @@ GRUPOS = ("Alto valor", "Recurrentes", "Compra única", "Sin compras recientes",
 DIAS_DEMANDA = 92  # julio a septiembre, la ventana del documento de Marketing
 
 
-def umbral_roas(conn, cfg) -> float:
-    """ROAS_UMBRAL si está configurado; si no, el que deja el margen mínimo (1 ÷ 27 % = 3,70)."""
+def umbral_roas(conn, cfg) -> float | None:
+    """ROAS_UMBRAL si está configurado; si no, 1 ÷ margen mínimo del precio (27 % → 3,70). Sin margen no hay umbral."""
     if cfg.roas_umbral is not None:
         return cfg.roas_umbral
-    return round(100 / precio.margen_del_precio(precio.margen_minimo(conn, cfg)), 2)
+    m = precio.margen_minimo(conn, cfg)  # sobre el costo y sin redondear: 20 % da 6,00, no 5,99
+    return round((100 + m) / m, 2) if m > 0 else None
 
 
-def estado_roas(roas: float | None, umbral: float) -> str:
-    if roas is None:
+def estado_roas(roas: float | None, umbral: float | None) -> str:
+    if roas is None or umbral is None:
         return "na"
     a, b = round(roas, 2), round(umbral, 2)
     return "verde" if a > b else "amarillo" if a == b else "rojo"
@@ -40,7 +41,7 @@ def _pct(num, den):
     return round(100.0 * num / den, 1) if den else None
 
 
-def _campanas(conn, umbral: float, del_precio: float) -> list[dict]:
+def _campanas(conn, umbral: float | None, del_precio: float) -> list[dict]:
     resultado = []
     for m in campanas.metricas(conn):
         ventas = m["embudo"]["ventas"]
@@ -94,7 +95,8 @@ def _referencias(conn, margen: float) -> list[dict]:
             "SELECT p.sku, p.nombre, p.precio_cop, e.costo_promedio_cop, e.stock_minimo, e.tiempo_reposicion_dias,"
             " COALESCE(s.saldo, 0) AS existencias FROM productos p JOIN existencias e ON e.sku = p.sku"
             " LEFT JOIN saldo_actual s ON s.sku = p.sku ORDER BY p.sku").fetchall():
-        reorden = math.ceil(unidades.get(r["sku"], 0) / DIAS_DEMANDA * r["tiempo_reposicion_dias"] + r["stock_minimo"])
+        # Multiplicar antes de dividir: al revés, un resultado entero puede quedar una fracción arriba y pedir una unidad más.
+        reorden = math.ceil(unidades.get(r["sku"], 0) * r["tiempo_reposicion_dias"] / DIAS_DEMANDA) + r["stock_minimo"]
         salida.append({"sku": r["sku"], "producto": r["nombre"],
                        "margen_lista_pct": round(100.0 * (r["precio_cop"] - r["costo_promedio_cop"]) / r["precio_cop"], 2),
                        "descuento_maximo_pct": round(precio.capacidad_pct(r["precio_cop"], r["costo_promedio_cop"], margen), 2),

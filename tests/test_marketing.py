@@ -85,6 +85,43 @@ def test_el_umbral_configurado_manda(cfg):
     assert marketing.umbral_roas(conectar(cfg), dataclasses.replace(cfg, roas_umbral=2.0)) == 2.0
 
 
+@pytest.mark.parametrize("sobre_costo, umbral", [(36.99, 3.7), (20, 6.0), (0, None)])
+def test_el_umbral_sale_del_margen_sin_redondear(cliente, cfg, sobre_costo, umbral):
+    """1 ÷ margen del precio. Con margen 0 no hay umbral: el ROAS queda sin color y las dos páginas responden."""
+    conectar(cfg, cfg.database_url_admin).execute("UPDATE reglas_precio SET porcentaje = ? WHERE tipo = 'margen_minimo'", (sobre_costo,))
+    h = entrar(cliente, "gerente1")
+    m, r = cliente.get("/api/marketing", headers=h), cliente.get("/api/resultados", headers=h)
+    assert (m.status_code, r.status_code) == (200, 200)
+    assert m.json()["roas_umbral"] == r.json()["roas_umbral"] == umbral
+    estado = next(c["estado"] for c in m.json()["campanas"] if c["campana_id"] == "CMP-02")
+    assert estado == ("na" if umbral is None else "rojo")
+
+
+@pytest.mark.parametrize("cierre, dia, anterior", [
+    ("2026-10-10T04:59:59Z", "2026-10-09", "2026-10-08"), ("2026-10-10T05:00:00Z", "2026-10-10", "2026-10-09")])
+def test_el_corte_cuenta_en_el_dia_de_bogota(cliente, cfg, cierre, dia, anterior):
+    h = entrar(cliente, "asesor1")
+    s = cliente.post("/api/solicitudes", json=solicitud()).json()
+    assert cliente.post(f"/api/solicitudes/{s['id']}/cierre", headers=h, json={"resultado": "ganada"}).status_code == 201
+    conectar(cfg, cfg.database_url_admin).execute("UPDATE cierres SET creado_en = ? WHERE solicitud_id = ?", (cierre, s["id"]))
+
+    def totales(corte):
+        g = _ver(cliente, corte=corte)["segmentos"]
+        return [sum(x[k] for x in g) for k in ("compras", "cotizaciones", "ganadas")]
+    antes = totales("2026-09-30")
+    assert totales(anterior) == antes
+    assert totales(dia) == [n + 1 for n in antes]
+
+
+def test_el_punto_de_reorden_no_sube_por_el_redondeo(cliente, cfg):
+    """54 unidades × 46 días ÷ 92 son 27 exactos; dividir primero da 27,000000000000004 y pediría una más."""
+    admin = conectar(cfg, cfg.database_url_admin)
+    admin.execute("UPDATE existencias SET tiempo_reposicion_dias = 46, stock_minimo = 1 WHERE sku = 'FR-101'")
+    admin.execute("UPDATE hist_ventas SET cantidad = cantidad + 54 - (SELECT SUM(cantidad) FROM hist_ventas WHERE sku = 'FR-101')"
+                  " WHERE venta_id = (SELECT MIN(venta_id) FROM hist_ventas WHERE sku = 'FR-101')")
+    assert next(x for x in _ver(cliente)["referencias"] if x["sku"] == "FR-101")["punto_reorden"] == 27 + 1
+
+
 def test_margen_y_reorden_por_referencia(cliente):
     r = {x["sku"]: x for x in _ver(cliente)["referencias"]}
     assert {s for s, x in r.items() if x["reponer"]} == {"FR-101", "MO-201", "EL-401", "RE-501", "FI-601"}
@@ -96,8 +133,8 @@ def test_solo_gerencia_y_corte_valido(cliente):
     assert cliente.get("/api/marketing").status_code == 401
     assert cliente.get("/api/marketing", headers=entrar(cliente, "asesor1")).status_code == 403
     h = entrar(cliente, "gerente1")
-    for corte in ("2999-01-01", "ayer"):
-        assert cliente.get("/api/marketing", headers=h, params={"corte": corte}).status_code == 422
+    for corte in ("2999-01-01", "ayer", "0", "1700006400", "20260930", "2026-09-30T00:00:00", "2026-02-30", ""):
+        assert cliente.get("/api/marketing", headers=h, params={"corte": corte}).status_code == 422, corte
 
 
 def test_lo_publico_no_gana_campos(cliente):

@@ -37,8 +37,9 @@ const TONO: Record<string, "ok" | "info" | "alerta" | "neutro"> = { "Alto valor"
 const FRENTE = { ok: "Sobre el umbral", alerta: "Igual al umbral", peligro: "Bajo el umbral" }
 const caja = "rounded-2xl border border-line bg-white p-4 sm:p-5"
 const titulo = "text-lg font-bold text-navy"
-const ayuda = "mt-1 mb-3 text-sm text-muted-foreground"
-const nota = "block text-[11px] text-[#6d7d8d]"
+const ayuda = "mt-1 mb-3 text-sm text-[#4e6072]"
+const foco = "outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-navy"
+const nota = "block text-[11px] text-[#4e6072]"
 const pct = (v: number | null) => (v == null ? "—" : `${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 }).format(v)} %`)
 /** Con dos decimales fijos, para comparar referencias en columna. */
 const pct2 = (v: number | null) => (v == null ? "—" : `${dosDecimales(v)} %`)
@@ -68,18 +69,20 @@ function Escenario({ campanas }: { campanas: Campana[] }) {
           <span aria-hidden className="text-lg font-extrabold text-navy tabular-nums">{reduccion ? `−${reduccion} %` : "0 %"}</span>
         </div>
         <input id="reduccion" type="range" min={0} max={50} step={5} value={reduccion} aria-valuetext={`${reduccion} % menos`} aria-describedby="nota-escenario"
-          onChange={(ev) => setReduccion(Number(ev.target.value))} className="mt-2 h-8 w-full cursor-pointer accent-navy" />
-        <span aria-hidden className="flex justify-between text-[11px] text-[#6d7d8d]"><span>0 %</span><span>50 %</span></span>
+          onChange={(ev) => setReduccion(Number(ev.target.value))} className={cn("mt-2 h-8 w-full cursor-pointer rounded-md accent-navy", foco)} />
+        <span aria-hidden className="flex justify-between text-[11px] text-[#4e6072]"><span>0 %</span><span>50 %</span></span>
       </div>
-      <output htmlFor="reduccion" className="grid gap-3 sm:grid-cols-3">
+      <div className="relative grid gap-3 sm:grid-cols-3">
+        {/* Lo que anuncia el lector en cada paso: solo las dos cifras que deciden. */}
+        <output htmlFor="reduccion" className="sr-only">Inversión {pesos(e.nueva)}. Ventas estimadas {pesos(e.ventas)}.</output>
         {cifras.map((c) => (
           <span key={c.etiqueta} className="block min-w-0">
-            <span className="block text-[11px] font-extrabold tracking-[.7px] text-[#6d7d8d] uppercase">{c.etiqueta}</span>
+            <span className="block text-[11px] font-extrabold tracking-[.7px] text-[#4e6072] uppercase">{c.etiqueta}</span>
             <span className="block text-lg font-extrabold tracking-tight text-navy tabular-nums sm:text-xl">{pesos(c.valor)}</span>
             <span className={cifra}>{c.detalle}</span>
           </span>
         ))}
-      </output>
+      </div>
     </div>
   )
 }
@@ -116,7 +119,7 @@ export default function Marketing() {
           <div className="-mb-5"><Kpis etiqueta="Resumen de marketing">
             <Kpi etiqueta="Inversión" valor={pesos(pauta.inversion)} detalle={`En ${plural(conInversion, "campaña", "campañas")}`} />
             <Kpi etiqueta="Ventas atribuidas" valor={pesos(suma(d.campanas, (c) => c.valor_ventas_cop))} detalle={`${plural(ventas, "venta", "ventas")}, con y sin pauta`} />
-            <Kpi etiqueta="ROAS pauta" valor={pauta.roas == null ? "N/A" : dosDecimales(pauta.roas)} detalle={pauta.roas == null ? "Sin inversión" : frente ? FRENTE[frente.tono] : undefined} tono={frente && frente.tono !== "ok" ? "alerta" : undefined} />
+            <Kpi etiqueta="ROAS pauta" valor={pauta.roas == null ? "N/A" : dosDecimales(pauta.roas)} detalle={pauta.roas == null ? "Sin inversión" : frente ? FRENTE[frente.tono] : undefined} tono={frente && frente.tono !== "ok" ? frente.tono : undefined} />
             <Kpi etiqueta="Margen mínimo" valor={pct(d.margen.del_precio_pct)} detalle="Del precio con IVA" />
           </Kpis></div>
 
@@ -127,7 +130,7 @@ export default function Marketing() {
             </div>
             {conRoas < CAMPANAS_CON_ROAS && <p role="note" className="mb-3 rounded-xl bg-[#fff5d9] px-4 py-3 text-sm text-[#8a5d00]"><b>{conRoas} de {CAMPANAS_CON_ROAS} campañas con ROAS.</b> El análisis pide al menos {CAMPANAS_CON_ROAS}, y el ROAS necesita una inversión real registrada.</p>}
             {d.campanas.length ? <TablaCampanas filas={d.campanas} umbral={d.roas_umbral} /> : <EstadoVacio titulo="Aún no hay campañas" />}
-            {d.margen.del_precio_pct != null && <p className="mt-3 text-xs text-[#6d7d8d]">Costo máximo por venta: valor promedio por venta × {pct(d.margen.del_precio_pct)}, el margen mínimo. Es una propuesta.</p>}
+            {d.margen.del_precio_pct != null && <p className="mt-3 text-xs text-[#4e6072]">Costo máximo por venta: valor promedio por venta × {pct(d.margen.del_precio_pct)}, el margen mínimo. Es una propuesta.</p>}
           </section>
 
           <section aria-labelledby="t-esc">
@@ -144,11 +147,12 @@ export default function Marketing() {
                 <legend className="float-left text-sm font-semibold text-navy">Corte</legend>
                 {CORTES.map((c) => (
                   <label key={c.valor} className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
-                    <input type="radio" name="corte" value={c.valor} checked={corte === c.valor} onChange={() => cambiarCorte(c.valor)} className="size-4 accent-navy" /> {c.texto}
+                    <input type="radio" name="corte" value={c.valor} checked={corte === c.valor} onChange={() => cambiarCorte(c.valor)} className={cn("size-4 rounded-full accent-navy", foco)} /> {c.texto}
                   </label>
                 ))}
               </fieldset>
-              <span role="status" className="text-xs text-muted-foreground md:ml-auto">{r.estado === "cargando" ? "Cargando…" : `${r.estado === "error" ? "No se pudo actualizar. " : ""}Datos hasta el ${dia(d.corte)}`}</span>
+              <span role="status" className="text-xs text-[#4e6072] md:ml-auto">{r.estado === "cargando" ? "Cargando… Se ven datos" : r.estado === "error" ? "No se pudo actualizar. Se ven datos" : "Datos"} hasta el {dia(d.corte)}</span>
+              {r.estado === "error" && <Button size="sm" variant="outline" onClick={r.recargar}>Reintentar</Button>}
             </div>
             <TablaDatos titulo="Segmentos de clientes" filas={conTotal(d.segmentos)} clave={(g) => g.grupo} claseFila={(g) => (g.grupo === "Total" ? "bg-[#f8fafc] font-bold" : undefined)} columnas={[
               { titulo: "Grupo", anchoMovil: true, celda: (g) => <span><b className="text-navy">{g.grupo}</b>{REGLAS[g.grupo] && <span className={cifra}>{REGLAS[g.grupo]}</span>}</span> },
@@ -195,7 +199,7 @@ export default function Marketing() {
                   { titulo: "Estado", celda: (x) => <Insignia tono={x.reponer ? "alerta" : "ok"}>{x.reponer ? "Reponer" : "Suficiente"}</Insignia> },
                 ]} />
               ) : <EstadoVacio titulo="Sin referencias" />}
-              <p className="mt-3 text-xs text-[#6d7d8d]">Reorden: unidades vendidas de julio a septiembre ÷ 92 días × días de reposición + stock mínimo.</p>
+              <p className="mt-3 text-xs text-[#4e6072]">Reorden: unidades vendidas de julio a septiembre × días de reposición ÷ 92 días, redondeado hacia arriba, más el stock mínimo. Se marca «Reponer» si el saldo es menor o igual.</p>
             </section>
           </div>
 

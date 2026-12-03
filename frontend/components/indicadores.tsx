@@ -41,7 +41,7 @@ export function estadoRoas(v: number, umbral: number): { tono: "ok" | "alerta" |
 }
 
 function Roas({ valor, umbral }: { valor: number | null; umbral?: number | null }) {
-  if (valor == null) return <span className="text-[#6d7d8d]">N/A</span>
+  if (valor == null) return <span className="text-[#4e6072]">N/A</span>
   if (umbral == null) return <b>{dosDecimales(valor)}</b>
   const e = estadoRoas(valor, umbral)
   return <span><Insignia tono={e.tono} className="text-sm font-bold">{dosDecimales(valor)}</Insignia><span className={cifra}>{e.texto}</span></span>
@@ -51,7 +51,7 @@ function Roas({ valor, umbral }: { valor: number | null; umbral?: number | null 
 export function TablaCampanas({ filas, umbral }: { filas: Campana[]; umbral?: number | null }) {
   return (
     <>
-      <p className="mb-3 text-sm text-muted-foreground">Conversión: ventas por cada 100 cotizaciones. ROAS: pesos vendidos por cada peso invertido; bajo 1 se vendió menos de lo que costó. Recuperadas: ventas a clientes que ya compraban antes de la campaña.{umbral != null && <> <b>Umbral de ROAS: {dosDecimales(umbral)}.</b></>}</p>
+      <p className="mb-3 text-sm text-muted-foreground">Conversión: ventas por cada 100 cotizaciones. ROAS: pesos vendidos por cada peso invertido; bajo 1 se vendió menos de lo que costó. Recuperadas: ventas a clientes que ya compraban antes de la campaña.{umbral != null && <> <b className="text-[#4e6072]">Umbral de ROAS: {dosDecimales(umbral)}.</b></>}</p>
       <div className="md:overflow-x-auto"><div className="md:min-w-[940px]">
       <TablaDatos titulo="Campañas" filas={filas} clave={(c) => c.campana_id} columnas={[
         { titulo: "Campaña", anchoMovil: true, celda: (c) => <span><b className="text-navy">{c.nombre}</b><span className={cifra}>{c.campana_id} · {c.tipo} · {c.inversion_cop ? `inversión ${pesos(c.inversion_cop)}` : "sin inversión"}</span></span> },

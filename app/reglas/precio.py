@@ -45,10 +45,6 @@ def capacidad_pct(precio_lista: int, costo: int, margen_pct: float) -> float:
     return max(0.0, (1 - piso(costo, margen_pct) / precio_lista) * 100.0)
 
 
-# Una referencia es elegible para volumen si su piso admite al menos este descuento.
-CAPACIDAD_MINIMA_PCT = 1.0
-
-
 def calcular_unitario(precio_lista: int, costo: int, descuento_pct: float, margen_minimo_pct: float) -> tuple[int, bool]:
     descuento_pct = max(0.0, min(100.0, descuento_pct))
     piso_cop = piso(costo, margen_minimo_pct)
@@ -60,6 +56,8 @@ def calcular_unitario(precio_lista: int, costo: int, descuento_pct: float, marge
 
 # v3 guarda dinero en integer de 32 bits (ADR-007, P-1 a): un total mayor se rechaza en lugar de desbordar.
 TOTAL_MAXIMO = 2_147_483_647
+# Una referencia es elegible para volumen si su piso admite al menos este descuento.
+CAPACIDAD_MINIMA_PCT = 1.0
 
 
 class TotalFueraDeRango(ValueError):
