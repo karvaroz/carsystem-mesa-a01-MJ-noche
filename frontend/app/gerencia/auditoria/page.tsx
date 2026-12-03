@@ -22,6 +22,7 @@ const ACCIONES: Record<string, string> = {
   editar_borrador: "Editó una respuesta", confirmar_precio: "Confirmó un precio", cierre_ganada: "Cerró una venta", cierre_perdida: "Cerró como perdida",
   registrar_solicitud: "Registró una cotización", crear_cliente: "Creó un cliente", cambiar_cliente: "Corrigió un cliente", agregar_correo_cliente: "Agregó el correo de un cliente", crear_campana: "Creó una campaña", editar_campana: "Editó una campaña",
   crear_pregunta: "Agregó una pregunta de la IA", editar_pregunta: "Editó una pregunta de la IA",
+  crear_pqr: "Registró una PQR", editar_pqr: "Corrigió una PQR", cerrar_pqr: "Cerró una PQR", reabrir_pqr: "Reabrió una PQR",
   subir_foto: "Agregó una foto", eliminar_foto: "Eliminó una foto",
   correo_manual: "Escribió al cliente por su cuenta", baja_seguimiento: "Cliente se dio de baja",
   compra_whatsapp: "Compra confirmada por WhatsApp", reasignar_vendedor: "Reasignó el vendedor", cambiar_vendedor: "Cambió un vendedor",
@@ -43,6 +44,7 @@ const CAMPOS: Record<string, string> = {
   resultado: "Resultado", stock_fisico: "Contado", stock_registrado: "Registrado", diferencia: "Diferencia", fecha_conteo: "Fecha del conteo", especificacion: "Especificación",
   ciudad: "Ciudad", dias_credito: "Días de crédito", fecha_inicio: "Empieza", fecha_fin: "Termina", objetivo: "Objetivo", inversion_cop: "Inversión", pregunta: "Pregunta", respuesta: "Respuesta",
   vendedor: "Vendedor", vendedor_id: "Vendedor n.º", entidad: "Foto de", entidad_id: "Referencia o solicitud",
+  responsable: "Responsable", descripcion: "Descripción", continua_a: "Continúa",
   garantia_meses: "Garantía (meses)", compatibilidad_texto: "Compatibilidad", referencia_fabricante: "Ref. del fabricante",
 }
 const VALORES: Record<string, string> = { en_bandeja: "en bandeja", precio_enviado: "con precio", margen_minimo: "margen mínimo" }
@@ -81,7 +83,8 @@ function Cambios({ f, detalle }: { f: Fila; detalle: boolean }) {
   )
 }
 
-const objeto = (f: Fila) => f.accion === "login" ? null : `${OBJETOS[f.tabla] ?? f.tabla} ${f.tabla === "solicitudes" ? "#" : ""}${f.registro_id ?? ""}`
+// El código de una PQR ya dice qué es: PQR-1001.
+const objeto = (f: Fila) => f.accion === "login" ? null : f.tabla === "pqr" ? f.registro_id : `${OBJETOS[f.tabla] ?? f.tabla} ${f.tabla === "solicitudes" ? "#" : ""}${f.registro_id ?? ""}`
 
 export default function Auditoria() {
   const manejar = useManejarError()

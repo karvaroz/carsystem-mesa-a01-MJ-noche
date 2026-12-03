@@ -20,6 +20,7 @@ const EQUIPO = [
   { href: "/bandeja/", texto: "Bandeja" },
   { href: "/cotizar/", texto: "Registrar pedido", ancho: true }, // en el teléfono se abre desde la bandeja
   { href: "/existencias/", texto: "Existencias" },
+  { href: "/pqr/", texto: "PQR", ancho: true },
 ]
 const GERENCIA = [
   { grupo: "Resultados", enlaces: [
