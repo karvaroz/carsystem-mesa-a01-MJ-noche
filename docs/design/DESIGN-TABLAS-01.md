@@ -360,7 +360,7 @@ La dueña aprobó el diseño en la conversación («Approve the design») y auto
 
 ## 15. Cambios durante la construcción
 
-Las secciones 1 a 14 son las aprobadas. Donde el código y el texto de arriba difieren, vale el código.
+Las secciones 1 a 14 son las aprobadas. En las diferencias de esta tabla vale el código; cualquier otra diferencia es un error por corregir.
 
 | Parte | Diseño | Código |
 |---|---|---|

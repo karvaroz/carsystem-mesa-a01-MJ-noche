@@ -473,3 +473,7 @@ Environment: PostgreSQL 17 in a disposable container, Python packages from `requ
 ## Independent review (K024, K025)
 
 Reviewer: a separate agent session, not the author, read only. Reviewed `b127e71`, with a separate security pass. **Outcome: approve**, no blocking comments. Non-blocking, all fixed: the audit could record the wrong previous seller with two changes at once (reproduced), «Sin asignaciones» could mislead, three test gaps, and this section was missing.
+
+Second review, of the fixes (`b127e71..ddb016c`), by the same reviewer. **Outcome: approve**, general and security passes. It confirmed the race is gone and that each new test fails when its protection is removed. Its one non-blocking comment, on the wording of section 15 of the design, is fixed.
+
+**Status:** TASK-TAB-01 is VERIFIED (local). DONE is the owner's decision.
