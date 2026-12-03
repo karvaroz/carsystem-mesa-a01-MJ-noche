@@ -23,7 +23,7 @@ d:I[22016,["$2","$3","$4","$5","$6"],""]
 21:I[47257,["$2","$3","$4","$5","$6"],"ClientPageRoot"]
 22:"/_next/static/chunks/1jl19xtajotfp.js"
 23:"/_next/static/chunks/2iwe976miacre.js"
-24:"/_next/static/chunks/1r-8po0-82u-e.js"
+24:"/_next/static/chunks/043n5rvx64asu.js"
 25:I[37964,["$2","$3","$4","$5","$6","$22","$23","$24"],"default"]
 28:I[97367,["$2","$3","$4","$5","$6"],"OutletBoundary"]
 29:"$Sreact.suspense"
@@ -37,7 +37,7 @@ e:["$","footer",null,{"className":"mx-auto flex w-full max-w-[1240px] flex-col j
 f:["$","$L20",null,{}]
 13:["$","$1","c",{"children":[null,["$","$Lb",null,{"parallelRouterKey":"children","template":["$","$Lc",null,{}]}]]}]
 17:["$","$1","c",{"children":[null,["$","$Lb",null,{"parallelRouterKey":"children","template":["$","$Lc",null,{}]}]]}]
-1a:["$","$1","c",{"children":[["$","$L21",null,{"Component":"$25","serverProvidedParams":{"searchParams":{},"params":{},"promises":["$@26","$@27"]}}],[["$","link","0",{"rel":"stylesheet","href":"/_next/static/chunks/1qdzuc45h6w1p.css","precedence":"next"}],["$","script","script-0",{"src":"/_next/static/chunks/1jl19xtajotfp.js","async":true}],["$","script","script-1",{"src":"/_next/static/chunks/2iwe976miacre.js","async":true}],["$","script","script-2",{"src":"/_next/static/chunks/1r-8po0-82u-e.js","async":true}]],["$","$L28",null,{"children":["$","$29",null,{"name":"Next.MetadataOutlet","children":"$@2a"}]}]]}]
+1a:["$","$1","c",{"children":[["$","$L21",null,{"Component":"$25","serverProvidedParams":{"searchParams":{},"params":{},"promises":["$@26","$@27"]}}],[["$","link","0",{"rel":"stylesheet","href":"/_next/static/chunks/1qdzuc45h6w1p.css","precedence":"next"}],["$","script","script-0",{"src":"/_next/static/chunks/1jl19xtajotfp.js","async":true}],["$","script","script-1",{"src":"/_next/static/chunks/2iwe976miacre.js","async":true}],["$","script","script-2",{"src":"/_next/static/chunks/043n5rvx64asu.js","async":true}]],["$","$L28",null,{"children":["$","$29",null,{"name":"Next.MetadataOutlet","children":"$@2a"}]}]]}]
 1c:["$","$1","h",{"children":[null,["$","$L2c",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L2e",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$29",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Carsystem 360"}],["$","meta","1",{"name":"description","content":"Catálogo y cotización de repuestos · Carsystem"}],["$","link","2",{"rel":"icon","href":"/favicon.ico?favicon.2vob68tjqpejf.ico","sizes":"256x256","type":"image/x-icon"}],["$","$L2f","3",{}]]}]}],null]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}]
 26:{}
 27:"$1a:props:children:0:props:serverProvidedParams:params"

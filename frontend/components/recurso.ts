@@ -20,6 +20,10 @@ export function mensajeDe(e: unknown): string {
   return "Ocurrió un error inesperado."
 }
 
+/** Para formularios con texto sin guardar: con la sesión vencida no se va a iniciar sesión, se perdería lo escrito. */
+export const errorAlGuardar = (ex: unknown) =>
+  ex instanceof ApiError && ex.status === 401 ? "Su sesión venció. Inicie sesión en otra pestaña y vuelva a enviar." : mensajeDe(ex)
+
 /** Para acciones (guardar, cerrar…): 401 → login; resto → aviso de error. Devuelve el mensaje. */
 export function useManejarError() {
   const router = useRouter()
