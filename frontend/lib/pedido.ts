@@ -18,6 +18,10 @@ export function tokenDeHash(hash: string): string {
   }
 }
 
+/** El token de la dirección. null si todavía no es la del pedido: al llegar desde otra página, Next la pinta antes de cambiar la
+ *  dirección, y sin esto se vería un instante «Este enlace no es válido». */
+export const tokenDeDireccion = (ruta: string, hash: string): string | null => (/^\/pedido\/?$/.test(ruta) ? tokenDeHash(hash) : null)
+
 /** Ruta interna al pedido. De pedido_url solo se usa el token: el dominio puede ser otro (APP_URL). Una API anterior no lo manda. */
 export function enlaceAPedido(pedidoUrl: string | null | undefined): string | null {
   if (!pedidoUrl || !URL.canParse(pedidoUrl)) return null
@@ -75,14 +79,15 @@ export function cuerpo(f: Formulario, total: number) {
 const ORDEN = ["entrega", "telefono", "municipio", "direccion", "notas", "acepta_datos"]
 export const primerError = (campos: Record<string, string>): string | null => ORDEN.find((k) => campos[k]) ?? null
 
-/** Qué hacer si falla el envío. Sin estado (se cortó la conexión) o con un 5xx no se sabe si el pedido quedó guardado. */
-export function trasFallo(status: number | undefined): "invalido" | "recargar" | "campos" | "mensaje" | "sin_respuesta" {
+/** Qué hacer si falla el envío. Sin estado (se cortó la conexión o se acabó la espera) o con un 5xx no se sabe si el pedido quedó
+ *  guardado. sinRespuesta: un envío anterior quedó así; un 429 se responde antes de mirar si el pedido existe, y hay que comprobarlo. */
+export function trasFallo(status: number | undefined, sinRespuesta = false): "invalido" | "recargar" | "campos" | "mensaje" | "comprobar" | "sin_respuesta" {
   if (!status || status >= 500) return "sin_respuesta"
-  return status === 404 ? "invalido" : status === 409 ? "recargar" : status === 422 ? "campos" : "mensaje"
+  return status === 404 ? "invalido" : status === 409 ? "recargar" : status === 422 ? "campos" : status === 429 && sinRespuesta ? "comprobar" : "mensaje"
 }
 
-export const cambioDeTotal = (antes: number, ahora: number | null, pesos: (n: number) => string) =>
-  ahora == null || ahora === antes ? "" : `Antes era ${pesos(antes)} y ahora es ${pesos(ahora)}.`
+export const cambioDeTotal = (antes: number | null, ahora: number | null, pesos: (n: number) => string) =>
+  antes == null || ahora == null || ahora === antes ? "" : `Antes era ${pesos(antes)} y ahora es ${pesos(ahora)}.`
 
 type EstadoPedido = { nombre: string; tono: "info" | "ok" | "neutro"; titulo: string; lineas: string[] }
 
@@ -108,3 +113,22 @@ export function estadoDePedido(p: PedidoCliente, plazo: string | undefined, ahor
     }
   }
 }
+
+/** Qué decir de los datos de entrega, que la página no puede mostrar (SR-24). yaExistia: el envío no creó el pedido, ya estaba. */
+export function notaDePedido(estado: PedidoCliente["estado"], yaExistia: boolean): string {
+  const abierto = estado === "recibido" || estado === "confirmado"
+  if (yaExistia) {
+    return "Este pedido ya estaba registrado: valen los datos de entrega del primer envío."
+      + (abierto ? " Para cambiarlos, llámenos o escríbanos con el código de su cotización." : "")
+  }
+  return estado === "recibido" ? "Guarde este enlace para ver cómo va. Si algún dato quedó mal, escríbanos o acérquese al mostrador con el código." : ""
+}
+
+/** Antes, «escríbanos» y después, para enlazar la palabra a WhatsApp; null si no está. */
+export function partirEscribanos(texto: string): [string, string, string] | null {
+  const m = /escríbanos/i.exec(texto)
+  return m && [texto.slice(0, m.index), m[0], texto.slice(m.index + m[0].length)]
+}
+
+/** Solo el código: nunca el token ni los datos de entrega. */
+export const saludoWhatsapp = (codigo: string | null) => `Hola, tengo una pregunta sobre mi pedido o cotización${codigo ? ` ${codigo}` : ""}`

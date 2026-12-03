@@ -2,7 +2,8 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 
-const { tokenDeHash, enlaceAPedido, pantalla, revisar, cuerpo, primerError, trasFallo, cambioDeTotal, estadoDePedido, MUNICIPIOS, VACIO } =
+const { tokenDeHash, enlaceAPedido, pantalla, revisar, cuerpo, primerError, trasFallo, cambioDeTotal, estadoDePedido, MUNICIPIOS, VACIO,
+  tokenDeDireccion, notaDePedido, partirEscribanos, saludoWhatsapp } =
   await import("../lib/pedido.ts")
 
 const TOKEN = "pedido:12.0123456789abcdef0123456789abcdef"
@@ -90,7 +91,7 @@ test("el foco va al primer campo con error en el orden de la página", () => {
 })
 
 test("qué hacer cuando falla el envío", () => {
-  assert.deepEqual([404, 409, 422, 429, 500, 502, 504].map(trasFallo),
+  assert.deepEqual([404, 409, 422, 429, 500, 502, 504].map((s) => trasFallo(s)),
     ["invalido", "recargar", "campos", "mensaje", "sin_respuesta", "sin_respuesta", "sin_respuesta"])
   assert.equal(trasFallo(undefined), "sin_respuesta") // se cortó la conexión: no se sabe si llegó
 })
@@ -129,4 +130,37 @@ test("confirmado, entregado y cancelado no prometen llamada ni reserva con fecha
     return e.nombre
   })
   assert.deepEqual(nombres, ["Confirmado", "Entregado", "Cancelado"])
+})
+
+test("fuera de /pedido/ todavía no hay enlace que juzgar: Next pinta la página antes de cambiar la dirección", () => {
+  assert.equal(tokenDeDireccion("/solicitud/", ""), null)
+  assert.equal(tokenDeDireccion("/", "#" + TOKEN), null)
+  assert.equal(tokenDeDireccion("/pedido/", "#" + TOKEN), TOKEN)
+  assert.equal(tokenDeDireccion("/pedido", "#" + TOKEN), TOKEN)
+  assert.equal(tokenDeDireccion("/pedido/", ""), "")
+})
+test("un 429 después de un envío sin respuesta obliga a comprobar si el pedido existe", () => {
+  assert.equal(trasFallo(429, true), "comprobar")
+  assert.equal(trasFallo(429, false), "mensaje")
+  assert.deepEqual([404, 409, 422, 500, undefined].map((s) => trasFallo(s, true)), ["invalido", "recargar", "campos", "sin_respuesta", "sin_respuesta"])
+})
+test("sin total anterior no hay cambio que avisar", () => assert.equal(cambioDeTotal(null, 100, String), ""))
+test("si el pedido ya existía, dice que valen los datos del primer envío y cómo cambiarlos", () => {
+  for (const estado of ["recibido", "confirmado"]) assert.match(notaDePedido(estado, true), /primer envío.*Para cambiarlos, llámenos o escríbanos/, estado)
+  for (const estado of ["entregado", "cancelado"]) { // ya no hay nada que cambiar
+    assert.match(notaDePedido(estado, true), /primer envío/, estado)
+    assert.doesNotMatch(notaDePedido(estado, true), /cambiar/, estado)
+  }
+  assert.doesNotMatch(notaDePedido("recibido", false), /primer envío/)
+  assert.match(notaDePedido("recibido", false), /Si algún dato quedó mal, escríbanos/)
+  for (const estado of ["confirmado", "entregado", "cancelado"]) assert.equal(notaDePedido(estado, false), "", estado)
+})
+test("«escríbanos» se separa del resto del texto para enlazarlo, también en los mensajes de la API", () => {
+  assert.deepEqual(partirEscribanos("Ya se hicieron 3. Escríbanos o acérquese."), ["Ya se hicieron 3. ", "Escríbanos", " o acérquese."])
+  assert.deepEqual(partirEscribanos("Si algo quedó mal, escríbanos."), ["Si algo quedó mal, ", "escríbanos", "."])
+  assert.equal(partirEscribanos("El total cambió."), null)
+})
+test("el saludo de WhatsApp solo lleva el código", () => {
+  assert.equal(saludoWhatsapp("COT-7K2QX"), "Hola, tengo una pregunta sobre mi pedido o cotización COT-7K2QX")
+  assert.equal(saludoWhatsapp(null), "Hola, tengo una pregunta sobre mi pedido o cotización")
 })

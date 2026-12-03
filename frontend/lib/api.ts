@@ -17,12 +17,20 @@ function cookie(nombre: string): string {
   return fila ? decodeURIComponent(fila.split("=")[1]) : ""
 }
 
-export async function api<T = unknown>(
-  metodo: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+type Metodo = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
+
+export async function api<T = unknown>(metodo: Metodo, url: string, cuerpo?: unknown, extra: Record<string, string> = {}): Promise<T> {
+  return (await apiConEstado<T>(metodo, url, cuerpo, extra)).datos
+}
+
+/** Como api, para quien distingue 200 de 201 o necesita cortar la espera. */
+export async function apiConEstado<T>(
+  metodo: Metodo,
   url: string,
   cuerpo?: unknown,
-  extra: Record<string, string> = {}
-): Promise<T> {
+  extra: Record<string, string> = {},
+  signal?: AbortSignal
+): Promise<{ status: number; datos: T }> {
   const headers: Record<string, string> = { Accept: "application/json", ...extra }
   if (cuerpo !== undefined) headers["Content-Type"] = "application/json"
   if (metodo !== "GET") headers["X-CSRF-Token"] = cookie("carsystem_csrf")
@@ -31,13 +39,14 @@ export async function api<T = unknown>(
     headers,
     credentials: "same-origin",
     body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+    signal,
   })
-  if (r.status === 204) return null as T
+  if (r.status === 204) return { status: r.status, datos: null as T }
   const datos = await r.json().catch(() => ({}))
   if (!r.ok) {
     throw new ApiError(datos?.error?.mensaje ?? "Ocurrió un error.", r.status, datos?.error?.campos ?? {})
   }
-  return datos as T
+  return { status: r.status, datos }
 }
 
 export const pesos = (v: number | null | undefined) =>

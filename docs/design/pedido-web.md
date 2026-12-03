@@ -309,15 +309,18 @@ El ejemplo usa el descuento de 5 % para taller [H: `app/db/cargar.py`].
 | Sin precio | «Un asesor todavía está revisando su solicitud» y «Revisar de nuevo» |
 | Comprada por WhatsApp | «Ya confirmó esta compra por WhatsApp» |
 | Sin unidades | Mensaje con la referencia y «Revisar de nuevo»; conserva lo escrito |
-| Total distinto | El total de antes y el nuevo; conserva lo escrito. El botón vuelve después de 1 segundo |
+| Total distinto, al enviar o con «Revisar de nuevo» | El total de antes y el nuevo; conserva lo escrito. El botón vuelve después de 1 segundo |
 | Enviando | Campos y botón deshabilitados |
-| Se corta el envío, o error 5xx | «No sabemos si su pedido llegó. Intente de nuevo: no se duplicará» |
-| Límite de pedidos (429) | El mensaje de la API; conserva lo escrito |
+| Se corta el envío, pasan 30 segundos sin respuesta, o error 5xx | «No sabemos si su pedido llegó. Intente de nuevo: no se duplicará» |
+| Límite de pedidos (429) | El mensaje de la API; conserva lo escrito. Si un envío anterior quedó sin respuesta, primero consulta si el pedido existe y, si existe, lo muestra |
 | Pedido creado | Estado, código, productos, total, forma de entrega y cuándo lo llaman. Al recargar no se repite el plazo de la llamada |
+| El pedido ya existía (200, o la consulta anterior) | El pedido, que valen los datos de entrega del primer envío y cómo cambiarlos |
 | Recibido con la reserva vencida | Hasta cuándo se apartaron las unidades y que el pedido sigue abierto |
 | Confirmado, entregado o cancelado | El estado, sin prometer otra llamada |
 
 **Cambios al construirla:** el municipio empieza sin elegir, para que nadie pida a Medellín por descuido. La pausa de 1 segundo evita que el segundo clic de un doble clic acepte un total que el cliente no leyó. «Saltar al contenido» mueve el foco sin cambiar la dirección, porque borraría el enlace.
+
+**WhatsApp:** «escríbanos» es un enlace solo si hay un número configurado; el mensaje lleva el código de la cotización, nunca el token ni los datos de entrega. Cuando la página muestra un pedido, la pestaña olvida el enlace de la última cotización, y el botón flotante de las demás páginas vuelve al saludo general.
 
 **Mensajes:** «Escriba un teléfono de 10 dígitos» · «Elija el municipio» · «Escriba la dirección de entrega» · «Necesitamos su autorización para entregar el pedido».
 
