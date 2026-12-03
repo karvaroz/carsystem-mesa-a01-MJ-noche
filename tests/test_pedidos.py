@@ -1712,6 +1712,31 @@ def test_dos_ciclos_a_la_vez_escriben_un_solo_evento(cliente, cfg):
     assert sorted(e["registro_id"] for e in eventos_de_borrado(cfg)) == sorted(str(s) for s in sids)
 
 
+def test_otro_servidor_tiene_un_pedido_y_cada_uno_se_borra_y_registra_una_vez(cliente, cfg):
+    """Sin depender del azar: el otro servidor tiene una fila bloqueada, este hace las demás sin esperar y la siguiente pasada la completa."""
+    from app.reglas import pedidos
+
+    sids = [pedido_cerrado(cliente, cfg, correo=f"p{i}@example.com") for i in range(3)]
+    ocupado, libres = sids[1], [sids[0], sids[2]]
+    registrados = lambda: sorted(int(e["registro_id"]) for e in eventos_de_borrado(cfg))
+    otro, este = conectar(cfg), conectar(cfg)
+    otro.execute("BEGIN")
+    otro.execute("SELECT 1 FROM pedidos WHERE solicitud_id = ? FOR UPDATE", (ocupado,))
+    este.execute("SET lock_timeout = '3s'")  # si esperara la fila, falla aquí en vez de colgarse
+    try:
+        assert pedidos.borrar_datos_vencidos(este) == 2
+        assert registrados() == libres
+        assert [fila_pedido(cfg, s)["telefono"] for s in sids] == [None, "3001112233", None]
+        assert fila_pedido(cfg, ocupado)["datos_borrados_en"] is None
+    finally:
+        otro.execute("ROLLBACK")
+    fechas = {s: fila_pedido(cfg, s)["datos_borrados_en"] for s in libres}
+    assert pedidos.borrar_datos_vencidos(este) == 1  # solo el que faltaba
+    assert registrados() == sids and fila_pedido(cfg, ocupado)["telefono"] is None
+    assert pedidos.borrar_datos_vencidos(otro) == 0 and registrados() == sids
+    assert {s: fila_pedido(cfg, s)["datos_borrados_en"] for s in libres} == fechas
+
+
 def test_la_api_puede_borrar_y_registrar_sin_usuario(cliente, cfg):
     """Corre con el rol de la API (conectar), que no tiene DELETE sobre pedidos ni INSERT directo en auditoria."""
     from app.reglas import pedidos

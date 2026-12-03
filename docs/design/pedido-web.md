@@ -159,6 +159,11 @@ El borrado corre en el ciclo de seguimiento (`seguimiento.ciclo`, que el bucle r
 
 **Otros lugares con estos datos (revisado):** la auditoría solo guarda la forma de entrega (`pedido_web`), nada en `confirmar_pedido` ni en `borrar_datos_pedido`; Make y Gemini no los reciben; los registros no los llevan (`test_datos_personales_no_salen`); las respuestas de `/api/` no se guardan en caché (`no-store`); la bandeja solo los lee mientras la solicitud está abierta. **Los respaldos de la base hechos antes del borrado conservan el dato, por diseño**, hasta que ese respaldo se elimine según su propia retención.
 
+**Lo que este borrado no cubre:**
+- **Archivos de `scripts/respaldo.py`.** Cada respaldo queda en `respaldos/`, en el equipo de quien lo ejecuta, con teléfono, dirección y notas en texto legible. Nada los borra: conservan los datos hasta que una persona elimine el archivo. **Quién lo hace y en qué plazo lo decide el dueño** [PD-08]. Restaurar uno trae los datos de vuelta, y el ciclo los borra otra vez si ya pasaron los 30 días.
+- **Direcciones de otros límites.** `eventos_limite` también guarda la dirección de conexión con las claves de los demás límites por IP (por ejemplo `sol:`, `ped:` y la del inicio de sesión). Esas filas se borran solo cuando la misma dirección vuelve a usar ese límite; si no vuelve, se quedan. Corregirlo es otra tarea.
+- **Sin servidor no hay borrado.** Corre dentro de la aplicación: si no hay ningún servidor encendido, o si se vuelve a la versión anterior (que no conoce `pedidos`), no se borra nada. Al encender de nuevo esta versión, la primera pasada borra lo vencido.
+
 ### Despliegue y regreso
 
 1. Respaldo y migración v9 (la ejecuta el dueño). `python -m app.db.cargar` aplica las que falten en orden: si la base sigue en v7, también la v8 (marketing), que **cambia precios** ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md)). La versión anterior de la aplicación funciona con v9.
@@ -338,7 +343,7 @@ Ningún valor de «Propuesta» viene de las fuentes. El dueño aceptó las ocho 
 | PD-05 | Pedido mínimo | Ninguno |
 | PD-06 | Motivo al cancelar un pedido falso o sin respuesta | Usar los 5 actuales. Ninguno describe bien este caso y puede distorsionar el informe de pérdidas; agregar uno cambia una restricción de la base |
 | PD-07 | Descuento de taller sin verificar | Aceptarlo por ahora; el asesor lo revisa al llamar |
-| PD-08 | Texto de la autorización de datos | El de §8, revisado por quien responda por la Ley 1581 |
+| PD-08 | Texto de la autorización de datos | El de §8, revisado por quien responda por la Ley 1581. **Abierto:** quién borra los archivos de `respaldos/` y en qué plazo (§5) |
 
 ## 11. Solicitud de aprobación (GOV-AUTH-012, GOV-AUTH-008)
 
