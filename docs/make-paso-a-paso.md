@@ -110,6 +110,7 @@ No se crea aquí. Se crea dentro del módulo del agente, en el paso 6.
 | **Fields** → *Add item* (4 veces) | `wa_id` → mapea `from` · `mensaje_id` → mapea `id` · `texto` → mapea `text → body` · `nombre_perfil` → mapea `profile → name` |
 | **Parse response** | **Yes** |
 | **Timeout** (opciones avanzadas) | `40` |
+| **Errores HTTP** (opciones avanzadas) | Actívelo: «Return error if HTTP request fails» o, en la versión anterior del módulo, «Evaluate all states as errors» |
 
 3. **OK** → clic derecho en el módulo de WhatsApp → **Run this module only** y repite el mensaje de prueba. Luego **Run once** en el escenario para que el HTTP también corra.
 4. Abre la burbuja del HTTP → **Output → Data**. Debes ver:
@@ -199,6 +200,7 @@ Clic derecho en el agente → **Chat with Agent** (o *Run this module only* con 
 | **Fields** (7) | `mensaje_id` → `id` (módulo 1) · `codigo` → `Data → codigo` (módulo 4) · `respuesta` → `respuesta` (agente) · `intencion` → `intencion` (agente) · `acciones` → `acciones` (agente) · `resumen_conversacion` → `resumen_conversacion` (agente) · `objeciones` → `objeciones` (agente) |
 | **Parse response** | **Yes** |
 | **Timeout** | `40` |
+| **Errores HTTP** | Activado, como en el paso 4 |
 
 2. La respuesta trae `texto_final`, `avisar_vendedor` (sí/no) y, si es sí, `vendedor → correo`, `correo → asunto` y `correo → html`.
 3. La API ejecuta la `intencion` (tabla en [make-agente.md](make-agente.md#intenciones-del-agente-sin-herramientas)). Make solo envía `texto_final`: no arme textos propios con la respuesta del agente.
@@ -239,6 +241,10 @@ En cada uno de estos módulos: **HTTP «entrada»**, **agente** y **HTTP «salid
    - Receiver: `from`.
    - Text: `Tuve un problema para responderte 🙏 ¿Me escribes de nuevo en un momento?` (no prometa una llamada: este error no le avisa a ningún asesor)
 2. Después de ese módulo → **Flow control → Ignore**. Así la ejecución termina sin marcar error y el escenario no se desactiva.
+
+> **Compruébelo:** cambie una letra de `X-Agente-Key` en «entrada» y escriba al número. Debe llegar el mensaje de error; si no llega nada, falta activar los errores HTTP (paso 4). Deje la clave como estaba y repita la prueba en «salida».
+>
+> **Después de un error en «salida», mire la bandeja:** la compra pudo quedar confirmada aunque Make no recibiera la respuesta. En ese caso el correo al vendedor no se repite y hay que avisarle a mano.
 
 > Make puede desactivar un escenario después de varios errores seguidos. Con este manejo, el escenario no se cae por una falla puntual de la API o de la IA.
 
@@ -338,6 +344,7 @@ La API envía todos los correos a **un solo webhook** con un campo `tipo`; los t
 | El agente no llena `intencion` o `acciones` | Response format en *Text* | Cámbialo a *Data structure* (paso 6.9) |
 | El mensaje sale en Make pero no llega al celular | El número no está registrado, o pasaron más de 24 h desde el último mensaje del cliente | Registrar el número; que el cliente escriba primero |
 | Llega el resumen pero nunca el correo | El cliente no respondió «sí» justo después del resumen, o la ruta B1 tiene mal el filtro booleano | Usar **Boolean operators → Equal to → true** |
+| Con dos cotizaciones en el mismo celular, el agente responde sobre la otra | Un mensaje sin código usa siempre la cotización más reciente vinculada a ese número | Escribe el código en el mensaje, también al confirmar: `Sí, COT-XXXXX` |
 | Gmail: «invalid_grant» | Venció la autorización de la app de Google en modo de prueba | Publicar la app de Google y reautorizar la conexión |
 
 ---
