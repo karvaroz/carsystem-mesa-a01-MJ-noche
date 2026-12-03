@@ -1,5 +1,6 @@
-"""Migración v8: tramos de descuento por volumen y margen mínimo del 27 % del precio (TASK-MKT-01)."""
+"""Tramos de descuento por volumen y margen mínimo del 27 % del precio: migración v8, motor y administración (TASK-MKT-01 y 02)."""
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
 import pytest
@@ -7,7 +8,7 @@ import pytest
 from app.db.conexion import RAIZ_DB, conectar
 from app.reglas import precio
 from scripts import respaldo
-from tests.conftest import solicitud
+from tests.conftest import entrar, solicitud
 
 V8 = RAIZ_DB / "migraciones" / "v8.sql"
 TRAMOS = [(500_000, 1.0), (1_000_000, 2.0), (2_000_000, 3.0)]
@@ -141,6 +142,14 @@ def test_referencia_sin_capacidad_no_cuenta_ni_recibe_volumen(cfg):
     assert total == 1_165_000 and [l.volumen_pct for l in lineas] == [0, 0]
 
 
+def test_referencia_sin_capacidad_no_frena_el_tramo_de_las_demas(cfg):
+    conectar(cfg, cfg.database_url_admin).execute("UPDATE existencias SET costo_promedio_cop = 503000 WHERE sku = 'EL-402'")
+    conn, pedido = conectar(cfg), _items({"EL-402": 1, "RE-501": 2})
+    assert [l.volumen_pct for l in precio.cotizar(conn, cfg, "Particular", pedido)[0]] == [0, 1]
+    alternador = precio.cotizar(conn, cfg, "Taller", pedido)[0][0]
+    assert (alternador.precio_unitario, alternador.descuento_pct) == (689_100, 5)  # conserva su segmento, hasta el piso
+
+
 @pytest.mark.parametrize("segmento", ["Taller", "Particular"])
 def test_ninguna_linea_baja_del_27_por_ciento(cfg, segmento):
     conn = conectar(cfg)
@@ -165,3 +174,62 @@ def test_descuento_para_toma_el_mayor_entre_oferta_y_volumen(cfg):
     conn = conectar(cfg)
     assert precio.descuento_para(conn, "Taller", "FR-101") == 5  # sin volumen, como antes
     assert precio.descuento_para(conn, "Taller", "FR-101", volumen=2) == 7
+
+
+# --- Administración de los tramos (TASK-MKT-02) ----------------------------------------------------------------
+
+NUEVO = {"tipo": "volumen", "porcentaje": 4, "subtotal_minimo_cop": 5_000_000}
+
+
+def _estado(cfg):
+    """Reglas y auditoría completas: un rechazo no puede dejar nada escrito a medias."""
+    conn = conectar(cfg)
+    return [conn.execute(q).fetchall() for q in ("SELECT * FROM reglas_precio ORDER BY regla_id", "SELECT COUNT(*) FROM auditoria")]
+
+
+def test_gerencia_crea_y_edita_un_tramo_con_auditoria(cliente, cfg):
+    h = entrar(cliente, "gerente1")
+    rid = cliente.post("/api/reglas-precio", headers=h, json=NUEVO).json()["id"]
+    assert cliente.put(f"/api/reglas-precio/{rid}", headers=h, json=NUEVO | {"porcentaje": 5}).status_code == 200
+    g = next(x for x in cliente.get("/api/reglas-precio", headers=h).json() if x["id"] == rid)
+    assert (g["subtotal_minimo_cop"], g["porcentaje"], g["tipo"]) == (5_000_000, 5, "volumen")
+    eventos = conectar(cfg).execute("SELECT accion, usuario_id, creado_en FROM auditoria WHERE tabla = 'reglas_precio' AND registro_id = ?"
+                                    " ORDER BY auditoria_id", (str(rid),)).fetchall()
+    assert {"crear_regla", "editar_regla"} <= {e["accion"] for e in eventos}
+    assert all(e["usuario_id"] and e["creado_en"] for e in eventos)  # quién y cuándo
+    assert precio.tramo_volumen(conectar(cfg), 5_000_000) == 5  # las cotizaciones nuevas lo usan
+
+
+@pytest.mark.parametrize("cambio, codigo", [
+    ({"subtotal_minimo_cop": None}, 422), ({"subtotal_minimo_cop": 0}, 422), ({"subtotal_minimo_cop": 3_000_000_000}, 422),
+    ({"segmento": "Taller"}, 422), ({"sku": "FR-101"}, 422), ({"tipo": "oferta", "vigente_hasta": "2099-01-01"}, 422),
+    ({"subtotal_minimo_cop": 500_000}, 409),
+])
+def test_tramo_invalido_o_repetido(cliente, cfg, cambio, codigo):
+    h = entrar(cliente, "gerente1")
+    rid = cliente.post("/api/reglas-precio", headers=h, json=NUEVO).json()["id"]
+    antes = _estado(cfg)
+    for r in (cliente.post("/api/reglas-precio", headers=h, json=NUEVO | cambio),
+              cliente.put(f"/api/reglas-precio/{rid}", headers=h, json=NUEVO | cambio)):
+        assert r.status_code == codigo
+        if codigo == 409:
+            assert r.json()["error"]["mensaje"] == "Ya hay un tramo activo desde ese valor. Edítelo o desactívelo primero."
+    assert _estado(cfg) == antes
+
+
+def test_reactivar_un_tramo_repetido_da_409(cliente):
+    h = entrar(cliente, "gerente1")
+    rid = cliente.post("/api/reglas-precio", headers=h, json=NUEVO | {"subtotal_minimo_cop": 500_000, "activo": False}).json()["id"]
+    assert cliente.put(f"/api/reglas-precio/{rid}", headers=h, json=NUEVO | {"subtotal_minimo_cop": 500_000}).status_code == 409
+
+
+def test_dos_envios_simultaneos_crean_un_solo_tramo(cliente, cfg):
+    h = entrar(cliente, "gerente1")
+    with ThreadPoolExecutor(4) as hilos:
+        codigos = list(hilos.map(lambda _: cliente.post("/api/reglas-precio", headers=h, json=NUEVO).status_code, range(4)))
+    assert sorted(codigos) == [201, 409, 409, 409]
+    assert _tramos(conectar(cfg)) == [*TRAMOS, (5_000_000, 4.0)]
+
+
+def test_un_asesor_no_crea_tramos(cliente):
+    assert cliente.post("/api/reglas-precio", headers=entrar(cliente, "asesor1"), json=NUEVO).status_code == 403

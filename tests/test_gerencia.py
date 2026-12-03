@@ -44,7 +44,7 @@ def test_oferta_antigua_sin_fecha_final_se_puede_desactivar(cliente, cfg):
 
 
 def test_margen_minimo_visible_solo_para_gerencia(cliente):
-    assert cliente.get("/api/margen-minimo", headers=entrar(cliente, "gerente1")).json() == {"porcentaje": 36.99}
+    assert cliente.get("/api/margen-minimo", headers=entrar(cliente, "gerente1")).json() == {"porcentaje": 36.99, "del_precio_pct": 27.0}
     assert cliente.get("/api/margen-minimo", headers=entrar(cliente, "asesor1")).status_code == 403
 
 

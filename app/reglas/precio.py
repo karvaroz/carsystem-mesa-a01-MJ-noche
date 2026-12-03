@@ -35,6 +35,11 @@ def piso(costo: int, margen_pct: float) -> int:
     return _centena_arriba(costo * (1 + margen_pct / 100.0))
 
 
+def margen_del_precio(margen_pct: float) -> float:
+    """El margen sobre el costo, expresado como parte del precio: 36,99 % sobre el costo es 27 % del precio."""
+    return round(100 * margen_pct / (100 + margen_pct), 1)
+
+
 def capacidad_pct(precio_lista: int, costo: int, margen_pct: float) -> float:
     """Descuento máximo sobre la lista hasta el piso, en porcentaje; nunca negativo."""
     return max(0.0, (1 - piso(costo, margen_pct) / precio_lista) * 100.0)
