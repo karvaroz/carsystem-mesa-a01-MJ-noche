@@ -15,6 +15,8 @@ import { api, dia, pesos } from "@/lib/api"
 import { escenario } from "@/lib/escenario.mjs"
 import { cn } from "@/lib/utils"
 
+import { Publicaciones } from "./publicaciones"
+
 type Grupo = { grupo: string; clientes: number; compras: number; valor_cop: number; valor_pct: number | null; cotizaciones: number; ganadas: number; conversion_pct: number | null }
 type Cliente = { cliente_id: string; nombre: string; segmento: string; compras: number; valor_cop: number; dias: number | null; grupo: string }
 type Referencia = { sku: string; producto: string; margen_lista_pct: number | null; descuento_maximo_pct: number | null; existencias: number; punto_reorden: number; reponer: boolean }
@@ -216,6 +218,7 @@ export default function Marketing() {
           </section>
         </div>
       )}
+      <Publicaciones />
     </Pagina>
   )
 }

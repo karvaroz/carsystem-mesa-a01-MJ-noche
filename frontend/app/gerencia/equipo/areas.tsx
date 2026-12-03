@@ -5,11 +5,10 @@ import { useState } from "react"
 import { DialogoFormulario, type Recurso } from "@/components/dialogo-formulario"
 import { CargandoTabla, EstadoError } from "@/components/estados"
 import { TablaDatos } from "@/components/tabla-datos"
+import { ANCHO, AreaTexto, exigirTexto } from "@/components/texto-formulario"
 import { Button } from "@/components/ui/button"
 import { api } from "@/lib/api"
 import type { Area } from "@/lib/equipo"
-
-import { ANCHO, AreaTexto, exigirTexto } from "./partes"
 
 function Formulario({ area, cerrar, recargar }: { area: Area; cerrar: () => void; recargar: () => void }) {
   const [responsabilidad, setResponsabilidad] = useState(area.responsabilidad)
