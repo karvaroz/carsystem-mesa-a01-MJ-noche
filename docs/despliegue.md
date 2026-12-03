@@ -304,6 +304,8 @@ No empiece si falta alguna:
    - `pg_default_acl` no da permisos sobre tablas nuevas (`tipo` = `r`) del esquema `carsystem`, ni para todos los esquemas (`esquema` = `-`). **Deténgase** si aparece alguno para un rol distinto del dueño: ese rol leería teléfonos y direcciones.
 
    Haga también el SQL del paso 2 de «Publicar la página Productos»: los dos permisos y los dos triggers de la v9. **Deténgase** si falta alguno. Si la base estaba en una versión menor que 8, haga además las comprobaciones de precios del paso 2 de «Publicar el descuento por volumen…».
+
+   **Al terminar, cierre la conexión:** ejecute `unset DATABASE_URL_ADMIN DATABASE_URL` y cierre el túnel (Ctrl+C). El túnel pasa por un servidor que *Desplegar* reemplaza (y Terraform también, si cambia la plantilla de lanzamiento): se cortaría solo. Para el SQL del paso 8 se prepara otra vez («Volver a preparar la conexión», abajo).
 4. **Terraform** (en `infra/prod`), **antes de publicar la interfaz**: `terraform plan -out plan.bin`, léalo entero, `terraform apply plan.bin` y `rm plan.bin`. Debe cambiar la función `carsystem-rutas` de CloudFront, con `/pedido` y las demás páginas que falten: `/gerencia/productos`, `/gerencia/vendedores` y `/marketing`. Sin este paso, los enlaces de los pedidos y esas páginas muestran «Página no encontrada». Qué es normal y cuándo no aplicar: paso 3 de la sección siguiente.
    - **IPv6 en la entrada:** debe estar apagado. El código no lo enciende (`is_ipv6_enabled` no aparece en `infra/`). Compruébelo en la distribución: `aws cloudfront get-distribution-config --id <CLOUDFRONT_ID> --query DistributionConfig.IsIPV6Enabled` responde `false`. Si responde `true`, revise BR-20 antes de seguir: el límite diario cuenta redes /64, y quien tenga una red mayor obtiene muchas.
    - **`SECRET_KEY`:** todos los servidores usan el mismo valor, el de `/carsystem/prod/app/SECRET_KEY`. No lo cambie durante la publicación: los enlaces ya enviados dejarían de servir, y con dos valores a la vez fallarían según el servidor que responda.
@@ -314,7 +316,23 @@ No empiece si falta alguna:
    - **Historial de ejecuciones:** revise cuánto tiempo guarda Make los datos que recibe. Trae nombre, correo y el enlace del pedido, que sirve para pedir hasta que vence la cotización.
    - **Instrucciones del agente:** agregue una línea sobre `pedido_web`, por ejemplo: «Si el contexto trae `pedido_web: true`, el cliente ya pidió en la web: no ofrezcas comprar ni cambiar productos por WhatsApp; para cambiar los datos de entrega, dile que un asesor le ayuda». La API ya rechaza esos cambios; la línea evita que el agente los ofrezca.
 
-   **Cómo comprobarlo:** envíe al escenario un `pedido` de prueba con un correo suyo y `<b>Prueba</b>` como nombre. El correo debe mostrar las etiquetas como texto.
+   **Cómo comprobarlo:** envíe estos datos ficticios al webhook del escenario **activo**, desde una terminal en su equipo. Cambie solo el correo, por uno suyo. La dirección del webhook es un secreto: se pide sin mostrarla y no queda en el historial.
+   ```bash
+   read -rs URL_MAKE
+   CORREO='<su correo>'
+   ID=-1
+   curl -sS -w ' %{http_code}\n' -H 'Content-Type: application/json' "$URL_MAKE" -d '{"tipo":"pedido","correo":"'"$CORREO"'","nombre":"<b>Prueba</b>","solicitud_id":'"$ID"',"codigo":"COT-AAAAA","items":[{"sku":"FR-101","producto":"Disco <i>de prueba</i> & más","cantidad":2,"precio_unitario":100000}],"total":200000,"entrega":"recoger","plazo":"en los próximos 15 minutos","pedido_url":"https://example.com/pedido/#prueba"}'
+   for MOTIVO in 'Prueba: entró a la bandeja' 'Pedido web por confirmar'; do
+     curl -sS -w ' %{http_code}\n' -H 'Content-Type: application/json' "$URL_MAKE" -d '{"tipo":"aviso_asesor","destinatarios":["'"$CORREO"'"],"solicitud_id":'"$ID"',"urgencia":null,"motivo":"'"$MOTIVO"'","enlace":"https://example.com"}'
+   done
+   ```
+   - **`solicitud_id` es negativo a propósito.** Los números reales empiezan en 1 y `solicitud_id` + `tipo` es la llave de duplicados: con uno real, Make filtraría después el correo de ese cliente. Para repetir la prueba use `ID=-2`, `-3`…, porque el mismo número ya quedó registrado.
+   - Las tres respuestas terminan en 200. Eso solo dice que Make recibió los datos: mire los correos.
+   - Llega **un** correo `pedido` que muestra `<b>Prueba</b>` y `<i>de prueba</i>` como texto, sin negrita ni cursiva.
+   - Llegan **dos** correos `aviso_asesor`. Si llega uno, falta `motivo` en la llave.
+   - Repita el primer `curl` sin cambiar `ID`: no debe llegar otro correo.
+
+   Deje esa terminal abierta para el paso 7 o ejecute `unset URL_MAKE CORREO ID`.
 6. **Desplegar** (Actions → *Desplegar*, sobre `main`) y esperar a que quede en verde. Publica la interfaz, con la página `/pedido/`, y después los servidores: así la página existe antes de que la API nueva envíe el primer enlace. Mientras se reemplazan, las dos versiones responden a la vez: **nadie cierra pedidos web**. La bandeja nueva funciona con la API anterior, pero no muestra pedidos hasta que termine. Durante esos minutos también valen los avisos del paso 4 de «Publicar la página Productos» y, si *Marketing* no estaba publicada, los del paso 4 de su sección: **nadie crea ni edita productos ni reglas de precio** hasta que termine y recargue la página.
    **Si queda en rojo,** siga «Si *Desplegar* falla».
    **Cómo comprobarlo, con *Desplegar* en verde:**
@@ -322,7 +340,15 @@ No empiece si falta alguna:
    - `curl -s https://<dominio>.cloudfront.net/api/pedido` responde «Este enlace no es válido.» Si dice otra cosa, todavía atiende la versión anterior.
    - Las listas «Cómo comprobarlo, con *Desplegar* en verde» de las páginas que se publican por primera vez: *Productos* (paso 4 de su sección), *Vendedores* (punto 3 de la suya) y *Marketing* (paso 4 de la suya).
 7. **Make, después de *Desplegar*:** agregue el botón «Confirmar pedido» al correo `respuesta`, solo si `pedido_url` trae un valor. La API anterior no lo enviaba: puesto antes, el botón habría quedado sin enlace.
-8. **Prueba con pedidos reales.** Use una referencia con varias unidades y un correo suyo. Aparta unidades y cuenta en los indicadores.
+   **Cómo comprobarlo,** en la terminal del paso 5 (si la cerró, repita las tres primeras líneas): llegan dos correos, uno con el botón y otro sin él. Para repetirla, use otros números negativos. Al final se borran las variables:
+   ```bash
+   for CASO in '-101 ,"pedido_url":"https://example.com/pedido/#prueba"' '-102 '; do
+     curl -sS -w ' %{http_code}\n' -H 'Content-Type: application/json' "$URL_MAKE" -d '{"tipo":"respuesta","correo":"'"$CORREO"'","nombre":"Prueba","solicitud_id":'"${CASO%% *}"',"codigo":"COT-AAAAA","precio_total":200000,"vigencia_hasta":"2026-12-31T00:00:00Z","items":[{"sku":"FR-101","producto":"Disco","cantidad":2,"precio_unitario":100000}],"mensaje":"Correo de prueba"'"${CASO#* }"'}'
+   done
+   unset URL_MAKE CORREO ID MOTIVO CASO
+   ```
+8. **Prueba con pedidos reales.** Primero haga «Volver a preparar la conexión» (abajo): los servidores son otros. Use una referencia con varias unidades y un correo suyo. Aparta unidades y cuenta en los indicadores.
+   - **Antes de dar por terminada la publicación,** complete las listas del paso 6: la de *Productos* (paso 4 de su sección, con la foto real) y, **si la base estaba por debajo de la 8**, la de *Marketing* (paso 4 de «Publicar el descuento por volumen…»): `/api/marketing`, las reglas y el margen en *Precios y reglas*, y el pedido de 2 MO-202 por $831.600. Solo entonces avise que ya se pueden crear y editar productos y reglas de precio, con la página recargada.
    - Pida un precio en la web y confirme el pedido. Llegan el correo al cliente y el aviso al personal.
    - En la bandeja sale primero, con «Pedido web» y «teléfono sin verificar». Confírmelo: pasa a *Por cerrar*, y *Existencias* muestra las unidades reservadas.
    - Abra el enlace del cliente varias veces: siempre responde. Si a veces dice «Este enlace no es válido», los servidores tienen distinta `SECRET_KEY`.
@@ -342,27 +368,50 @@ No empiece si falta alguna:
 
    Al terminar, ejecute `unset DATABASE_URL_ADMIN DATABASE_URL` y cierre el túnel.
 
+### Volver a preparar la conexión
+Hace falta después de cada reemplazo de servidores: el del paso 6, el de Terraform si cambió la plantilla, y el de volver a la versión anterior.
+1. **Busque el servidor nuevo.** El identificador que usó antes ya no existe. Elija uno que diga `InService` y `Healthy`:
+   ```bash
+   aws autoscaling describe-auto-scaling-groups --region us-east-2 --auto-scaling-group-names carsystem-api --query 'AutoScalingGroups[0].Instances[].[InstanceId,LifecycleState,HealthStatus]' --output text
+   ```
+2. **Abra el túnel** con el comando del paso 9.2 del runbook y ese identificador. Déjelo abierto.
+3. **En otra terminal,** en la raíz del repositorio y con el entorno de Python activo, exporte las dos variables con las cuatro primeras líneas del paso 9.4 (de `read -rs CLAVE_OWNER` a `unset CLAVE_OWNER`). **No ejecute `cargar`.**
+4. **Pegue otra vez la función `consulta`** («Antes de empezar», punto 3, de la sección siguiente): solo existe en la terminal donde se pegó.
+5. **Compruebe que es la base correcta:** `SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';` da la versión del paso 3.
+
+Al terminar, `unset DATABASE_URL_ADMIN DATABASE_URL` y Ctrl+C en el túnel.
+
 ### Si la producción está por debajo de la versión 8
 `cargar` aplica también la v8, que cambia precios, y, por debajo de la 7, las de las fotos y las campañas. Publicar primero la v8 sola ya no es posible: `main` trae todas. Siga los mismos pasos y, además:
 1. **Antes del respaldo:** la regla de **margen** de «Publicar el descuento por volumen…», «Antes de empezar», punto 4. Si es mayor que 36,99, no hay ninguna o hay duda, **deténgase y pregunte:** la v8 bajaría el precio mínimo.
 2. **Por debajo de la 7,** siga también «Activar las fotos en un entorno ya desplegado». Su migración y su Terraform son los mismos de los pasos 3 y 4: hágalos una sola vez. El plan trae el bucket de fotos y el reemplazo de los servidores: espere `Successful` antes del paso 6.
 3. **Desde el paso 3 rige el margen del 27 %,** aunque la aplicación anterior siga activa («Qué cambia desde este paso», en el paso 2 de la sección del descuento). Avise al personal.
 4. **Después del paso 3:** 36,99 y tres tramos activos, y `precio_minimo('EL-401')`, con el SQL del paso 2 de esa sección. **Deténgase** si falta alguna regla.
-5. **Después del paso 6:** la lista de *Marketing* (`/api/marketing` responde 401, el pedido con descuento).
+5. **Durante el paso 6:** nadie crea ni edita reglas de precio hasta que termine y recargue la página. *Precios y reglas* muestra unos minutos los tramos como «Pedidos desde $0»: no los corrija, están bien («Es normal durante esos minutos», paso 4 de la sección del descuento).
+6. **Después del paso 6:** la lista «Cómo comprobarlo, con *Desplegar* en verde» de ese mismo paso 4, completa.
 
 ### Volver a la versión anterior al pedido web
 La versión anterior funciona con la base migrada: no deshaga las migraciones ni borre la tabla. La base se queda en 10. Pero **no muestra los pedidos, no respeta sus reservas, no abre los enlaces de los clientes y no borra los datos de entrega.**
 
-1. **Atienda los pedidos abiertos antes de volver.** Mientras la bandeja nueva funcione, llame a cada cliente y cierre la solicitud: como venta si ya se entregó, o como perdida si no. Si no alcanza a cerrar alguno, avísele al cliente y anote dónde corresponda el número de la solicitud: en la versión anterior sale como una cotización más, y otra persona puede vender sus unidades. Esta consulta los lista sin datos personales:
+1. **Atienda los pedidos abiertos antes de volver.** Mientras la bandeja nueva funcione, hable con cada cliente y cierre la solicitud: como venta si ya se entregó, o como perdida si no. **Si el cliente tiene crédito, no llame al teléfono del pedido** (SR-34): hable con un contacto que ya esté en los registros de la empresa, o exija pago de contado antes de entregar. Si no alcanza a cerrar alguno, avísele al cliente y anote dónde corresponda el número de la solicitud: en la versión anterior sale como una cotización más, y otra persona puede vender sus unidades. Esta consulta los lista sin datos de contacto, y dice quién tiene crédito. Prepare antes la conexión («Volver a preparar la conexión», arriba):
    ```sql
-   SELECT s.solicitud_id, s.codigo, p.entrega, p.confirmado_en IS NOT NULL AS confirmado, p.reservado_hasta
-   FROM carsystem.pedidos p JOIN carsystem.solicitudes s USING (solicitud_id)
+   SELECT s.solicitud_id, s.codigo, c.dias_credito, p.entrega, p.confirmado_en IS NOT NULL AS confirmado, p.reservado_hasta
+   FROM carsystem.pedidos p JOIN carsystem.solicitudes s USING (solicitud_id) JOIN carsystem.clientes c USING (cliente_id)
    WHERE s.estado = 'precio_enviado' ORDER BY s.solicitud_id;
    ```
-   Repítala al terminar el paso 3: pueden entrar pedidos hasta que se apague el último servidor nuevo.
+   **Guarde los números.** Los pedidos que entren después se atienden en el paso 4.
 2. **En Make,** quite el botón «Confirmar pedido» del correo `respuesta`. Los correos ya enviados conservan un enlace que dejará de abrir.
 3. **Publique la versión anterior** con los niveles 2 y 3 de «Revertir» (sección siguiente). Los precios no cambian con esto: si también quiere los anteriores, haga el nivel 1. Si esa versión tampoco incluía *Productos*, desaparece la página, pero los productos creados siguen en el catálogo; sus permisos pueden quedarse («Revertir» de su sección).
-4. **Borre los datos de entrega a mano,** porque la versión anterior no lo hace. Ejecútelo el mismo día y después **una vez por semana**, hasta publicar de nuevo esta versión o hasta que dé 0 y no queden pedidos con datos. Borra lo mismo que el sistema (teléfono, municipio, dirección y notas de las solicitudes cerradas hace más de 30 días) y deja un evento por pedido. No se puede deshacer:
+4. **Atienda los pedidos que llegaron durante el regreso.** Pueden entrar hasta que se apague el último servidor nuevo, y la bandeja anterior no muestra su teléfono ni su dirección.
+   - Prepare la conexión otra vez: el paso 3 reemplazó los servidores. Repita la consulta del paso 1 y separe los números que no estaban.
+   - **Con crédito (`dias_credito` mayor que 0):** no necesita el teléfono del pedido. Hable con un contacto que ya esté en los registros de la empresa.
+   - **Sin crédito:** si la solicitud tiene correo, la bandeja anterior lo muestra; escríbale. Si no tiene, o es urgente, lea los datos de **ese** pedido, uno a la vez, y llámelo:
+     ```sql
+     SELECT telefono, entrega, municipio, direccion, notas FROM carsystem.pedidos WHERE solicitud_id = <número>;
+     ```
+     Son datos personales: no los guarde en un archivo, no los pegue en un chat ni haga capturas, y limpie la pantalla al terminar (`clear`). El teléfono no está verificado.
+   - Después, cierre la solicitud en la bandeja anterior como venta o como perdida. Esa versión no respeta la reserva: antes de prometer la entrega, revise que haya unidades. Tampoco compara los totales: si el que muestra la bandeja no es el que aceptó el cliente (`SELECT total_cop FROM carsystem.pedidos WHERE solicitud_id = <número>;`), no la cierre como venta; acuerde el total, ciérrela como perdida y registre una nueva.
+5. **Borre los datos de entrega a mano,** porque la versión anterior no lo hace. Use la misma preparación de la conexión. Ejecútelo el mismo día y después **una vez por semana**, hasta publicar de nuevo esta versión o hasta que dé 0 y no queden pedidos con datos. Borra lo mismo que el sistema (teléfono, municipio, dirección y notas de las solicitudes cerradas hace más de 30 días) y deja un evento por pedido. No se puede deshacer:
    ```sql
    SET search_path TO carsystem, pg_temp;
    WITH borrados AS (
