@@ -123,7 +123,7 @@ Rutas que cambian:
 
 ## Descuento por volumen y página Marketing (2026-12-02)
 
-Esquema v8 ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [DESIGN-MKT-01](DESIGN-MKT-01.md) §6 y §7). La aplicación exige la versión 8.
+Esquema v8 ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [DESIGN-MKT-01](DESIGN-MKT-01.md) §6 y §7). La aplicación exigía la versión 8 (hoy exige la 9, por la v9 de abajo).
 
 | Método y ruta | Rol | Cambio |
 |---|---|---|
@@ -153,7 +153,7 @@ Respuesta de `GET /api/marketing`:
 
 ## Productos (2026-12-03)
 
-Esquema v9 ([ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md), [DESIGN-PROD-01](DESIGN-PROD-01.md) §6, con los cambios de su §14). La aplicación exige la versión 9. Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403. Los modelos Pydantic de `app/api/productos.py` son la fuente del contrato.
+Esquema v9 ([ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md), [DESIGN-PROD-01](DESIGN-PROD-01.md) §6, con los cambios de su §14). La aplicación exige la versión 9. Las rutas de `/api/productos` y `/api/proveedores` son solo para **gerencia**: sin sesión 401, asesor 403. `/api/imagenes` conserva sus permisos: su `GET` y las fotos de solicitudes también las puede usar un asesor. Los modelos Pydantic de `app/api/productos.py` son la fuente del contrato.
 
 | Método y ruta | Cambio |
 |---|---|

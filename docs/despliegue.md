@@ -228,7 +228,7 @@ Decisión: [ADR-010](architecture/decisions/ADR-010-volumen-y-margen.md). Diseñ
 Los comandos y el SQL se ensayaron el 2026-12-02 en copias locales, con un dueño sin permisos de superusuario como el de RDS. Lo que depende de AWS o de GitHub no se ha ejecutado para esta versión.
 
 ### Antes de empezar
-1. **Código.** El cambio está fusionado en `main` con el CI en verde, y su copia local está en ese `main` (`git switch main && git pull`). Fusionar no publica nada. Trabaje en la raíz del repositorio con el entorno de Python activo.
+1. **Código.** El cambio está fusionado en `main` con el CI en verde, y su copia local está en ese `main` (`git switch main && git pull`). Fusionar no publica nada. Trabaje en la raíz del repositorio con el entorno de Python activo. **Si `main` ya incluye la migración v9 (página Productos), no use esta sección sola:** el paso 2 aplicaría la v8 y la v9 juntas y dejaría la versión en 9. Siga «Publicar la página Productos», apartado «Si la producción está por debajo de la versión 8», que remite a los pasos de esta sección.
 2. **Conexión.** Abra el túnel (paso 9.2 del runbook) y déjelo abierto. No suspenda procesos del Auto Scaling group. En otra terminal exporte `DATABASE_URL_ADMIN` **y** `DATABASE_URL` con la URL del dueño, como en el paso 9.4, pero sin ejecutar `cargar` ni el último `unset`. Use esa misma terminal hasta terminar el paso 2.
 3. **Para ejecutar el SQL de esta guía** sin instalar `psql`, pegue esto una vez en esa terminal:
 
@@ -257,10 +257,11 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
    FROM carsystem.reglas_precio WHERE tipo = 'margen_minimo' ORDER BY vigente_desde;
    ```
    **Versión.** Es desconocida hasta que la lea.
-   - **7:** siga.
+   - **7:** siga. Con código que incluye la v9, el paso 2 deja la versión en **9**, no en 8 (véanse las notas «con la v9» más abajo).
    - **Menor que 7:** el paso 2 aplica también las migraciones que falten (v6 y v7 llevan las fotos y las campañas). Siga además «Activar las fotos en un entorno ya desplegado».
    - **8:** la migración ya se aplicó. No la repita: haga las comprobaciones del paso 2 y siga con el paso 3.
-   - **Mayor que 8, o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
+   - **9, con código que incluye la v9:** es la versión correcta tras migrar con la v9 (no es «otra base»). Haga las comprobaciones de este paso 2 y las de «Publicar la página Productos».
+   - **Mayor que 8 con código que no incluye la v9, mayor que 9, o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
 
    **Margen.** Rige la regla activa con el `vigente_desde` más reciente que ya empezó y no ha terminado. Es la que vuelve a regir si revierte.
    - **36,99 o menos (por ejemplo, 20):** siga.
@@ -292,7 +293,7 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
      auditoria: 4 más (47 → 51)
      reglas_precio: 4 más (2 → 6)
    ```
-   Los totales cambian según la base. Con un respaldo de la versión 8 dice `OK, mismos conteos`. `ERROR, conteos distintos` lista las tablas que no cuadran: si nadie estaba usando la base en ese momento, no confíe en ese respaldo.
+   Los totales cambian según la base. Con un respaldo de la versión 8 dice `OK, mismos conteos`. Con código que incluye la v9, la copia de un respaldo de la versión 7 queda en la 9 (la v9 no agrega filas): donde esta guía dice 8 para la versión de la copia, lea 9. `ERROR, conteos distintos` lista las tablas que no cuadran: si nadie estaba usando la base en ese momento, no confíe en ese respaldo.
 2. **Migración v8.** En la misma terminal:
    ```bash
    python -m app.db.cargar
@@ -310,12 +311,12 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
 
    **Cómo comprobarlo:**
    ```sql
-   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';   -- 8
+   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';   -- 8 (9 con código que incluye la v9)
    SELECT regla_id, tipo, subtotal_minimo_cop, porcentaje, activo FROM carsystem.reglas_precio
    WHERE tipo IN ('margen_minimo', 'volumen') ORDER BY regla_id;       -- 36,99 y tres tramos, activos
    SELECT carsystem.precio_minimo('EL-401');                           -- 379463 si su costo sigue en $277.000
    ```
-   La regla de margen anterior también sale activa: es normal, rige la más reciente. Los porcentajes se ven con punto (`36.99`). **Deténgase** si la versión no es 8 o falta alguna de las cuatro reglas: no siga con el paso 4.
+   La regla de margen anterior también sale activa: es normal, rige la más reciente. Los porcentajes se ven con punto (`36.99`). **Deténgase** si la versión no es 8 (con código que incluye la v9, debe ser 9) o falta alguna de las cuatro reglas: no siga con el paso 4.
 
    **Qué cambia desde este paso, aunque la aplicación anterior siga activa:**
    - El margen mínimo pasa a 27 % del precio con IVA. Si antes regía 20, con los precios y costos iniciales, la batería EL-401 de un taller sube de $365.800 a $379.500 y el alternador EL-402 de $655.500 a $680.900 (pedidos pequeños).
@@ -344,7 +345,7 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
 ### Revertir
 Hay tres niveles. Empiece por el primero: basta para volver a los precios anteriores.
 
-**1. Solo los precios.** No hace falta tocar el código ni la columna. Con la base en la versión 8 y la aplicación nueva o la anterior, desactive la regla de margen de 36,99 y los tres tramos **por tipo y valor, no por identificador** (el identificador cambia de una base a otra). La regla de margen no se edita en la interfaz, así que este es el SQL exacto. Prepare la conexión y `consulta` como en «Antes de empezar»:
+**1. Solo los precios.** No hace falta tocar el código ni la columna. Con la base en la versión 8 (o 9, con la v9) y la aplicación nueva o la anterior, desactive la regla de margen de 36,99 y los tres tramos **por tipo y valor, no por identificador** (el identificador cambia de una base a otra). La regla de margen no se edita en la interfaz, así que este es el SQL exacto. Prepare la conexión y `consulta` como en «Antes de empezar»:
 ```sql
 SET search_path TO carsystem, pg_temp;
 BEGIN;
@@ -358,13 +359,13 @@ COMMIT;
 - **Si sale bien** verá `UPDATE 1` y `UPDATE 3`. Si lo repite, `UPDATE 0` dos veces: es normal, ya estaba hecho.
 - Si el segundo `UPDATE` da menos de 3, gerencia cambió o desactivó un tramo. El que siga activo se desactiva en *Precios y reglas* de la aplicación nueva; la anterior no puede (422), y entonces hay que hacerlo con SQL.
 - Vuelve a regir la regla de margen activa con `vigente_desde` más reciente que quede; los precios ya cotizados no cambian.
-- **Compruebe** con el SQL del paso 2: `activo` en `False` para esas cuatro reglas, y `precio_minimo('EL-401')` con el margen anterior (332400 si era 20 %). La versión sigue en 8: es correcto.
+- **Compruebe** con el SQL del paso 2: `activo` en `False` para esas cuatro reglas, y `precio_minimo('EL-401')` con el margen anterior (332400 si era 20 %). La versión sigue en 8 (9 con la v9): es correcto.
 
 **2. También los servidores.** Compruebe que la imagen existe y escriba el SHA anotado en `/carsystem/prod/app/imagen` («Si *Desplegar* falla», paso 2). Eso solo cambia los servidores que arranquen después. Para reemplazar los que ya están funcionando, inicie un reemplazo con el comando de abajo y espere `Successful`, que se consulta con el comando del paso 1 de esa sección. Sin probar en este repositorio:
 ```bash
 aws autoscaling start-instance-refresh --region us-east-2 --auto-scaling-group-name carsystem-api --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200,"InstanceWarmup":420}'
 ```
-La aplicación anterior funciona con la base en la versión 8 y no aplica los tramos, pero el margen de 36,99 sigue rigiendo si no hizo el nivel 1. **La interfaz sigue siendo la nueva:** *Marketing* muestra un error, *Precios y reglas* muestra el margen solo «sobre el costo» y los tramos como «Pedidos desde $0», y no se pueden crear ni editar reglas. No lo deje así más de lo necesario: siga con el nivel 3.
+La aplicación anterior funciona con la base en la versión 8 (o 9) y no aplica los tramos, pero el margen de 36,99 sigue rigiendo si no hizo el nivel 1. **La interfaz sigue siendo la nueva:** *Marketing* muestra un error, *Precios y reglas* muestra el margen solo «sobre el costo» y los tramos como «Pedidos desde $0», y no se pueden crear ni editar reglas. No lo deje así más de lo necesario: siga con el nivel 3.
 
 **3. Servidores e interfaz.** *Desplegar* publica la imagen y la interfaz del mismo commit, así que repetir el despliegue anterior devuelve las dos. En GitHub: Actions → *Desplegar* → abra la ejecución en verde del SHA que anotó → «Re-run all jobs». GitHub usa el commit de esa ejecución, no el `main` actual, y lo permite hasta 30 días después de la ejecución original. No hace falta el nivel 2. **Sin probar en este repositorio.**
 - **Si sale bien** queda en verde, el enlace *Marketing* desaparece y `/api/marketing` responde 404.
@@ -379,10 +380,21 @@ Decisión: [ADR-011](architecture/decisions/ADR-011-alta-de-productos.md). Dise�
 
 Los comandos y el SQL se ensayaron el 2026-12-03 en una base local desechable (PostgreSQL 17, con el usuario `postgres`, que a diferencia del dueño de RDS es superusuario). Lo que depende de AWS, de GitHub, de S3 real, de un teléfono o de un lector de pantalla **no se ha probado** para esta versión: las pruebas automáticas simulan S3.
 
+### Antes de fusionar: la versión de producción
+**Léala antes de fusionar** (con el SQL del paso 3 de «Antes de empezar», abajo, y el túnel de la sección anterior). *Desplegar* publica solo `main`: una vez fusionado este cambio, la v8 ya no se puede publicar sola, porque `python -m app.db.cargar` aplica la v8 y la v9 juntas y deja la versión en 9.
+- **8:** no hay nada especial; siga esta sección.
+- **9:** puede que ya esté aplicada, o que el 9 sea de otra rama: vea «Antes de empezar», punto 3.
+- **Menor que 8** (por ejemplo, 6 o 7): elija **antes de fusionar**:
+  - **(a) Publicar primero la v8,** con un `main` que todavía no tenga este cambio, siguiendo «Publicar el descuento por volumen y la página Marketing» hasta el final. Después fusione esto y siga esta sección desde la versión 8. Es lo más sencillo, porque cada publicación se comprueba por separado.
+  - **(b) Publicar las dos juntas,** con este cambio ya en `main`: siga «Si la producción está por debajo de la versión 8», más abajo. Una sola migración, un solo Terraform y un solo *Desplegar*.
+- **Mayor que 9, o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
+
 ### Antes de fusionar: el número de la migración
 Otra rama sin fusionar, `feat/pedido-web` (pedido en la web), también trae una migración llamada **v9**, con otro contenido. Solo una puede llamarse v9, porque una base que ya está en la versión 9 **no vuelve a ejecutar** una segunda v9: `preparar_base` aplica una migración solo si la versión de la base es menor que su número.
 
 La rama que se fusione **segunda** toma el número siguiente (v10) y lo cambia en cinco lugares: el nombre del archivo `db/migraciones/vN.sql`, la lista `MIGRACIONES` y `VERSION` en `app/db/conexion.py`, la fila `version_esquema` y su condición `meta.valor::int < N` al final del SQL, y las pruebas que fijan el número. Si lo olvida y una base ya está en 9, los permisos o las tablas de la otra rama **no se crean** aunque la versión diga 9: por eso el paso 2 comprueba los permisos y no solo la versión.
+
+Si **esta** rama es la segunda, los números de esta guía también cambian: «v9» y «versión 9» pasan a v10 y versión 10 en la sección «Publicar la página Productos» (incluidos sus bloques de SQL y la lectura de la versión), en el paso 8 del runbook («hoy la 9»), en la lista de Supabase y en las notas «con la v9» de la sección del descuento; también en `data-model.md`, `api-contract.md`, ADR-011, DESIGN-PROD-01, el README y el modelo de amenazas. Búsquelos con `git grep -n "v9\|versión 9\|la 9"`. Si es la otra rama la segunda, estos números no cambian.
 
 ### Antes de empezar
 1. **Código.** El cambio está fusionado en `main` con el CI en verde, el número de migración está resuelto (arriba) y su copia local está en ese `main`. Fusionar no publica nada. Trabaje en la raíz del repositorio con el entorno de Python activo.
@@ -393,9 +405,24 @@ La rama que se fusione **segunda** toma el número siguiente (v10) y lo cambia e
    ```
    **Versión.** Es desconocida hasta que la lea.
    - **8:** siga.
-   - **Menor que 8:** deténgase. El mismo comando aplicaría también la v8, que cambia precios: publique antes el descuento por volumen.
-   - **9:** puede que ya esté aplicada, o que el 9 sea de otra rama. No repita nada: haga la comprobación del paso 2 y, si faltan permisos o triggers, deténgase y pregunte.
+   - **Menor que 8:** deténgase. El mismo comando aplicaría también la v8, que cambia precios. Siga «Si la producción está por debajo de la versión 8» (abajo) y no use la sección del descuento por volumen sola.
+   - **9:** puede que ya esté aplicada, o que el 9 sea de otra rama. No repita nada: haga la comprobación del paso 2 y, si faltan permisos o triggers, deténgase y pregunte. **Si todo está correcto** (los permisos y triggers que da el SQL del paso 2), la migración ya está hecha: siga con el paso 3.
    - **Mayor que 9, o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
+
+### Si la producción está por debajo de la versión 8 (v8 y v9 juntas)
+Solo si eligió la opción (b) de «Antes de fusionar». Con este cambio en `main`, `python -m app.db.cargar` aplica en una sola transacción todo lo que falte (v6 y v7 si la versión es menor que 7, la v8 y la v9) y deja la versión en **9**. La sección del descuento por volumen sola no sirve en este caso: espera la versión 8 y dice «Deténgase si la versión no es 8». Haga esto, en este orden y el mismo día:
+1. **Antes de tocar nada,** las comprobaciones previas de «Publicar el descuento por volumen y la página Marketing», «Antes de empezar»: la **versión**, la regla de **margen** (si es mayor que 36,99, ninguna o dudosa, deténgase y pregunte: la v8 bajaría el precio mínimo) y, si la versión es menor que 7, también «Activar las fotos en un entorno ya desplegado». En esta ruta, la migración de las fotos (su paso 2) y su Terraform (su paso 3) se hacen **una sola vez**, con los pasos de abajo.
+2. **Respaldo,** igual que el paso 1 de esa sección, y anote el SHA que funciona.
+3. **Migración, una sola vez:** `python -m app.db.cargar`. Es normal que dure un poco más. **Si sale bien** verá `La base ya tenía v3; se aplicó solo lo que faltaba.`, los conteos con `OK` y el código de salida 0. Desde este momento rige el margen del 27 %, aunque la aplicación anterior siga activa (vea «Qué cambia desde este paso» en el paso 2 de esa sección).
+4. **Comprobaciones, las dos:**
+   - La versión debe ser **9** (no 8).
+   - El SQL del paso 2 de la sección del descuento por volumen: 36,99 y tres tramos activos, y `precio_minimo('EL-401')`.
+   - El SQL del paso 2 de esta sección: los permisos y los dos triggers.
+   **Deténgase** si la versión no es 9 o falta alguna regla, permiso o trigger.
+5. **Terraform, una sola vez** (paso 3 de esta sección): el plan publica las dos rutas, `/marketing` y `/gerencia/productos`, y, si la versión era menor que 7, el bucket de fotos y el reemplazo de los servidores («Activar las fotos…», paso 3: espere `Successful` antes de seguir).
+6. **Desplegar, una sola vez** (paso 4 de esta sección). Durante los minutos del reemplazo, la interfaz nueva trabaja con la API anterior: se aplican los dos avisos, el de *Marketing* y *Precios y reglas* (sección del descuento, paso 4) y el de *Productos* (abajo). Compruebe después con las dos listas: la de esa sección (`/api/marketing` responde 401, el pedido con descuento) y la de esta.
+7. **Si hay que revertir,** use los dos «Revertir»: el nivel 1 de la sección del descuento (precios) y el de esta. La base se queda en 9.
+No siga con el resto de esta sección salvo lo que remiten estos pasos.
 
 ### Pasos
 El orden es este: respaldo, migración v9, Terraform y *Desplegar*. **La aplicación nueva se niega a arrancar con una base menor que la 9** (`app/main.py` compara la versión de la base con `VERSION` y falla al iniciar). **La aplicación anterior sí funciona con la base en la 9** (solo exige la 8 y la v9 no cambia tablas ni filas). Por eso la migración va antes de *Desplegar*, y por eso se puede migrar sin prisa por *Desplegar*.
@@ -436,7 +463,7 @@ El orden es este: respaldo, migración v9, Terraform y *Desplegar*. **La aplicac
    **Al terminar las comprobaciones**, ejecute `unset DATABASE_URL_ADMIN DATABASE_URL` y cierre el túnel (Ctrl+C).
 3. **Terraform** (en `infra/prod`): `terraform plan -out plan.bin`, léalo entero, `terraform apply plan.bin` y `rm plan.bin`. Publica la ruta `/gerencia/productos` en la función `carsystem-rutas` de CloudFront (`infra/modules/frontend/rutas.js`); sin este paso, `/gerencia/productos/` responde «Página no encontrada».
    **Si sale bien**, el plan cambia la función `carsystem-rutas` y el `apply` termina en `Apply complete!`.
-   **Es normal** que también traiga cambios de otros PR ya fusionados que aún no se hayan aplicado.
+   **Es normal** que también traiga cambios de otros PR ya fusionados que aún no se hayan aplicado, los mismos de la publicación anterior: la ruta `/marketing` (si no la aplicó), la alarma de créditos excedentes de CPU y el presupuesto sin créditos.
    **No aplique y pregunte** si el plan borra o reemplaza algo, si toca RDS o si cambia algo que no esté en esta lista. Si cambia la plantilla de lanzamiento, faltaba aplicar lo de las fotos: los servidores se reemplazan y hay que esperar `Successful`, como en el paso 3 de «Activar las fotos en un entorno ya desplegado».
 4. **Desplegar** (Actions → *Desplegar* → Run workflow, sobre `main`, con el CI en verde). Espere a que quede en verde: el reemplazo de los servidores puede tardar hasta 30 minutos.
    **Si sale bien**, el último paso dice `Los servidores ya usan la versión nueva.`
@@ -454,7 +481,10 @@ El orden es este: respaldo, migración v9, Terraform y *Desplegar*. **La aplicac
 ### Revertir
 El producto creado por error no se puede ocultar ni borrar desde la aplicación: se corrige con **Editar** (menos el SKU). Revertir la publicación no borra los productos ya creados; la aplicación anterior los muestra.
 
-**1. Servidores e interfaz.** *Desplegar* publica la imagen y la interfaz del mismo commit, así que repetir el despliegue anterior devuelve las dos. En GitHub: Actions → *Desplegar* → abra la ejecución en verde del SHA que anotó → «Re-run all jobs». La aplicación anterior funciona con la base en la 9. La ruta de CloudFront puede quedarse. **Sin probar en este repositorio.**
+**1. Servidores e interfaz.** *Desplegar* publica la imagen y la interfaz del mismo commit, así que repetir el despliegue anterior devuelve las dos. En GitHub: Actions → *Desplegar* → abra la ejecución en verde del SHA que anotó → «Re-run all jobs». GitHub usa el commit de esa ejecución, no el `main` actual, y lo permite hasta 30 días después de la ejecución original. La aplicación anterior funciona con la base en la 9. La ruta de CloudFront puede quedarse. **Sin probar en este repositorio.**
+- **Si sale bien** queda en verde, *Productos* desaparece del menú *Gerencia* y `/api/proveedores` responde 404 (con el `curl` de «Cómo comprobarlo»).
+- Si no permite repetirla, revierta la fusión en `main` con un PR, espere el CI en verde y lance *Desplegar*.
+- Para publicar otra vez la versión nueva, lance *Desplegar* sobre `main` con el cambio incluido (y, si retiró los permisos con el nivel 2, restáurelos antes: vea abajo).
 
 **2. Los permisos y los triggers** (solo si además quiere retirarlos; la aplicación nueva deja de poder crear proveedores y editar los vehículos de un producto). Hágalo **después** del nivel 1, porque con la aplicación nueva activa daría errores. Prepare la conexión y `consulta` como en «Antes de empezar»:
 ```sql
@@ -467,8 +497,13 @@ DROP TRIGGER IF EXISTS auditar ON compatibilidades;
 COMMIT;
 ```
 - **Si sale bien** verá `REVOKE` dos veces y `DROP TRIGGER` dos veces. Repetirlo da el mismo resultado: es seguro.
-- **Compruebe** con el SQL del paso 2: `False | False | False | False` y ningún trigger. **La versión sigue en 9: es correcto** y no hay que bajarla. `python -m app.db.cargar` no vuelve a aplicar la v9 con la base en 9; para volver a conceder los permisos, vuelva a ejecutar el SQL de `db/migraciones/v9.sql` o ponga la versión en 8 y ejecute `cargar`.
+- **Compruebe** con el SQL del paso 2: `False | False | False | False` y ningún trigger. **La versión sigue en 9: es correcto** y no hay que bajarla. `python -m app.db.cargar` **no** vuelve a aplicar la v9 con la base en 9.
 - Las filas de auditoría que los triggers ya escribieron se conservan.
+- **Antes de volver a publicar la versión nueva, restaure los permisos y los triggers.** Con la base en 9 y sin ellos, la aplicación arranca, pero falla («Ocurrió un error») al crear un proveedor nuevo o al quitar un vehículo de un producto. Con el túnel y `consulta` preparados, ejecute el archivo de la migración, que es idempotente, y repita el SQL del paso 2 (debe dar `True | True | False | False` y los dos triggers):
+  ```bash
+  consulta < db/migraciones/v9.sql
+  ```
+  Verá `GRANT` dos veces y `DROP TRIGGER` y `CREATE TRIGGER` dos veces cada uno; la última línea, `INSERT 0 0`, es normal (la versión ya era 9).
 
 **Respaldos.** Un respaldo con productos y proveedores nuevos se restaura con el código nuevo y el siguiente proveedor se crea sin choque de identidad (`test_respaldo_con_productos_nuevos`). Con código anterior a la v9: sin probar.
 
