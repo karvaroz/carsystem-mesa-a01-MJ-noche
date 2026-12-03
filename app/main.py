@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.agente.servicio import sembrar_vendedores
-from app.api import agente, auth, catalogo, gerencia, imagenes, inventario, kpi, marketing, negocio, resultados, solicitudes
+from app.api import agente, auth, catalogo, gerencia, imagenes, inventario, kpi, marketing, negocio, productos, resultados, solicitudes
 from app.auth.seguridad import LimitadorPG
 from app.config import Config, cargar_config
 from app.db.conexion import VERSION, conectar, version_esquema
@@ -140,7 +140,7 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
         return JSONResponse({"error": {"codigo": "ERROR_INTERNO", "mensaje": "Ocurrió un error. Intente de nuevo."}},
                             status_code=500)
 
-    for r in (catalogo.router, solicitudes.router, gerencia.router, inventario.router, resultados.router, marketing.router, negocio.router, kpi.router, auth.router,
+    for r in (catalogo.router, solicitudes.router, gerencia.router, inventario.router, resultados.router, marketing.router, negocio.router, productos.router, kpi.router, auth.router,
               agente.router, agente.gestion, imagenes.router):
         app.include_router(r)
 
