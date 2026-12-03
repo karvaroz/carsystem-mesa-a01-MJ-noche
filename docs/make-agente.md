@@ -36,7 +36,7 @@ Las violaciones de reglas de negocio (por ejemplo, la cotización ya confirmada 
 
 `contexto_json` es un **texto** con un JSON: `codigo`, `cliente` (nombre de pila), `segmento`, `vehiculo`, `estado_conversacion`, `vendedor`, `en_horario`, `hoy`, `items`, `total`, `vigencia_hasta`, `promociones`, `notas` y hasta 5 `alternativas`. El agente puede citar cualquier monto que aparezca ahí.
 
-**Riesgos que quedan:** la revisión de montos compara valores, no productos (la IA podría asociar un precio oficial al producto equivocado), y en una `consulta` el texto de la IA pasa tal cual si no trae montos (podría afirmar algo falso, por ejemplo una compra hecha). Las instrucciones lo prohíben. Los precios guardados, los resúmenes oficiales y las compras no dependen de ese texto.
+**Riesgos que quedan:** el orden se mide cuando el mensaje llega a `entrada`, no cuando el cliente lo escribió: con el procesamiento secuencial de Make, un «sí» enviado segundos antes de ver el resumen puede quedar en cola y contar como respuesta a él. Además, la revisión de montos compara valores, no productos (la IA podría asociar un precio oficial al producto equivocado), y en una `consulta` el texto de la IA pasa tal cual si no trae montos (podría afirmar algo falso, por ejemplo una compra hecha). Las instrucciones lo prohíben. Los precios guardados, los resúmenes oficiales y las compras no dependen de ese texto.
 
 ### Intenciones del agente sin herramientas
 | `intencion` | Qué hace `salida` | `texto_final` |
@@ -46,7 +46,7 @@ Las violaciones de reglas de negocio (por ejemplo, la cotización ya confirmada 
 | `confirma_compra` | Si está en `confirmando` y el cliente escribió **después** del resumen: asigna vendedor y `avisar_vendedor: true`. Si no: igual que `quiere_comprar`, nunca compra | Solo texto de la API |
 | `consulta`, `no_confirma`, `pide_humano`, `fuera_de_tema`, vacía o cualquier otra | Anula una confirmación pendiente: el «sí» solo vale justo después del resumen | Texto de la IA |
 
-El `mensaje_id` de `salida` debe ser el mismo de `entrada`: con él se comprueba que el «sí» es posterior al resumen. `acciones` solo se lee con `modificar`. Los rechazos de negocio llegan al cliente en `texto_final`, no como 409; el 409 queda para una cotización que no existe o no está vinculada.
+El `mensaje_id` de `salida` debe ser el mismo de `entrada`: con él se comprueba que el «sí» llegó después del resumen y que ese resumen, el último mensaje del agente a ese número, es de la misma cotización. Si no, se muestra el resumen otra vez. `acciones` solo se lee con `modificar`. Los rechazos de negocio llegan al cliente en `texto_final`, no como 409; el 409 queda para una cotización que no existe o no está vinculada.
 
 ### Reglas que aplica la API
 - **Vinculación:** el primer mensaje con `COT-XXXXX` vincula el número una sola vez. Otro número que use el mismo código recibe un texto fijo. Los mensajes sin código usan la última cotización vinculada a ese número.

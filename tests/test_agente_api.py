@@ -566,3 +566,36 @@ def test_resumen_muy_largo_de_la_ia_no_impide_la_compra(api):
     mensaje(api, cot["codigo"])
     turno(api, cot["codigo"], "quiere_comprar")
     assert turno(api, cot["codigo"], "confirma_compra", resumen_conversacion="x" * 5000, objeciones="y" * 5000)["avisar_vendedor"] is True
+
+
+def test_con_dos_cotizaciones_el_si_no_compra_una_distinta_de_la_del_ultimo_resumen(api):
+    a = cotizacion(api)["codigo"]
+    b = cotizacion(api, items=[{"sku": "FR-102", "cantidad": 1}])["codigo"]
+    mensaje(api, a)
+    mensaje(api, b)
+    turno(api, b, "quiere_comprar")  # resumen de B
+    mensaje(api, f"mejor quiero comprar la {a}", mensaje_id="wamid.a")
+    assert "Filtro de aire" in turno(api, a, "quiere_comprar", mensaje_id="wamid.a")["texto_final"]  # último resumen: A
+    assert mensaje(api, "sí", mensaje_id="wamid.si")["codigo"] == b  # sin código: la última vinculada
+    r = turno(api, b, "confirma_compra", mensaje_id="wamid.si")
+    assert r["avisar_vendedor"] is False and "Disco de freno" in r["texto_final"]  # muestra el resumen de B y pregunta
+    assert turno(api, b, "confirma_compra")["avisar_vendedor"] is True
+
+
+def test_dos_entradas_iguales_a_la_vez_una_es_duplicado(api, cfg_agente):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.agente import servicio
+
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    otra = conectar(cfg_agente)  # la primera entrada, todavía sin confirmar
+    otra.execute("BEGIN")
+    otra.execute("INSERT INTO mensajes_whatsapp (solicitud_id, wa_id, rol, mensaje_meta_id, texto, creado_en)"
+                 " VALUES (?, ?, 'cliente', 'wamid.par', 'hola', ?)", (cot["id"], WA_1, ahora()))
+    with ThreadPoolExecutor(1) as hilo:
+        segunda = hilo.submit(servicio.entrada, conectar(cfg_agente), cfg_agente, WA_1, "Ana", "wamid.par", "hola")
+        time.sleep(1)
+        assert not segunda.done()  # espera a la primera
+        otra.execute("COMMIT")
+        assert segunda.result(20) == {"modo": "duplicado"}

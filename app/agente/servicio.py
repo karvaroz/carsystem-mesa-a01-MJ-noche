@@ -346,8 +346,10 @@ def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, t
         if hoy >= MAX_MENSAJES_DIA:
             return _respuesta_fija("Hoy ya conversamos bastante por aquí. Si quieres comprar, escribe «quiero comprar» mañana "
                                    "o espera la llamada de tu vendedor.")
-        conn.execute("INSERT INTO mensajes_whatsapp (solicitud_id, wa_id, rol, mensaje_meta_id, texto, creado_en)"
-                     " VALUES (?, ?, 'cliente', ?, ?, ?)", (sid, wa_id, mensaje_id, texto, ahora()))
+        if conn.execute("INSERT INTO mensajes_whatsapp (solicitud_id, wa_id, rol, mensaje_meta_id, texto, creado_en)"
+                        " VALUES (?, ?, 'cliente', ?, ?, ?) ON CONFLICT DO NOTHING RETURNING mensaje_id",
+                        (sid, wa_id, mensaje_id, texto, ahora())).fetchone() is None:
+            return {"modo": "duplicado"}  # el mismo mensaje llegó dos veces a la vez
         if s["estado_conversacion"] == "sin_whatsapp":
             _conversacion(conn, sid, estado="abierta")
         # Dentro de la transacción: si el contexto falla, el mensaje no queda guardado y el reintento no es «duplicado».
@@ -372,12 +374,14 @@ def _resumen_oficial(vista: dict) -> str:
             + "\n¿Te ayudo con algo más o quieres comprarla?")
 
 
-def _escrito_tras_el_resumen(conn, sid: int, mensaje_id: str) -> bool:
-    """El cliente escribió este mensaje después de la última respuesta del agente, que en 'confirmando' es el resumen."""
+def _escrito_tras_el_resumen(conn, s, mensaje_id: str) -> bool:
+    """Lo último que el agente le dijo a este número fue sobre esta cotización (en 'confirmando', su resumen) y el
+    cliente escribió después. Se mira el número completo: con dos cotizaciones, el «sí» al resumen de una no compra la otra."""
     return conn.execute(
-        "SELECT 1 FROM mensajes_whatsapp WHERE solicitud_id = ? AND rol = 'cliente' AND mensaje_meta_id = ? AND mensaje_id >"
-        " (SELECT COALESCE(MAX(mensaje_id), 0) FROM mensajes_whatsapp WHERE solicitud_id = ? AND rol = 'agente')",
-        (sid, mensaje_id, sid)).fetchone() is not None
+        "SELECT 1 FROM (SELECT solicitud_id, mensaje_id FROM mensajes_whatsapp WHERE wa_id = ? AND rol = 'agente'"
+        " ORDER BY mensaje_id DESC LIMIT 1) r JOIN mensajes_whatsapp m ON m.solicitud_id = r.solicitud_id"
+        " AND m.mensaje_id > r.mensaje_id WHERE r.solicitud_id = ? AND m.rol = 'cliente' AND m.mensaje_meta_id = ?",
+        (s["wa_id"], s["id"], mensaje_id)).fetchone() is not None
 
 
 def _ejecutar_intencion(conn, cfg, s, mensaje_id: str, intencion: str, acciones: list[dict] | None, resumen: str | None,
@@ -386,7 +390,7 @@ def _ejecutar_intencion(conn, cfg, s, mensaje_id: str, intencion: str, acciones:
     la API). El texto de la IA se descarta cuando podría afirmar algo que no pasó. acciones=None: no se pudieron leer."""
     codigo, confirmando = s["codigo"], s["estado_conversacion"] == "confirmando"
     try:
-        if intencion == "confirma_compra" and confirmando and _escrito_tras_el_resumen(conn, s["id"], mensaje_id):
+        if intencion == "confirma_compra" and confirmando and _escrito_tras_el_resumen(conn, s, mensaje_id):
             c = confirmar_compra(conn, cfg, codigo, resumen, objeciones)
             if c["ok"]:
                 return False, f"¡Listo! *{c['vendedor']['nombre']}* te va a llamar {c['plazo'].rstrip('.')}."
