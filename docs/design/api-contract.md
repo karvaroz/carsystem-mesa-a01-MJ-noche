@@ -36,7 +36,7 @@
 | `PATCH /api/solicitudes/{id}/borrador` | asesor, gerencia | solicitudes, auditoria | `{borrador}` → 200 | R1-08 |
 | `POST /api/solicitudes/{id}/confirmar` | asesor, gerencia | solicitudes, reglas_precio, auditoria | → 200 `{precio, vigencia_hasta}`; precio calculado por la API; llama a Make | R1-08, BR-01 |
 | `POST /api/solicitudes/{id}/pedido/confirmar` | asesor, gerencia | pedidos, movimientos_stock, auditoria | Sin cuerpo → 200 `{confirmado_en}`; repetirlo devuelve la misma fecha. 404 sin pedido web; 409 si la solicitud está cerrada, el total de la cotización ya no es el que aceptó el cliente o no alcanzan las unidades (BR-14) | RP-06 |
-| `POST /api/solicitudes/{id}/cierre` | asesor, gerencia | cierres, movimientos_stock, solicitud_items, pedidos, auditoria | `{resultado, motivo?, items_adicionales?, usar_apartadas_sin_confirmar?: false}` → 201; 409 si no alcanzan las existencias, sin contar las unidades que otros pedidos web tienen apartadas (el mensaje dice cuántas; BR-15 y BR-19). Como `ganada`, también 409 si hay un pedido web y el total de la cotización ya no es el que aceptó el cliente, sin contar `items_adicionales`; como `perdida` siempre se puede | R1-09, NEG-14, KPI-06 |
+| `POST /api/solicitudes/{id}/cierre` | asesor, gerencia | cierres, movimientos_stock, solicitud_items, pedidos, auditoria | `{resultado, motivo?, items_adicionales?, usar_apartadas_sin_confirmar?: {sku: unidades}}` → 201; 409 si no alcanzan las existencias, sin contar las unidades que otros pedidos web tienen apartadas (el mensaje dice cuántas; BR-15 y BR-19). Como `ganada`, también 409 si hay un pedido web y el total de la cotización ya no es el que aceptó el cliente, sin contar `items_adicionales`; como `perdida` siempre se puede | R1-09, NEG-14, KPI-06 |
 | `GET /api/existencias` | asesor, gerencia | existencias, disponible_actual | → saldo, `reservado` (unidades apartadas por pedidos web activos), mínimo y bandera de reorden (sobre el saldo) | NEG-14 |
 | `PUT /api/productos/{sku}/precio` | **gerencia** | productos, auditoria | `{precio_cop}` → 200 | SEC-02 |
 | `GET/POST/PUT /api/reglas-precio` | **gerencia** | reglas_precio, auditoria | CRUD de reglas | NEG-11, NEG-12, SEC-02 |
@@ -68,12 +68,20 @@
 
 - **`pedido` en la bandeja:** `{entrega, telefono, telefono_verificado, municipio, direccion, notas, creado_en, reservado_hasta, reserva_vencida, confirmado_en}`. Es `null` sin pedido web y en toda solicitud cerrada (SR-18). `telefono_verificado` es siempre `false`: lo escribió quien tenía el enlace (SR-34). `reserva_vencida` es `false` si el pedido está confirmado.
 - **Productos de la bandeja:** `existencias` es el saldo físico. `reservado_otros` son las unidades que apartan los pedidos activos de otras solicitudes, y `reservado_otros_confirmado`, la parte de los confirmados.
-- **Vender lo apartado sin confirmar (BR-19):** si la venta no alcanza **solo** por pedidos sin confirmar, el 409 trae una marca que la página puede reconocer, con las unidades que usaría y las que hay apartadas. Las unidades de un pedido propio **confirmado** se entregan sin aviso; lo que se agregue al cerrarlo, no. Repetir el cierre con `usar_apartadas_sin_confirmar: true` (booleano estricto) lo completa. Vale para todos los productos del cierre, también `items_adicionales`: si a uno no le alcanza el saldo menos lo confirmado por otros, el 409 no trae la marca y no se vende nada.
+- **Vender lo apartado sin confirmar (BR-19):** si la venta no alcanza **solo** por pedidos sin confirmar, el 409 trae en `campos` el aviso (`usar_apartadas_sin_confirmar`) y, por cada producto, las unidades que usaría (`usar_apartadas_sin_confirmar.<sku>`, un entero como texto). La página no interpreta el aviso. Las unidades de un pedido propio **confirmado** se entregan sin aviso; lo que se agregue al cerrarlo, no. Para completarlo se repite el cierre con esas unidades. Con los bloqueos tomados se cuenta otra vez: con las aceptadas o menos, 201; si de algún producto harían falta más, o no estaba, 409 con el aviso nuevo completo y sin cambios. Vale para todos los productos del cierre, también `items_adicionales`: si a uno no le alcanza el saldo menos lo confirmado por otros, el 409 no trae `campos` y no se vende nada.
 
 ```json
 {"error": {"codigo": "CONFLICTO", "mensaje": "No hay existencias suficientes de FR-101 (quedan 12, 6 reservadas para otros pedidos).",
-           "campos": {"usar_apartadas_sin_confirmar": "Esta venta usaría 2 de las 6 unidades de FR-101 apartadas por pedidos sin confirmar."}}}
+           "campos": {"usar_apartadas_sin_confirmar": "Esta venta usaría 2 de las 6 unidades de FR-101 apartadas por pedidos sin confirmar.",
+                      "usar_apartadas_sin_confirmar.FR-101": "2"}}}
 ```
+
+```json
+{"resultado": "ganada", "usar_apartadas_sin_confirmar": {"FR-101": 2}}
+```
+
+- **`usar_apartadas_sin_confirmar`, 422:** si no es un objeto (también `true`, `false` o `null`), si una clave no tiene forma de SKU, si las unidades no son un entero JSON de 1 a 10.000 (`2.0` y `"2"` tampoco) o con más de 50 productos.
+- **`usar_apartadas_sin_confirmar`, sin efecto:** no mandarlo o mandar `{}` no acepta nada. Un SKU que la venta no usa, o que no existe, no autoriza nada. De una clave repetida vale la última.
 
 - **Auditoría:** `confirmar_pedido` guarda solo quién y cuándo. Si se usó lo apartado, `cierre_ganada` agrega `apartadas_sin_confirmar: {sku: unidades usadas}` y `pedidos_afectados: [solicitud_id]`: los pedidos sin confirmar que apartaban esos productos.
 

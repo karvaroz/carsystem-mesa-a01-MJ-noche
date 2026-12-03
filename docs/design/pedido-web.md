@@ -77,7 +77,7 @@ stateDiagram-v2
 | BR-16 | Al crear el pedido se cancelan los recordatorios pendientes |
 | BR-17 | Domicilio solo en Medellín, Bello, Itagüí, Envigado y Sabaneta [H: `data/conocimiento.csv`]. Los demás recogen en el local |
 | BR-18 | WhatsApp no prepara ni confirma una compra si algún producto no alcanza, contando lo que apartan otros pedidos (la misma cuenta de BR-15). Se le dice al cliente qué producto y cuántas unidades quedan, no se asigna vendedor y la conversación vuelve a `abierta`: hace falta otro resumen para comprar. Decisión del dueño del 2026-12-02, posterior a la aprobación de este diseño |
-| BR-19 | Al cerrar una venta, el personal puede usar unidades apartadas por **otros** pedidos **sin confirmar**, después de un aviso que dice cuántas usaría, de cuántas apartadas y de qué producto. Las unidades de un pedido propio confirmado no necesitan aviso; las que se agreguen al cerrarlo, sí. La auditoría del cierre guarda los productos, las unidades usadas y las solicitudes afectadas. Esos pedidos no se cancelan: siguen en la bandeja y confirmarlos vuelve a revisar las unidades (BR-14). Solo vale para el cierre del personal: el catálogo, el precio automático, WhatsApp y los pedidos web nuevos siguen respetando lo apartado. Decisión del dueño del 2026-12-02, posterior a la aprobación de este diseño; modifica BR-15 |
+| BR-19 | Al cerrar una venta, el personal puede usar unidades apartadas por **otros** pedidos **sin confirmar**, después de un aviso que dice cuántas usaría, de cuántas apartadas y de qué producto. La aceptación vale solo por las unidades de cada producto que decía el aviso: si al cerrar harían falta más, o de otro producto, no se vende nada y se avisa otra vez; si hacen falta esas o menos, la venta sigue. Las unidades de un pedido propio confirmado no necesitan aviso; las que se agreguen al cerrarlo, sí. La auditoría del cierre guarda los productos, las unidades usadas y las solicitudes afectadas. Esos pedidos no se cancelan: siguen en la bandeja y confirmarlos vuelve a revisar las unidades (BR-14). Solo vale para el cierre del personal: el catálogo, el precio automático, WhatsApp y los pedidos web nuevos siguen respetando lo apartado. Decisión del dueño del 2026-12-02, posterior a la aprobación de este diseño; modifica BR-15. El alcance de la aceptación es decisión del dueño del 2026-12-03 |
 | BR-20 | Desde una misma conexión se crean como máximo 3 pedidos web en 24 horas. Conexión: la IPv4 completa o la red /64 en IPv6. Solo cuentan los pedidos creados: repetir uno que ya existe o fallar no gasta el límite. Las direcciones de más de 25 horas las borra el ciclo de seguimiento (§5). Decisión del dueño del 2026-12-02, posterior a la aprobación de este diseño |
 
 **Cuál se puede confirmar cuando no alcanza para todos (BR-14):** el primero que confirme el personal. Ejemplo: hay 12 unidades, los pedidos A y B apartan 6 cada uno y el mostrador vende 6 (BR-19). Quedan 6 para dos pedidos.
@@ -104,6 +104,7 @@ Si se descontara lo que apartan todos, A y B se bloquearían entre sí aunque al
 | Gerencia cambia un tramo, un precio o el margen con la cotización vigente | El total no cambia y el pedido se acepta con el que se mostró. Cambia solo si el cliente modifica el carrito por WhatsApp o si vence y WhatsApp la renueva: entonces la página responde que el total cambió |
 | Hay más de 100 solicitudes en una lista de la bandeja | La lista se corta en 100 filas. En `abiertas` van primero los pedidos web confirmados, después las compras por WhatsApp y después los pedidos web que todavía apartan unidades; en `pendientes`, solo estos últimos van primero. Así, muchos pedidos falsos vencidos no tapan una solicitud urgente ni una compra por WhatsApp. La página lo avisa |
 | El total de la cotización cambia después del pedido (la versión anterior, durante un despliegue) | 409 al confirmar y al cerrar como venta, con el total aceptado y el actual; no cambia nada. Un pedido ya confirmado sigue respondiendo 200 al repetir la confirmación, pero tampoco se cierra como venta. Cerrar como perdida siempre se puede. Los productos agregados al cerrar no cuentan como cambio |
+| Llega otro pedido, cambia la cantidad o se vende en otro cierre mientras el mostrador lee el aviso de BR-19 | El cierre vuelve a contar con el bloqueo global tomado. Si usaría más unidades que las aceptadas de algún producto, 409 con el aviso nuevo y sin cambios; repetir la aceptación vieja da lo mismo |
 | Alguien confirma un pedido mientras el mostrador lee el aviso de BR-19 | El cierre vuelve a revisar: esas unidades ya están protegidas y da 409 sin ofrecer la opción |
 | Make caído | El pedido queda guardado y visible en la bandeja. La página no afirma que salió un correo |
 | `SECRET_KEY` cambia | Los enlaces anteriores dejan de servir (ya pasa con los de baja) |
@@ -141,7 +142,7 @@ Si se descontara lo que apartan todos, A y B se bloquearían entre sí aunque al
 | Catálogo y ficha (`disponible`) | `saldo_actual` | `disponible_actual` |
 | Precio automático (`_motivo_bandeja`) | `saldo_actual` | `disponible_actual` |
 | Agente de WhatsApp (carrito, alternativas, existencias que muestra) | saldo | `disponible_actual` |
-| Cierre ganado | saldo | saldo − reservado por **otros** pedidos, salvo las unidades de un pedido propio confirmado; con el aviso aceptado, saldo − reservado por otros **confirmados** (BR-19) |
+| Cierre ganado | saldo | saldo − reservado por **otros** pedidos, salvo las unidades de un pedido propio confirmado; con el aviso aceptado, saldo − reservado por otros **confirmados**, hasta las unidades aceptadas (BR-19) |
 | Confirmar un pedido | — | saldo − reservado por otros **confirmados** (BR-14) |
 | Bandeja y Existencias | saldo | saldo y, aparte, reservado |
 | Reorden (BR-05) | saldo | sin cambio |
@@ -174,7 +175,7 @@ Los pasos, con lo que se comprueba en cada uno, están en [despliegue.md](../des
 4. *Desplegar*: publica la interfaz y después los servidores. Así la página existe antes de que salga el primer enlace.
 5. En Make, el botón «Confirmar pedido» del correo `respuesta`, que necesita el `pedido_url` de la API nueva.
 
-**Mientras las dos versiones corren a la vez** (durante el paso 4, y al regresar), la anterior no conoce los pedidos: no respeta sus reservas y WhatsApp puede cambiar una cotización que ya tiene pedido. Si el total cambió, el personal ve un 409 con los dos totales al confirmar o al cerrar como venta; llama al cliente, cierra la solicitud como perdida y registra una nueva.
+**Mientras las dos versiones corren a la vez** (durante el paso 4, y al regresar), la anterior no conoce los pedidos: no respeta sus reservas y WhatsApp puede cambiar una cotización que ya tiene pedido. Si el total cambió, el personal ve un 409 con los dos totales al confirmar o al cerrar como venta; el personal no lo confirma ni lo entrega: acuerda el nuevo total con el cliente (si tiene crédito, solo con un contacto que ya esté en los registros de la empresa), cierra la solicitud como perdida y registra una nueva.
 
 - **Ese 409 solo existe en la versión nueva.** Si la petición llega a un servidor anterior, la venta se cierra con un total que el cliente no aceptó. El personal **no cierra pedidos web** hasta que la anterior esté apagada del todo.
 - **El agente de WhatsApp de la versión anterior** también puede confirmar una compra en una solicitud que ya tiene un pedido web. La solicitud queda con las dos marcas: es un solo pedido, y el personal lo aclara con el cliente.
@@ -206,7 +207,7 @@ El enlace es `{APP_URL}/pedido/#<token>`, con token `firmar("pedido:<solicitud_i
 |---|---|
 | `POST /api/solicitudes` | Con precio, agrega `pedido_url` |
 | `GET /api/bandeja` | Cada solicitud agrega `condicion_pago` y `dias_credito` del cliente, y `pedido` con los datos de entrega y `telefono_verificado` (`null` si no hay pedido o está cerrada). Cada producto agrega `reservado_otros` y `reservado_otros_confirmado`. Los pedidos por confirmar salen en `pendientes`, primero si la reserva sigue activa; `abiertas` va en este orden: 1) pedidos web confirmados, 2) compras confirmadas por WhatsApp, 3) pedidos web sin confirmar con la reserva activa y 4) el resto, incluidos los pedidos web vencidos; dentro de cada grupo, urgencia y antigüedad. Máximo 100 filas por lista |
-| `POST /api/solicitudes/{id}/cierre` | Aplica BR-15; el 409 dice cuántas unidades están reservadas. Agrega `usar_apartadas_sin_confirmar` (BR-19). Con pedido web, 409 si el total de la cotización ya no es el que aceptó el cliente |
+| `POST /api/solicitudes/{id}/cierre` | Aplica BR-15; el 409 dice cuántas unidades están reservadas. Agrega `usar_apartadas_sin_confirmar: {sku: unidades}` (BR-19). Con pedido web, 409 si el total de la cotización ya no es el que aceptó el cliente |
 | Todas las de `/api/` | `Cache-Control: no-store`, salvo que la ruta fije su propio valor |
 | `GET /api/existencias` | Agrega `reservado` |
 | `/api/agente/*` | `modificar_carrito`, `preparar_compra` y `confirmar_compra` responden 409 si hay pedido web |
@@ -331,12 +332,14 @@ El ejemplo usa el descuento de 5 % para taller [H: `app/db/cargar.py`].
 
 ### Bandeja
 
-El pedido aparece primero en «Requieren acción» mientras su reserva siga activa, con la etiqueta **Pedido web**. Muestra entrega, teléfono, dirección, notas y hasta cuándo están apartadas las unidades. Botones: **Confirmar pedido**, **Cerrar solicitud** (venta entregada o perdida). Una vez confirmado pasa a «Por cerrar», que va en este orden (decisión del dueño del 2026-12-03): 1) pedidos web confirmados, 2) compras confirmadas por WhatsApp, 3) pedidos web sin confirmar con la reserva activa y 4) el resto, incluidos los pedidos web vencidos; dentro de cada grupo, urgencia y antigüedad. Con la reserva vencida muestra «Reserva vencida: revise existencias». Junto al teléfono dice que no está verificado y, si el cliente tiene crédito, recuerda el procedimiento de §7. Si el cierre responde con `campos.usar_apartadas_sin_confirmar`, muestra ese texto y ofrece vender de todos modos (BR-19).
+El pedido aparece primero en «Requieren acción» mientras su reserva siga activa, con la etiqueta **Pedido web**. Muestra entrega, teléfono, dirección, notas y hasta cuándo están apartadas las unidades. Botones: **Confirmar pedido**, **Cerrar solicitud** (venta entregada o perdida). Una vez confirmado pasa a «Por cerrar», que va en este orden (decisión del dueño del 2026-12-03): 1) pedidos web confirmados, 2) compras confirmadas por WhatsApp, 3) pedidos web sin confirmar con la reserva activa y 4) el resto, incluidos los pedidos web vencidos; dentro de cada grupo, urgencia y antigüedad. Con la reserva vencida muestra «Reserva vencida: revise existencias». Junto al teléfono dice que no está verificado y, si el cliente tiene crédito, recuerda el procedimiento de §7. Si el cierre responde con `campos.usar_apartadas_sin_confirmar`, muestra ese texto y ofrece vender esas unidades, que vienen en `campos` por producto (BR-19).
 
 **Cómo quedó:**
-- **Aceptar el aviso de BR-19** es una casilla. Vale para un solo envío: se descarta si la venta cambia, si la API la rechaza o si se cierra el diálogo.
+- **Aceptar el aviso de BR-19** es una casilla. Vale para un solo envío: se descarta si la venta cambia, si cambian los datos de la solicitud, si la API la rechaza o si se cierra el diálogo. Manda las unidades del aviso; la página no acepta por su cuenta.
+- **Crédito:** el recordatorio de SR-34 sale junto al teléfono del pedido y en los dos diálogos.
+- **Diálogos de confirmar y cerrar:** leen la solicitud de la última carga, y la lista se vuelve a pedir después de cada rechazo. Conservan lo escrito. Si la solicitud ya no aparece, lo dicen y no dejan seguir.
 - **Unidades apartadas:** cada repuesto separa las confirmadas («no se pueden usar») de las que están sin confirmar.
-- **Indicadores:** una solicitud que está en las dos listas cuenta una sola vez: en «Requieren acción», no en «Por cerrar».
+- **Indicadores:** una solicitud que está en las dos listas cuenta una sola vez: en «Requieren acción», no en «Por cerrar», ni en el número ni en el detalle. Si la lista de la que sale está cortada, el número lleva «+».
 - **Lista cortada:** con 100 filas dice que puede haber más y que la búsqueda solo revisa esas.
 
 ### Accesibilidad y celular

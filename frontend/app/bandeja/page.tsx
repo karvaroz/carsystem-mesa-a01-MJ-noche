@@ -26,8 +26,9 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { mailto, api, ApiError, fecha, pesos, type PedidoBandeja, type SolicitudBandeja } from "@/lib/api"
 import {
-  alcance, avisoCorte, buscar, cambiarVenta, cierreNuevo, compraConfirmada, condicionPago, cuenta, cuerpoCierre, detallePorCerrar, detalleSinResponder,
-  enlaceTelefono, puedeCambiarVendedor, recordatorioCredito, resumen, textoEntrega, textoReserva, textoReservado, trasRechazo, type Cierre,
+  aceptar, alcance, avisoCorte, buscar, cambiarVenta, cierreNuevo, compraConfirmada, conDatos, condicionPago, cuenta, cuerpoCierre, detallePorCerrar,
+  detalleSinResponder, enlaceTelefono, impedimento, porId, puedeCambiarVendedor, recordatorioCredito, resumen, textoConfirmar, textoEntrega, textoReserva,
+  textoReservado, trasRechazo, type Cierre,
 } from "@/lib/bandeja"
 import { cn } from "@/lib/utils"
 
@@ -74,7 +75,7 @@ const Recordatorio = ({ texto }: { texto: string }) =>
   texto ? <p role="note" className="rounded-lg bg-[#fff5d9] px-3 py-2 text-sm font-semibold text-[#8a5d00]">{texto}</p> : null
 
 /** Datos que escribió el cliente: React los escapa, nunca se insertan como HTML (SR-12). Solo salen con la solicitud abierta (SR-18). */
-function PedidoWeb({ id, p }: { id: number; p: PedidoBandeja }) {
+function PedidoWeb({ id, p, credito }: { id: number; p: PedidoBandeja; credito: string }) {
   const llamar = enlaceTelefono(p.telefono)
   return (
     <section aria-labelledby={`p-${id}`} className="grid gap-2 rounded-xl border border-[#cfdeeb] bg-[#f6fafd] p-3.5 text-sm">
@@ -83,10 +84,10 @@ function PedidoWeb({ id, p }: { id: number; p: PedidoBandeja }) {
         <dt>Entrega</dt><dd className="font-semibold text-navy">{textoEntrega(p)}</dd>
         {p.entrega === "domicilio" && <><dt>Dirección</dt><dd className="break-words">{p.direccion}, {p.municipio}</dd></>}
         <dt>Teléfono</dt>
-        <dd className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <dd className="grid gap-1.5"><span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {llamar ? <a href={llamar} className="inline-block py-1 font-semibold text-navy underline">{p.telefono}</a> : p.telefono ?? "—"}
           {!p.telefono_verificado && <Insignia tono="alerta">teléfono sin verificar</Insignia>}
-        </dd>
+        </span><Recordatorio texto={credito} /></dd>
         {p.notas && <><dt>Notas</dt><dd className="break-words whitespace-pre-wrap">{p.notas}</dd></>}
       </dl>
       <p className={cn("text-xs font-semibold", p.reserva_vencida ? "rounded-lg bg-[#fff5d9] px-3 py-2 text-[#8a5d00]" : "text-[#4e6072]")}>{textoReserva(p, fecha)}</p>
@@ -105,7 +106,7 @@ export default function Bandeja() {
   const [ocupado, setOcupado] = useState<number | null>(null)
   const [envio, setEnvio] = useState<{ s: SolicitudBandeja; precio: VistaPrecio } | null>(null)
   const [cierre, setCierre] = useState<Cierre | null>(null)
-  const [pedido, setPedido] = useState<{ s: SolicitudBandeja; error: string } | null>(null)
+  const [pedido, setPedido] = useState<{ id: number; error: string } | null>(null)
   const [conversacion, setConversacion] = useState<SolicitudBandeja | null>(null)
   const [cambioVendedor, setCambioVendedor] = useState<SolicitudBandeja | null>(null)
   const esGerencia = usuario?.rol === "gerencia"
@@ -124,7 +125,17 @@ export default function Bandeja() {
     const destino = origen.current?.isConnected ? origen.current : document.querySelector("#pestanas-bandeja [role=tab][aria-selected=true]")
     if (destino instanceof HTMLElement) destino.focus()
   }
-  const abrirCierre = (s: SolicitudBandeja, resultado: Cierre["resultado"]) => { recordarFoco(); setCierre(cierreNuevo(s, resultado)) }
+  const abrirCierre = (s: SolicitudBandeja, resultado: Cierre["resultado"]) => { recordarFoco(); setCierre(cierreNuevo(s.id, resultado)) }
+
+  // Los dos diálogos leen la solicitud de la última carga, no una copia de cuando se abrieron.
+  const sPedido = pedido ? porId(datos, pedido.id) : undefined
+  const sCierre = cierre ? porId(datos, cierre.id) : undefined
+  const noPedido = pedido ? impedimento(sPedido, "pedido") : ""
+  const noCierre = cierre ? impedimento(sCierre, "cierre") : ""
+  if (cierre && sCierre) {
+    const vigente = conDatos(cierre, sCierre)
+    if (vigente !== cierre) setCierre(vigente)
+  }
 
   const borrador = (s: SolicitudBandeja) => borradores[s.id] ?? s.borrador_ia ?? ""
 
@@ -156,12 +167,12 @@ export default function Bandeja() {
 
   async function confirmarPedido() {
     if (!pedido) return
-    const { s } = pedido
-    setPedido({ s, error: "" })
-    await enDialogo(s.id, async () => {
-      await api("POST", `/api/solicitudes/${s.id}/pedido/confirmar`)
-      avisos.exito(`#${s.id}: pedido confirmado. Cuando lo entregue, ciérrelo en «Por cerrar».`)
-    }, (error) => setPedido({ s, error }))
+    const { id } = pedido
+    setPedido({ id, error: "" })
+    await enDialogo(id, async () => {
+      await api("POST", `/api/solicitudes/${id}/pedido/confirmar`)
+      avisos.exito(`#${id}: pedido confirmado. Cuando lo entregue, ciérrelo en «Por cerrar».`)
+    }, (error) => setPedido({ id, error }))
   }
 
   async function revisarPrecio(s: SolicitudBandeja) {
@@ -190,12 +201,12 @@ export default function Bandeja() {
 
   async function cerrar() {
     if (!cierre) return
-    const { s } = cierre
+    const { id } = cierre
     setCierre({ ...cierre, error: "" })
-    await enDialogo(s.id, async () => {
-      const res = await api<RespuestaCierre>("POST", `/api/solicitudes/${s.id}/cierre`, cuerpoCierre(cierre))
+    await enDialogo(id, async () => {
+      const res = await api<RespuestaCierre>("POST", `/api/solicitudes/${id}/cierre`, cuerpoCierre(cierre))
       const reorden = res.reorden.length ? ` Reordenar: ${res.reorden.map((x) => `${x.sku} (quedan ${x.existencias}, mínimo ${x.stock_minimo})`).join(", ")}.` : ""
-      avisos.exito(`#${s.id} cerrada como ${res.resultado}${res.valor_cop ? ` por ${pesos(res.valor_cop)}` : ""}.${reorden}`)
+      avisos.exito(`#${id} cerrada como ${res.resultado}${res.valor_cop ? ` por ${pesos(res.valor_cop)}` : ""}.${reorden}`)
     }, (error, campos) => setCierre(trasRechazo(cierre, error, campos)))
   }
 
@@ -208,8 +219,8 @@ export default function Bandeja() {
         <>
           <Kpis etiqueta="Resumen de la bandeja" id="kpis-bandeja">
             <Kpi etiqueta="Sin responder" valor={cuentas.sinResponder} detalle={detalleSinResponder(cuentas.porConfirmar)} tono={cuentas.porConfirmar ? "alerta" : undefined} />
-            <Kpi etiqueta="Urgentes" valor={cuentas.urgentes} detalle="Clasificadas por la IA" tono={cuentas.urgentes ? "alerta" : undefined} />
-            <Kpi etiqueta="Correos pendientes" valor={cuentas.correos} detalle={cuentas.correos ? "No han salido: escríbales usted" : avisoCorte(datos.pendientes) ? "Ninguno en las primeras 100" : "Todos salieron"} tono={cuentas.correos ? "alerta" : undefined} />
+            <Kpi etiqueta="Urgentes" valor={cuentas.urgentes} detalle="Clasificadas por la IA" tono={parseInt(cuentas.urgentes) ? "alerta" : undefined} />
+            <Kpi etiqueta="Correos pendientes" valor={cuentas.correos} detalle={parseInt(cuentas.correos) ? "No han salido: escríbales usted" : avisoCorte(datos.pendientes) ? "Ninguno en las primeras 100" : "Todos salieron"} tono={parseInt(cuentas.correos) ? "alerta" : undefined} />
             <Kpi etiqueta="Por cerrar" valor={cuentas.porCerrar} detalle={detallePorCerrar(cuentas)} tono={cuentas.compras || cuentas.confirmados ? "alerta" : undefined} />
           </Kpis>
 
@@ -274,7 +285,7 @@ export default function Bandeja() {
                   <div className="grid gap-4 px-4 py-4 sm:px-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
                     <div className="grid content-start gap-3">
                       {enBandeja && s.motivo_bandeja && <p className="rounded-lg bg-[#fff5d9] px-3 py-2 text-xs font-semibold text-[#8a5d00]">Por qué está aquí: {s.motivo_bandeja}</p>}
-                      {s.pedido && <PedidoWeb id={s.id} p={s.pedido} />}
+                      {s.pedido && <PedidoWeb id={s.id} p={s.pedido} credito={recordatorioCredito(s)} />}
                       <ul className="grid gap-1.5" aria-label="Repuestos pedidos">
                         {s.items.map((i) => {
                           const alcanza = alcance(i, !!s.pedido && !porConfirmar)
@@ -336,7 +347,7 @@ export default function Bandeja() {
                       </>
                     ) : (
                       <>
-                        {porConfirmar && <Button variant="acento" onClick={() => { recordarFoco(); setPedido({ s, error: "" }) }}>Confirmar pedido</Button>}
+                        {porConfirmar && <Button variant="acento" onClick={() => { recordarFoco(); setPedido({ id: s.id, error: "" }) }}>Confirmar pedido</Button>}
                         <Button variant={porConfirmar ? "outline" : "acento"} onClick={() => abrirCierre(s, "ganada")}>Cerrar solicitud</Button>
                         {!!s.envio_pendiente && <Button variant="outline" disabled={ocupado === s.id} title="El sistema no volverá a enviarle esta cotización"
                           onClick={() => accion(s.id, async () => { await api("POST", `/api/solicitudes/${s.id}/correo-manual`); avisos.exito(`#${s.id}: queda como respondida.`) })}>Ya le escribí</Button>}
@@ -390,24 +401,25 @@ export default function Bandeja() {
           <Dialog open={pedido !== null} onOpenChange={(o) => { if (!o && ocupado === null) setPedido(null) }}>
             <DialogContent className="max-h-[90vh] overflow-y-auto" onCloseAutoFocus={devolverFoco}>
               <DialogHeader>
-                <DialogTitle>Confirmar pedido · #{pedido?.s.id}</DialogTitle>
-                <DialogDescription>{pedido?.s.cliente}. Confirme después de hablar con el cliente: las unidades quedan apartadas hasta que cierre la solicitud.</DialogDescription>
+                <DialogTitle>Confirmar pedido · #{pedido?.id}</DialogTitle>
+                <DialogDescription>{sPedido && !noPedido ? `${sPedido.cliente}. ${textoConfirmar(sPedido)}` : "No se puede confirmar."}</DialogDescription>
               </DialogHeader>
-              {pedido?.s.pedido && (
+              {pedido?.error && <Alerta><p>{pedido.error}</p></Alerta>}
+              {noPedido && <Alerta><p>{noPedido}</p></Alerta>}
+              {sPedido?.pedido && !noPedido && (
                 <div className="grid gap-3">
-                  {pedido.error && <Alerta><p>{pedido.error}</p></Alerta>}
-                  <Recordatorio texto={recordatorioCredito(pedido.s)} />
+                  <Recordatorio texto={recordatorioCredito(sPedido)} />
                   <div className="grid gap-1 rounded-lg bg-muted/60 p-3 text-sm">
-                    {pedido.s.items.map((i) => <p key={i.sku}>{i.cantidad} × {i.sku} {i.producto}</p>)}
-                    <p>Total con IVA: <b className="text-navy">{pesos(pedido.s.valor_cotizado)}</b></p>
-                    <p>Entrega: <b className="text-navy">{textoEntrega(pedido.s.pedido)}</b></p>
+                    {sPedido.items.map((i) => <p key={i.sku}>{i.cantidad} × {i.sku} {i.producto}</p>)}
+                    <p>Total con IVA: <b className="text-navy">{pesos(sPedido.valor_cotizado)}</b></p>
+                    <p>Entrega: <b className="text-navy">{textoEntrega(sPedido.pedido)}</b></p>
                   </div>
-                  {pedido.s.pedido.reserva_vencida && <Recordatorio texto="Reserva vencida: revise existencias. Si ya no alcanzan, el sistema no lo confirma." />}
+                  {sPedido.pedido.reserva_vencida && <Recordatorio texto="Reserva vencida: revise existencias. Si ya no alcanzan, el sistema no lo confirma." />}
                 </div>
               )}
               <DialogFooter>
                 <Button variant="outline" onClick={() => setPedido(null)} disabled={ocupado !== null}>Cancelar</Button>
-                <Button variant="acento" onClick={confirmarPedido} disabled={ocupado !== null}>{ocupado !== null ? "Confirmando…" : "Confirmar pedido"}</Button>
+                <Button variant="acento" onClick={confirmarPedido} disabled={ocupado !== null || !!noPedido}>{ocupado !== null ? "Confirmando…" : "Confirmar pedido"}</Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
@@ -415,14 +427,15 @@ export default function Bandeja() {
           <Dialog open={cierre !== null} onOpenChange={(o) => { if (!o && ocupado === null) setCierre(null) }}>
             <DialogContent className="max-h-[90vh] overflow-y-auto" onCloseAutoFocus={devolverFoco}>
               <DialogHeader>
-                <DialogTitle>Cerrar solicitud #{cierre?.s.id}</DialogTitle>
+                <DialogTitle>Cerrar solicitud #{cierre?.id}</DialogTitle>
                 <DialogDescription>
                   {cierre?.resultado === "ganada" ? "Una venta ganada descuenta las existencias y no se puede deshacer." : "Indique por qué se perdió: alimenta el análisis de cierre."}
                 </DialogDescription>
               </DialogHeader>
-              {cierre && (
+              {cierre && noCierre && <>{cierre.error && <Alerta><p>{cierre.error}</p></Alerta>}<Alerta><p>{noCierre}</p></Alerta></>}
+              {cierre && sCierre && (
                 <div className="grid gap-4">
-                  {cierre.s.estado === "precio_enviado" && (
+                  {sCierre.estado === "precio_enviado" && (
                     <div className="grid gap-1.5"><Label htmlFor="resultado">Resultado</Label>
                       <NativeSelect id="resultado" className="w-full" value={cierre.resultado} disabled={ocupado !== null} onChange={(e) => setCierre(cambiarVenta(cierre, { resultado: e.target.value as Cierre["resultado"] }))}>
                         <NativeSelectOption value="ganada">Ganada (venta)</NativeSelectOption>
@@ -437,15 +450,15 @@ export default function Bandeja() {
                       </NativeSelect></div>
                   ) : (
                     <>
-                      <Recordatorio texto={recordatorioCredito(cierre.s)} />
+                      <Recordatorio texto={recordatorioCredito(sCierre)} />
                       <div className="grid gap-1 rounded-lg bg-muted/60 p-3 text-sm">
-                        {cierre.s.items.map((i) => (
+                        {sCierre.items.map((i) => (
                           <p key={i.sku} className="flex justify-between gap-3">
                             <span>{i.cantidad} × {i.sku} {i.producto}{textoReservado(i) && <span className="block text-xs text-[#4e6072]">Hay {i.existencias} ({textoReservado(i)})</span>}</span>
                             <span className="text-[#6d7d8d]">quedarán {(i.existencias ?? 0) - i.cantidad}</span>
                           </p>
                         ))}
-                        <p>Valor cotizado: <b className="text-navy">{pesos(cierre.s.valor_cotizado)}</b></p>
+                        <p>Valor cotizado: <b className="text-navy">{pesos(sCierre.valor_cotizado)}</b></p>
                       </div>
                       <div className="grid grid-cols-[1fr_96px] gap-3">
                         <div className="grid gap-1.5"><Label htmlFor="extra">Venta cruzada (opcional)</Label>
@@ -466,15 +479,15 @@ export default function Bandeja() {
                     </Alerta>
                   )}
                   {cierre.aviso && (
-                    <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5 size-4 flex-none accent-navy" checked={cierre.acepta} disabled={ocupado !== null}
-                      onChange={(e) => setCierre({ ...cierre, acepta: e.target.checked })} /> Acepto usar esas unidades. Los otros pedidos siguen abiertos y pueden quedar sin existencias.</label>
+                    <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5 size-4 flex-none accent-navy" checked={!!cierre.aceptado} disabled={ocupado !== null}
+                      onChange={(e) => setCierre(aceptar(cierre, sCierre, e.target.checked))} /> Acepto usar esas unidades. Los otros pedidos siguen abiertos y pueden quedar sin existencias.</label>
                   )}
                 </div>
               )}
               <DialogFooter>
                 <Button variant="outline" onClick={() => setCierre(null)} disabled={ocupado !== null}>Cancelar</Button>
                 <Button variant={cierre?.resultado === "perdida" ? "destructive" : "acento"} onClick={cerrar}
-                  disabled={ocupado !== null || (cierre?.resultado === "perdida" && !cierre.motivo) || !skuValido || (!!cierre?.aviso && !cierre.acepta)}>
+                  disabled={ocupado !== null || (cierre?.resultado === "perdida" && !cierre.motivo) || !skuValido || !!noCierre || (!!cierre?.aviso && !cierre.aceptado)}>
                   {ocupado !== null ? "Guardando…" : cierre?.resultado === "perdida" ? "Cerrar como perdida" : "Registrar venta"}
                 </Button>
               </DialogFooter>

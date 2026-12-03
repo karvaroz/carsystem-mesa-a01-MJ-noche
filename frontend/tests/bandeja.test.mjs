@@ -15,8 +15,9 @@ const s = (id, cambio = {}) => ({
 })
 const whatsapp = { estado_conversacion: "compra_confirmada" }
 const item = (cantidad, existencias, reservado_otros, reservado_otros_confirmado) => ({ sku: "FR-101", producto: "Pastillas", cantidad, precio_unitario: 1000, existencias, reservado_otros, reservado_otros_confirmado })
-const venta = (cambio = {}) => ({ s: s(7), resultado: "ganada", motivo: "", sku: "", cantidad: "1", aviso: "", acepta: false, error: "", ...cambio })
+const venta = (cambio = {}) => ({ id: 7, resultado: "ganada", motivo: "", sku: "", cantidad: "1", aviso: "", unidades: {}, aceptado: "", error: "", ...cambio })
 const AVISO = "Esta venta usaría 2 de las 6 unidades de FR-101 apartadas por pedidos sin confirmar."
+const avisada = (cambio = {}) => venta({ aviso: AVISO, unidades: { "FR-101": 2 }, ...cambio })
 
 test("solo compra_confirmada cuenta como compra confirmada por WhatsApp", () => {
   assert.equal(b.compraConfirmada(whatsapp), true)
@@ -43,20 +44,32 @@ test("una solicitud que está en las dos listas cuenta una sola vez", () => {
   const porConfirmar = s(1, { pedido: pedido() })
   const sinCorreo = s(2, { envio_pendiente: 1 })
   const r = b.resumen({ pendientes: [porConfirmar, sinCorreo, s(3, { estado: "en_bandeja", urgencia: "alta" })], abiertas: [s(4, { pedido: confirmado }), porConfirmar, sinCorreo, s(5)] })
-  assert.deepEqual(r, { sinResponder: 1, porConfirmar: 1, urgentes: 1, correos: 1, porCerrar: 2, repetidas: 2, compras: 0, confirmados: 1 })
-  assert.equal(r.porCerrar + 3, 5, "cinco solicitudes distintas")
+  assert.deepEqual(r, { sinResponder: "1", porConfirmar: 1, urgentes: "1", correos: "1", porCerrar: "2", repetidas: 2, compras: 0, confirmados: 1 })
 })
 test("también cuenta una vez si la lista de pendientes llegó cortada y no la trae", () => {
-  assert.equal(b.resumen({ pendientes: [], abiertas: [s(1, { pedido: pedido() })] }).porCerrar, 0)
+  assert.equal(b.resumen({ pendientes: [], abiertas: [s(1, { pedido: pedido() })] }).porCerrar, "0")
 })
 test("un pedido web confirmado que además se compró por WhatsApp cuenta como pedido, no como dos", () => {
   const r = b.resumen({ pendientes: [], abiertas: [s(1, { ...whatsapp, pedido: confirmado }), s(2, whatsapp)] })
-  assert.deepEqual([r.porCerrar, r.confirmados, r.compras], [2, 1, 1])
+  assert.deepEqual([r.porCerrar, r.confirmados, r.compras], ["2", 1, 1])
+})
+test("el número y el detalle de «Por cerrar» cuentan las mismas solicitudes", () => {
+  // Tres compras de WhatsApp; a una no le ha salido el correo y ya cuenta en «Requieren acción».
+  const abiertas = [s(1, { ...whatsapp, envio_pendiente: 1 }), s(2, whatsapp), s(3, whatsapp), s(4, { pedido: confirmado, envio_pendiente: 1 })]
+  const r = b.resumen({ pendientes: [abiertas[0], abiertas[3]], abiertas })
+  assert.deepEqual([r.porCerrar, r.compras, r.confirmados, r.repetidas], ["2", 2, 0, 2])
+})
+test("un indicador lleva + solo si la lista de la que depende está cortada en 100", () => {
+  const lista = (n, cambio) => Array.from({ length: n }, (_, i) => s(i + 1, cambio))
+  const cortadas = b.resumen({ pendientes: lista(3, { envio_pendiente: 1 }), abiertas: [s(500, { pedido: pedido() }), ...lista(99)] })
+  assert.deepEqual([cortadas.porCerrar, cortadas.correos], ["99+", "3"])
+  const pendientes = b.resumen({ pendientes: lista(100, { estado: "en_bandeja", urgencia: "alta" }), abiertas: lista(99) })
+  assert.deepEqual([pendientes.porCerrar, pendientes.sinResponder, pendientes.urgentes, pendientes.correos], ["99", "100+", "100+", "0+"])
 })
 test("con una API anterior, sin pedido en la respuesta, el resumen no falla", () => {
   const vieja = s(1, whatsapp)
   delete vieja.pedido
-  assert.deepEqual(b.resumen({ pendientes: [], abiertas: [vieja] }), { sinResponder: 0, porConfirmar: 0, urgentes: 0, correos: 0, porCerrar: 1, repetidas: 0, compras: 1, confirmados: 0 })
+  assert.deepEqual(b.resumen({ pendientes: [], abiertas: [vieja] }), { sinResponder: "0", porConfirmar: 0, urgentes: "0", correos: "0", porCerrar: "1", repetidas: 0, compras: 1, confirmados: 0 })
 })
 test("los indicadores dicen qué hay por confirmar y por cerrar", () => {
   assert.equal(b.detalleSinResponder(0), "Sin precio automático")
@@ -113,6 +126,13 @@ test("crédito: condición de pago y recordatorio, solo en un pedido web", () =>
   assert.equal(b.recordatorioCredito(s(1, { pedido: pedido() })), "")
   assert.equal(b.recordatorioCredito(s(1, credito)), "")
 })
+test("el diálogo de confirmar no manda a hablar con «el cliente» si tiene crédito", () => {
+  const conCredito = b.textoConfirmar(s(1, { condicion_pago: "Crédito", dias_credito: 30, pedido: pedido() }))
+  assert.match(conCredito, /contacto que ya esté en los registros de la empresa/)
+  assert.match(conCredito, /pago de contado/)
+  assert.doesNotMatch(conCredito, /hablar con el cliente/)
+  assert.match(b.textoConfirmar(s(1, { pedido: pedido() })), /^Confirme después de hablar con el cliente/)
+})
 
 test("el pedido se describe según la entrega y la reserva", () => {
   const f = (iso) => `[${iso.slice(0, 10)}]`
@@ -134,32 +154,63 @@ test("cambiar vendedor: gerencia, compra de WhatsApp abierta y nunca con pedido 
   for (const p of [pedido(), confirmado]) assert.equal(b.puedeCambiarVendedor(s(1, { ...whatsapp, pedido: p }), true), false)
 })
 
-test("el cierre nunca manda usar_apartadas_sin_confirmar sin un aviso aceptado", () => {
+test("el cierre solo manda las unidades de un aviso aceptado", () => {
   const base = { resultado: "ganada", motivo: null, items_adicionales: [] }
   assert.deepEqual(b.cuerpoCierre(venta()), base)
-  assert.deepEqual(b.cuerpoCierre(venta({ aviso: AVISO })), base, "visto, sin aceptar")
-  assert.deepEqual(b.cuerpoCierre(venta({ acepta: true })), base, "aceptado sin aviso")
-  assert.deepEqual(b.cuerpoCierre(venta({ aviso: AVISO, acepta: true })), { ...base, usar_apartadas_sin_confirmar: true })
+  assert.deepEqual(b.cuerpoCierre(avisada()), base, "visto, sin aceptar")
+  assert.deepEqual(b.cuerpoCierre(venta({ aceptado: "x" })), base, "aceptado sin aviso")
+  assert.deepEqual(b.cuerpoCierre(avisada({ aceptado: "x" })), { ...base, usar_apartadas_sin_confirmar: { "FR-101": 2 } })
   assert.deepEqual(b.cuerpoCierre(venta({ sku: "fi-602", cantidad: "2" })), { ...base, items_adicionales: [{ sku: "FI-602", cantidad: 2 }] })
 })
 test("cerrar como perdida solo manda el motivo", () => {
-  assert.deepEqual(b.cuerpoCierre(venta({ resultado: "perdida", motivo: "Precio", sku: "FI-602", aviso: AVISO, acepta: true })), { resultado: "perdida", motivo: "Precio", items_adicionales: [] })
+  assert.deepEqual(b.cuerpoCierre(avisada({ resultado: "perdida", motivo: "Precio", sku: "FI-602", aceptado: "x" })), { resultado: "perdida", motivo: "Precio", items_adicionales: [] })
 })
 test("si la venta cambia, el aviso y su aceptación se descartan", () => {
-  const aceptada = venta({ aviso: AVISO, acepta: true, error: "No hay existencias suficientes" })
+  const aceptada = avisada({ aceptado: "x", error: "No hay existencias suficientes" })
   for (const cambio of [{ sku: "FI-602" }, { cantidad: "2" }, { resultado: "perdida" }, { motivo: "Precio" }]) {
     const c = b.cambiarVenta(aceptada, cambio)
-    assert.deepEqual([c.aviso, c.acepta, c.error], ["", false, ""], JSON.stringify(cambio))
+    assert.deepEqual([c.aviso, c.unidades, c.aceptado, c.error], ["", {}, "", ""], JSON.stringify(cambio))
     assert.equal(Object.values(cambio)[0], c[Object.keys(cambio)[0]])
   }
-  assert.equal(aceptada.acepta, true, "no modifica la venta recibida")
+  assert.equal(aceptada.aceptado, "x", "no modifica la venta recibida")
 })
-test("después de un fallo se pregunta otra vez: la aceptación vale para un solo envío", () => {
-  const otro = "Esta venta usaría 3 de las 6 unidades de FR-101 apartadas por pedidos sin confirmar."
-  const c = b.trasRechazo(venta({ aviso: AVISO, acepta: true }), "No hay existencias suficientes", { usar_apartadas_sin_confirmar: otro })
-  assert.deepEqual([c.aviso, c.acepta, c.error], [otro, false, "No hay existencias suficientes"])
-  const sin = b.trasRechazo(venta({ aviso: AVISO, acepta: true }), "La solicitud ya está cerrada.", {})
-  assert.deepEqual([sin.aviso, sin.acepta, sin.error], ["", false, "La solicitud ya está cerrada."])
+test("después de un rechazo se pregunta otra vez, con las unidades del aviso nuevo", () => {
+  const otro = "Esta venta usaría 2 de las 10 unidades de FI-601 y 5 de las 9 unidades de FR-101 apartadas por pedidos sin confirmar."
+  const c = b.trasRechazo(avisada({ aceptado: "x" }), "No hay existencias suficientes",
+    { usar_apartadas_sin_confirmar: otro, "usar_apartadas_sin_confirmar.FI-601": "2", "usar_apartadas_sin_confirmar.FR-101": "5" })
+  assert.deepEqual([c.aviso, c.unidades, c.aceptado, c.error], [otro, { "FI-601": 2, "FR-101": 5 }, "", "No hay existencias suficientes"])
+  const sin = b.trasRechazo(avisada({ aceptado: "x" }), "La solicitud ya está cerrada.", {})
+  assert.deepEqual([sin.aviso, sin.unidades, sin.aceptado, sin.error], ["", {}, "", "La solicitud ya está cerrada."])
+  const raro = b.trasRechazo(venta(), "x", { usar_apartadas_sin_confirmar: otro })
+  assert.equal(raro.aviso, "", "un aviso sin unidades no se puede aceptar")
+})
+test("los diálogos leen la solicitud de los datos recargados", () => {
+  const vieja = s(7, { valor_cotizado: 1 }), nueva = s(7, { valor_cotizado: 2 })
+  assert.equal(b.porId({ pendientes: [], abiertas: [s(1), nueva] }, 7), nueva)
+  assert.equal(b.porId({ pendientes: [vieja], abiertas: [] }, 7), vieja)
+  assert.equal(b.porId({ pendientes: [s(1)], abiertas: [] }, 7), undefined)
+})
+test("cualquier cambio en los datos descarta una aceptación y conserva lo escrito", () => {
+  const antes = s(7, { valor_cotizado: 1000, items: [item(8, 12, 6, 0)] })
+  const c = b.aceptar(avisada({ sku: "FI-602", cantidad: "3" }), antes, true)
+  assert.equal(b.conDatos(c, { ...antes, fotos: [{ id: 1, url: "otra firma" }] }), c, "la dirección firmada de una foto cambia en cada carga")
+  for (const cambio of [{ valor_cotizado: 2000 }, { items: [item(8, 12, 7, 0)] }, { items: [item(8, 12, 6, 2)] }, { items: [item(9, 12, 6, 0)] }, { pedido: confirmado }, { dias_credito: 30 }]) {
+    const d = b.conDatos(c, { ...antes, ...cambio })
+    assert.deepEqual([d.aviso, d.unidades, d.aceptado, d.sku, d.cantidad], ["", {}, "", "FI-602", "3"], JSON.stringify(cambio))
+    assert.match(d.error, /cambió/)
+  }
+  const visto = avisada()
+  assert.equal(b.conDatos(visto, { ...antes, valor_cotizado: 2000 }), visto, "sin aceptar, el aviso recién recibido se queda")
+  assert.equal(b.aceptar(c, antes, false).aceptado, "")
+  assert.deepEqual(b.cuerpoCierre(c).usar_apartadas_sin_confirmar, { "FR-101": 2 })
+})
+test("un diálogo no actúa sobre una solicitud que ya no está o ya se confirmó", () => {
+  assert.match(b.impedimento(undefined, "cierre"), /ya no aparece en la bandeja/)
+  assert.match(b.impedimento(undefined, "pedido"), /ya no aparece en la bandeja/)
+  assert.equal(b.impedimento(s(1), "cierre"), "")
+  assert.equal(b.impedimento(s(1, { pedido: pedido() }), "pedido"), "")
+  assert.match(b.impedimento(s(1, { pedido: confirmado }), "pedido"), /ya está confirmado/)
+  assert.equal(b.impedimento(s(1, { pedido: confirmado }), "cierre"), "")
 })
 
 test("existencias: unidades reservadas bajo el saldo", () => {

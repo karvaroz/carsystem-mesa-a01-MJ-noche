@@ -1,6 +1,6 @@
 """Solicitud, respuesta automática, bandeja del asesor y cierre (R1-06…R1-09, docs/design/domain-model.md §3)."""
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -502,7 +502,9 @@ class Cierre(Estricto):
     resultado: Literal["ganada", "perdida"]
     motivo: Literal[MOTIVOS] | None = None  # type: ignore[valid-type]
     items_adicionales: list[Item] = Field(default_factory=list, max_length=5)
-    usar_apartadas_sin_confirmar: bool = Field(False, strict=True)  # BR-19: el asesor vio el aviso y aceptó
+    # BR-19: las unidades por sku que decía el aviso que el asesor aceptó. Un sku que la venta no usa no autoriza nada.
+    usar_apartadas_sin_confirmar: dict[Annotated[str, Field(pattern=SKU)], Annotated[int, Field(strict=True, ge=1, le=10_000)]] = Field(
+        default_factory=dict, max_length=50)
 
 
 @router.post("/solicitudes/{sid}/cierre", status_code=201)

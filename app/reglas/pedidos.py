@@ -59,12 +59,16 @@ def faltantes(conn, solicitud_id: int, solo_confirmados: bool = False) -> list[d
 
 # ---------- Venta del personal (BR-15 y BR-19) ----------
 
-class SinUnidades(HTTPException):
-    """409 con `campos`: la venta se puede cerrar si el personal acepta usar lo apartado por pedidos sin confirmar."""
+CAMPO_APARTADAS = "usar_apartadas_sin_confirmar"  # el de app.api.solicitudes.Cierre
 
-    def __init__(self, mensaje: str, campos: dict[str, str]):
+
+class SinUnidades(HTTPException):
+    """409 con `campos`: la venta se puede cerrar si el personal acepta usar lo apartado por pedidos sin confirmar.
+    El aviso va en la clave del campo y las unidades en `<campo>.<sku>`, como los demás errores de un campo anidado."""
+
+    def __init__(self, mensaje: str, aviso: str, usadas: dict[str, int]):
         super().__init__(409, mensaje)
-        self.campos = campos
+        self.campos = {CAMPO_APARTADAS: aviso, **{f"{CAMPO_APARTADAS}.{sku}": str(n) for sku, n in usadas.items()}}
 
 
 def confirmado_propio(conn, solicitud_id: int) -> dict[str, int]:
@@ -81,9 +85,9 @@ def _aviso_de_uso(usadas: dict[str, int], apartadas: dict[str, int]) -> str:
     return f"Esta venta usaría {lista} {'apartada' if list(apartadas.values()) == [1] else 'apartadas'} por pedidos sin confirmar."
 
 
-def exigir_unidades_de_venta(conn, solicitud_id: int, items: list[dict], propio: dict[str, int], usar_sin_confirmar: bool) -> dict:
+def exigir_unidades_de_venta(conn, solicitud_id: int, items: list[dict], propio: dict[str, int], aceptadas: dict[str, int]) -> dict:
     """Se llama con el bloqueo global tomado. Lo físico y lo confirmado por otros nunca se pasan por alto; lo apartado sin
-    confirmar, solo con usar_sin_confirmar. propio (confirmado_propio): esas unidades ya son de este cliente y se entregan sin
+    confirmar, solo hasta las unidades por sku que el personal aceptó: si hoy harían falta más, se avisa otra vez. propio (confirmado_propio): esas unidades ya son de este cliente y se entregan sin
     aviso. Devuelve lo que se agrega a la auditoría: vacío si no hizo falta usar lo apartado."""
     avisos, apartadas, usadas = [], {}, {}
     for it in sorted(items, key=lambda i: i["sku"]):
@@ -100,8 +104,8 @@ def exigir_unidades_de_venta(conn, solicitud_id: int, items: list[dict], propio:
             apartadas[sku], usadas[sku] = otros - confirmadas, usa
     if not usadas:
         return {}
-    if not usar_sin_confirmar:
-        raise SinUnidades(avisos[0], {"usar_apartadas_sin_confirmar": _aviso_de_uso(usadas, apartadas)})
+    if any(n > aceptadas.get(sku, 0) for sku, n in usadas.items()):
+        raise SinUnidades(avisos[0], _aviso_de_uso(usadas, apartadas), usadas)
     afectados = conn.execute(
         "SELECT DISTINCT p.solicitud_id FROM pedidos p JOIN solicitudes q ON q.solicitud_id = p.solicitud_id"
         " JOIN solicitud_items i ON i.solicitud_id = p.solicitud_id WHERE i.sku = ANY(?::text[]) AND p.solicitud_id <> ?"
@@ -220,7 +224,9 @@ def exigir_total_aceptado(conn, solicitud_id: int) -> None:
                      " WHERE p.solicitud_id = ?", (solicitud_id,)).fetchone()
     if t and t["total_cop"] != t["valor_cotizado"]:
         raise HTTPException(409, f"El total de la cotización cambió después del pedido: el cliente aceptó {pesos(t['total_cop'])} y ahora"
-                                 f" es {pesos(t['valor_cotizado'])}. Llámelo, cierre esta solicitud como perdida y registre una nueva.")
+                                 f" es {pesos(t['valor_cotizado'])}. No confirme ni entregue este pedido: ciérrelo como perdida y"
+                                 " registre una solicitud nueva. Antes, acuerde el nuevo total con el cliente; si tiene crédito, solo"
+                                 " con un contacto que ya esté en los registros de la empresa.")
 
 
 def confirmar(conn, solicitud_id: int, usuario_id: int) -> str:
