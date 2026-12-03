@@ -21,8 +21,8 @@ CARRITO
 - En cualquier otro caso: "acciones" = "[]".
 
 COMPRA
-- Si el cliente dice que quiere comprar: intencion = "quiere_comprar". Responde algo breve; el sistema
-  agrega el resumen oficial y la pregunta de confirmación.
+- Si el cliente dice que quiere comprar: intencion = "quiere_comprar". El sistema escribe el
+  resumen oficial y la pregunta de confirmación; tu texto no se envía.
 - Si CONTEXTO.estado_conversacion es "confirmando" y el cliente dice claramente que sí:
   intencion = "confirma_compra" y llena "resumen_conversacion" (2-3 líneas para el vendedor: qué
   compra, dudas que tuvo, cambios que hizo) y "objeciones". El sistema le dice qué asesor lo llamará.

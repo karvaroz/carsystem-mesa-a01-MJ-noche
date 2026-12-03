@@ -350,15 +350,16 @@ def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, t
                      " VALUES (?, ?, 'cliente', ?, ?, ?)", (sid, wa_id, mensaje_id, texto, ahora()))
         if s["estado_conversacion"] == "sin_whatsapp":
             _conversacion(conn, sid, estado="abierta")
-    momento = datetime.now(timezone.utc)
-    contexto = {  # nombre de pila; nunca el número ni el correo (los datos personales no van a la IA)
-        "nombre": _primer_nombre(s["nombre"]), "segmento": s["segmento"], "vehiculo": _vehiculo(s),
-        "estado_conversacion": "abierta" if s["estado_conversacion"] == "sin_whatsapp" else s["estado_conversacion"],
-        "vendedor": s["vendedor"], "en_horario": horario.en_horario(momento),
-        "hoy": momento.astimezone(horario.BOGOTA).strftime("%A %d/%m/%Y %H:%M"),
-    }
-    return {"modo": "conversacion", "codigo": s["codigo"], "mensaje_cliente": texto, "contexto": contexto,
-            "contexto_json": _contexto_json(conn, cfg, s["codigo"], contexto)}
+        # Dentro de la transacción: si el contexto falla, el mensaje no queda guardado y el reintento no es «duplicado».
+        momento = datetime.now(timezone.utc)
+        contexto = {  # nombre de pila; nunca el número ni el correo (los datos personales no van a la IA)
+            "nombre": _primer_nombre(s["nombre"]), "segmento": s["segmento"], "vehiculo": _vehiculo(s),
+            "estado_conversacion": "abierta" if s["estado_conversacion"] == "sin_whatsapp" else s["estado_conversacion"],
+            "vendedor": s["vendedor"], "en_horario": horario.en_horario(momento),
+            "hoy": momento.astimezone(horario.BOGOTA).strftime("%A %d/%m/%Y %H:%M"),
+        }
+        return {"modo": "conversacion", "codigo": s["codigo"], "mensaje_cliente": texto, "contexto": contexto,
+                "contexto_json": _contexto_json(conn, cfg, s["codigo"], contexto)}
 
 
 def _lineas_oficiales(vista: dict) -> str:
@@ -371,13 +372,21 @@ def _resumen_oficial(vista: dict) -> str:
             + "\n¿Te ayudo con algo más o quieres comprarla?")
 
 
-def _ejecutar_intencion(conn, cfg, s, intencion: str, acciones: list[dict] | None, resumen: str | None,
+def _escrito_tras_el_resumen(conn, sid: int, mensaje_id: str) -> bool:
+    """El cliente escribió este mensaje después de la última respuesta del agente, que en 'confirmando' es el resumen."""
+    return conn.execute(
+        "SELECT 1 FROM mensajes_whatsapp WHERE solicitud_id = ? AND rol = 'cliente' AND mensaje_meta_id = ? AND mensaje_id >"
+        " (SELECT COALESCE(MAX(mensaje_id), 0) FROM mensajes_whatsapp WHERE solicitud_id = ? AND rol = 'agente')",
+        (sid, mensaje_id, sid)).fetchone() is not None
+
+
+def _ejecutar_intencion(conn, cfg, s, mensaje_id: str, intencion: str, acciones: list[dict] | None, resumen: str | None,
                         objeciones: str | None) -> tuple[bool, str]:
     """Ejecuta lo que pidió el cliente según el agente sin herramientas. Devuelve (conservar el texto de la IA, texto de
     la API). El texto de la IA se descarta cuando podría afirmar algo que no pasó. acciones=None: no se pudieron leer."""
     codigo, confirmando = s["codigo"], s["estado_conversacion"] == "confirmando"
     try:
-        if intencion == "confirma_compra" and confirmando:
+        if intencion == "confirma_compra" and confirmando and _escrito_tras_el_resumen(conn, s["id"], mensaje_id):
             c = confirmar_compra(conn, cfg, codigo, resumen, objeciones)
             if c["ok"]:
                 return False, f"¡Listo! *{c['vendedor']['nombre']}* te va a llamar {c['plazo'].rstrip('.')}."
@@ -385,12 +394,14 @@ def _ejecutar_intencion(conn, cfg, s, intencion: str, acciones: list[dict] | Non
                            "«quiero comprar» en un rato para confirmarla.")
         if intencion in ("quiere_comprar", "confirma_compra"):  # un «sí» sin resumen previo vuelve a mostrar el resumen
             vista = preparar_compra(conn, cfg, codigo)["resumen"]
-            return intencion == "quiere_comprar", ("Este es el resumen de tu compra:\n" + _lineas_oficiales(vista)
-                                                   + "\n\n¿Confirmas la compra? Responde sí o no.")
+            return False, ("Este es el resumen de tu compra:\n" + _lineas_oficiales(vista)
+                           + "\n\n¿Confirmas la compra? Responde sí o no.")
         if confirmando:  # el «sí» solo vale justo después del resumen
             _conversacion(conn, s["id"], estado="abierta")
-        if intencion != "modificar" or acciones == []:
+        if intencion != "modificar":
             return True, ""
+        if acciones == []:  # la IA pregunta qué quiere; si además afirma un cambio, el cliente ve que no se hizo
+            return True, "Tu cotización sigue así:\n" + _lineas_oficiales(ver_cotizacion(conn, cfg, codigo))
         if acciones is None:
             return False, "No pude hacer ese cambio. ¿Me dices el producto y la cantidad que quieres?"
         r = modificar_carrito(conn, cfg, codigo, acciones)
@@ -415,7 +426,8 @@ def salida(conn, cfg, mensaje_id: str, codigo: str, respuesta: str, intencion: s
         previo = conn.execute("SELECT texto FROM mensajes_whatsapp WHERE respuesta_a = ? AND rol = 'agente'", (mensaje_id,)).fetchone()
         if previo:  # Make reintentó: misma respuesta, sin volver a avisar al vendedor
             return {"texto_final": previo["texto"], "avisar_vendedor": False, "vendedor": None, "correo": None}
-        con_ia, bloque = _ejecutar_intencion(conn, cfg, s, intencion, acciones, resumen, objeciones) if intencion else (True, "")
+        con_ia, bloque = (True, "") if intencion is None else _ejecutar_intencion(
+            conn, cfg, s, mensaje_id, intencion, acciones, resumen, objeciones)
         vista = ver_cotizacion(conn, cfg, codigo)  # también refresca los montos oficiales
         s = _solicitud(conn, codigo)
         texto = (respuesta or "").strip()[:1500 if bloque else 3500] if con_ia else ""  # WhatsApp admite 4.096 caracteres
