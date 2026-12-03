@@ -4,7 +4,7 @@
 
 **Root cause.** `BuscadorCliente` passed every error to `useManejarError`, which answers a 401 with `router.push("/login/…")`. That unmounts the form, and `useAvisoSinGuardar` covers only link clicks and page unload.
 
-**Change.** On a 401 the search shows «Su sesión venció. Inicie sesión en otra pestaña y vuelva a enviar.» under the field, with `role="alert"`, and removes old results. Typing again clears it and repeats the search. Other errors still go to `useManejarError`, which does not change. `errorAlGuardar` moved from `app/pqr/formulario.tsx` to `components/recurso.ts`, so *Registrar pedido*, PQR and the search share one text.
+**Change.** On a 401 the search shows «Su sesión venció. Inicie sesión en otra pestaña y vuelva a enviar.» under the field, with `role="alert"` and linked to the field with `aria-describedby`, and removes old results. Typing again clears it and repeats the search. Other errors still go to `useManejarError`, which does not change. `errorAlGuardar` moved from `app/pqr/formulario.tsx` to `components/recurso.ts`, so *Registrar pedido*, PQR and the search share one text.
 
 **Known limit.** After signing in again, the person must edit the search text to repeat the search.
 
@@ -39,7 +39,7 @@ PostgreSQL 17 in a disposable container, the API with the role `carsystem_api`, 
 | Run | What | Result |
 |---|---|---|
 | RUN-2026-12-03-09 | Browser script on the build of `394d132` | 12 checks fail: on both screens, at 1366 and 375 px, it goes to `/login/`, loses the text and shows no message |
-| RUN-2026-12-03-10 | Same script on the new build | 56 of 56 pass |
+| RUN-2026-12-03-10 | Same script on the new build | 60 of 60 pass, after the correction the review asked for (56 of 56 before it, without the check of the link to the field) |
 | RUN-2026-12-03-11 | `eslint`, `tsc`, `node --test tests/*.test.mjs`, `npm run build`, `npm run verificar-out`, `rutas.test.mjs` | All pass (40 and 8 tests) |
 
 The script, on each screen and width: types the message or description; simulates a 500 and a 403 in the search (toast as before, no session message); gets results, expires the session and searches again; signs in from another tab, searches, chooses the customer, and saves, first with the session expired again and then signed in. It also checks horizontal scroll and console errors. Saving in the PQR case dialog («Ver») with an expired session was checked separately and keeps the text.
@@ -54,10 +54,10 @@ The script, on each screen and width: types the message or description; simulate
 | Linked to its finding (U2) | MET: see the header |
 | Reviewed and verified by another session (U3, U4) | NOT_MET: pending |
 | Nothing lost, no suppressions, no secrets or personal data (U6 to U8) | MET: run 10 covers search, selection, saving and other errors |
-| Documentation (U9) | NOT_APPLICABLE: `interface-spec.md` does not describe errors of the search |
+| Documentation (U9) | NOT_APPLICABLE: `interface-spec.md` needs no change; the message follows its rule of linking errors with `aria-describedby` |
 | Registers and limits (U10, U11) | MET: this file |
 | Regression test | WAIVED: WVR-BUSCADOR-01 |
 
 ## Found outside this task (not fixed)
 
-With an expired session, any page that calls `router.push("/login/…")` enters an endless loop between `/login/` and that page (seen in run 09). `ProveedorSesion` keeps the old user after a 401, and `app/login/page.tsx` sends anyone with a user back. Both files are the same on `main`.
+With an expired session, any page that calls `router.push("/login/…")` enters an endless loop between `/login/` and that page (seen in run 09). `ProveedorSesion` keeps the old user after a 401, and `app/login/page.tsx` sends anyone with a user back. Both files are the same on `origin/main` (`8faeaf4`).

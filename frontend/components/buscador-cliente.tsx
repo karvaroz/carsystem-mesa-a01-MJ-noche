@@ -31,8 +31,8 @@ export function BuscadorCliente({ elegir }: { elegir: (c: Cliente) => void }) {
   return (
     <div className="grid gap-2">
       <Label htmlFor="buscar-cliente">Buscar un cliente registrado</Label>
-      <Input id="buscar-cliente" type="search" autoComplete="off" maxLength={80} placeholder="Nombre, código o ciudad" value={texto} onChange={(e) => { setTexto(e.target.value); setVencida("") }} />
-      {vencida && <p role="alert" className="rounded-lg bg-[#fdecec] px-3 py-2 text-sm text-[#b3261e]">{vencida}</p>}
+      <Input id="buscar-cliente" type="search" autoComplete="off" maxLength={80} placeholder="Nombre, código o ciudad" aria-describedby={vencida ? "buscar-cliente-error" : undefined} value={texto} onChange={(e) => { setTexto(e.target.value); setVencida("") }} />
+      {vencida && <p id="buscar-cliente-error" role="alert" className="rounded-lg bg-[#fdecec] px-3 py-2 text-sm text-[#b3261e]">{vencida}</p>}
       <div aria-live="polite">
         {visibles?.length === 0 && <p className="text-sm text-muted-foreground">No está registrado. Escríbalo abajo como cliente nuevo.</p>}
         {!!visibles?.length && (
