@@ -4,11 +4,13 @@ También reintenta las respuestas con precio que quedaron pendientes porque Make
 """
 import asyncio
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 
 from app.auth.seguridad import firmar
 from app.db.conexion import ahora, conectar
 from app.integraciones import make
+from app.reglas import pedidos
 
 log = logging.getLogger("carsystem.seguimiento")
 
@@ -68,12 +70,34 @@ def datos_respuesta(conn, solicitud_id: int, borrador: str | None = None, cfg=No
     }
 
 
-def ciclo(cfg) -> dict:
+def limpiar(cfg) -> None:
+    """Borrados por plazo (pedido web): los datos de entrega a los 30 días del cierre y las direcciones del límite diario a las
+    24 horas. Cada uno falla por separado: se registra solo el tipo de error, sin valores de filas, y no detiene al otro."""
+    try:
+        conn = conectar(cfg)
+    except Exception as e:
+        log.error("No se pudo conectar para los borrados por plazo (%s)", type(e).__name__)
+        return
+    try:
+        for nombre, borrar in (("datos de pedidos", pedidos.borrar_datos_vencidos), ("eventos del límite", pedidos.borrar_eventos_vencidos)):
+            try:
+                n = borrar(conn)
+                if n:
+                    log.info("Borrado por plazo: %s (%d)", nombre, n)
+            except Exception as e:
+                log.error("Falló el borrado por plazo de %s (%s)", nombre, type(e).__name__)
+    finally:
+        conn.close()
+
+
+def ciclo(cfg, con_borrado: bool = True) -> dict:
     """Una pasada: envía recordatorios vencidos y reintenta respuestas pendientes.
 
     Con varios procesos (1–2 servidores detrás del ALB) solo uno envía a la vez: un bloqueo consultivo de PostgreSQL,
     por sesión y por esquema. Quien no lo obtiene omite la pasada (omitido=True) y lo intenta en la siguiente.
     """
+    if con_borrado:
+        limpiar(cfg)  # antes de la salida sin Make: el borrado no depende de él ni del bloqueo de los recordatorios
     if not cfg.make_webhook_url:
         return {"recordatorios": 0, "reintentos": 0, "omitido": False}
     conn = conectar(cfg)
@@ -122,10 +146,17 @@ def ciclo(cfg) -> dict:
     return {"recordatorios": enviados, "reintentos": reintentos, "omitido": False}
 
 
+INTERVALO_BORRADO_S = 600  # los plazos son de 24 horas y 30 días: no hace falta mirarlos cada 20 segundos
+
+
 async def bucle(cfg, intervalo_s: int = 20) -> None:
+    ultimo_borrado = None
     while True:
         try:
-            await asyncio.to_thread(ciclo, cfg)
+            toca = ultimo_borrado is None or time.monotonic() - ultimo_borrado >= INTERVALO_BORRADO_S
+            if toca:
+                ultimo_borrado = time.monotonic()
+            await asyncio.to_thread(ciclo, cfg, toca)
         except Exception:  # el bucle no debe morir por un error puntual; queda en el log
             log.exception("Fallo en el ciclo de seguimiento")
         await asyncio.sleep(intervalo_s)

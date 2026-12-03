@@ -1,5 +1,6 @@
 """Un solo remitente de recordatorios aunque haya varios procesos (AWS fase 1, tarea 1)."""
 import dataclasses
+import logging
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -135,3 +136,46 @@ def test_redes_proxy_invalida_falla_al_arrancar(monkeypatch):
     monkeypatch.setenv("REDES_PROXY", "10.20.10.0/24,no-es-cidr")
     with pytest.raises(ValueError, match="REDES_PROXY"):
         cargar_config()
+
+
+# --- Aviso si el ALB no entrega la dirección del visitante (TASK-PEDIDO-05, ítem C) ---
+
+@pytest.fixture
+def aviso_nuevo(monkeypatch):
+    from app.auth import seguridad
+    monkeypatch.setattr(seguridad, "_aviso_proxy_emitido", False)
+
+
+def avisos_de(caplog):
+    return [x for x in caplog.records if x.levelno == logging.WARNING and x.name == "carsystem.seguridad"]
+
+
+def test_avisa_una_vez_si_el_proxy_no_entrega_la_direccion(cfg, caplog, aviso_nuevo):
+    cfg2 = dataclasses.replace(cfg, redes_proxy=REDES)
+    for cabecera in (None, "no-es-ip:443", None):
+        assert ip_cliente(peticion("10.20.10.5", cabecera), cfg2) == "10.20.10.5"
+    avisos = avisos_de(caplog)
+    assert len(avisos) == 1
+    texto = avisos[0].getMessage() + str(avisos[0].args)
+    assert "10.20.10" not in texto and "no-es-ip" not in texto
+
+
+@pytest.mark.parametrize("origen, cabecera", [
+    ("10.20.10.5", "203.0.113.7:51234"),   # llega bien
+    ("198.51.100.9", None),                # no viene del proxy: no es un fallo del proxy
+    ("198.51.100.9", "203.0.113.7:1"),
+    (None, None)])
+def test_no_avisa_si_no_hace_falta(cfg, caplog, aviso_nuevo, origen, cabecera):
+    ip_cliente(peticion(origen, cabecera), dataclasses.replace(cfg, redes_proxy=REDES))
+    assert avisos_de(caplog) == []
+
+
+def test_no_avisa_sin_redes_proxy(cfg, caplog, aviso_nuevo):
+    ip_cliente(peticion("10.20.10.5", None), cfg)
+    assert avisos_de(caplog) == []
+
+
+def test_la_salud_del_balanceador_no_pasa_por_ip_cliente(cliente, monkeypatch):
+    from app.auth import seguridad
+    monkeypatch.setattr(seguridad, "ip_cliente", lambda *a: 1 / 0)
+    assert cliente.get("/api/salud").status_code == 200

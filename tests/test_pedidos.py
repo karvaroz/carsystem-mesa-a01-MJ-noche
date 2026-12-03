@@ -4,6 +4,7 @@ import json
 import logging
 import threading
 import time
+import types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -863,7 +864,9 @@ def test_repetir_o_fallar_no_gasta_el_limite(cliente, cfg, monkeypatch):
     assert [pedir(cliente, x).status_code for x in (b, c)] == [201, 201]
 
 
-def test_a_las_24_horas_se_puede_pedir_otra_vez_y_se_borran_las_direcciones(cliente, cfg):
+def test_a_las_24_horas_se_puede_pedir_otra_vez_y_el_ciclo_borra_las_direcciones(cliente, cfg):
+    from app.reglas import pedidos
+
     otra = desde(cliente, "203.0.113.50")
     a, b, c, d, e = cotizaciones(cliente, 5)
     assert pedir(otra, a).status_code == 201
@@ -872,6 +875,8 @@ def test_a_las_24_horas_se_puede_pedir_otra_vez_y_se_borran_las_direcciones(clie
     assert pedir(cliente, e).status_code == 429
     envejecer(cfg, "24 hours 1 second")
     assert pedir(cliente, e).status_code == 201
+    assert len(direcciones_guardadas(cfg)) == 5  # crear ya no borra: lo hace el ciclo
+    assert pedidos.borrar_eventos_vencidos(conectar(cfg)) == 4
     assert direcciones_guardadas(cfg) == ["pedido24h:testclient"]  # ni las propias vencidas ni la de la otra conexión
 
 
@@ -1482,3 +1487,223 @@ def test_los_avisos_usan_una_sola_conexion_a_la_vez(cliente, cfg, monkeypatch):
         monkeypatch.setattr(make, "enviar", enviar)
         assert pedir(cliente, cot).status_code == 201
     assert vistas == [("aviso_asesor", 1), ("pedido", 1)]
+
+
+# ---------- Borrado de los datos de entrega (TASK-PEDIDO-05, PD-04, SR-24) ----------
+
+DATOS = ("telefono", "municipio", "direccion", "notas")
+
+
+def pedido_cerrado(cliente, cfg, resultado="ganada", entrega="domicilio", correo="cerrada@example.com", edad="31 days") -> int:
+    """Solicitud con su pedido, cerrada hace `edad` (None: sin cierre). Devuelve el número de solicitud."""
+    sid = cotizar(cliente, correo=correo)["id"]
+    extra = {"municipio": "Bello", "direccion": "Calle 10 # 20-30", "notas": "Portería"} if entrega == "domicilio" else {}
+    insertar_pedido_datos(conectar(cfg), sid, entrega, **extra)
+    if edad is not None:
+        h = entrar(cliente, "asesor1")
+        r = ganar(cliente, h, sid) if resultado == "ganada" else cliente.post(
+            f"/api/solicitudes/{sid}/cierre", json={"resultado": "perdida", "motivo": "Precio"}, headers=h)
+        assert r.status_code == 201, r.text
+        envejecer_cierre(cfg, sid, edad)
+    return sid
+
+
+def insertar_pedido_datos(conn, sid, entrega, **extra):
+    conn.execute(
+        "INSERT INTO pedidos (solicitud_id, entrega, telefono, municipio, direccion, notas, total_cop, autoriza_datos_en, reservado_hasta)"
+        " VALUES (?, ?, '3001112233', ?, ?, ?, 128000, now(), now() + interval '1 day')",
+        (sid, entrega, extra.get("municipio"), extra.get("direccion"), extra.get("notas")))
+
+
+def envejecer_cierre(cfg, sid, edad):
+    with psycopg.connect(cfg.database_url_admin, autocommit=True) as admin:  # la API no puede cambiar un cierre
+        admin.execute("UPDATE carsystem.cierres SET creado_en = now() - %s::interval WHERE solicitud_id = %s", (edad, sid))
+
+
+def eventos_de_borrado(cfg) -> list[dict]:
+    return auditados(cfg, "borrar_datos_pedido")
+
+
+@pytest.mark.parametrize("resultado", ["ganada", "perdida"])
+@pytest.mark.parametrize("entrega", ["domicilio", "recoger"])
+def test_borra_a_los_30_dias_del_cierre(cliente, cfg, resultado, entrega):
+    from app.reglas import pedidos
+
+    sid = pedido_cerrado(cliente, cfg, resultado, entrega)
+    antes = fila_pedido(cfg, sid)
+    conn = conectar(cfg)
+    assert pedidos.borrar_datos_vencidos(conn) == 1
+    f = fila_pedido(cfg, sid)
+    assert [f[c] for c in DATOS] == [None] * 4 and f["datos_borrados_en"] is not None
+    assert all(f[c] == antes[c] for c in ("entrega", "total_cop", "creado_en", "reservado_hasta", "autoriza_datos_en"))
+    assert pedidos.borrar_datos_vencidos(conn) == 0
+    ev = eventos_de_borrado(cfg)
+    assert len(ev) == 1 and ev[0]["usuario_id"] is None and ev[0]["registro_id"] == str(sid)
+    assert ev[0]["antes"] is None and ev[0]["despues"] is None
+    assert "3001112233" not in str(ev) and "Calle 10" not in str(ev)
+
+
+def test_el_limite_de_30_dias_se_cumple_a_cada_lado(cliente, cfg):
+    from app.reglas import pedidos
+
+    antes = pedido_cerrado(cliente, cfg, edad="29 days 23 hours 59 minutes", correo="a@example.com")
+    despues = pedido_cerrado(cliente, cfg, edad="30 days 1 minute", correo="b@example.com")
+    assert pedidos.borrar_datos_vencidos(conectar(cfg)) == 1
+    assert fila_pedido(cfg, antes)["telefono"] == "3001112233" and fila_pedido(cfg, antes)["datos_borrados_en"] is None
+    assert fila_pedido(cfg, despues)["telefono"] is None
+    assert [e["registro_id"] for e in eventos_de_borrado(cfg)] == [str(despues)]
+
+
+def test_no_borra_antes_ni_si_sigue_abierta(cliente, cfg):
+    from app.reglas import pedidos
+
+    cerrada_hace_29 = pedido_cerrado(cliente, cfg, edad="29 days", correo="a@example.com")
+    abierta = pedido_cerrado(cliente, cfg, edad=None, correo="b@example.com")
+    conectar(cfg).execute("UPDATE pedidos SET creado_en = now() - interval '90 days' WHERE solicitud_id = ?", (abierta,))
+    antes = [dict(fila_pedido(cfg, s)) for s in (cerrada_hace_29, abierta)]
+    assert pedidos.borrar_datos_vencidos(conectar(cfg)) == 0
+    assert [dict(fila_pedido(cfg, s)) for s in (cerrada_hace_29, abierta)] == antes
+    assert eventos_de_borrado(cfg) == []
+
+
+def test_borra_solo_esos_cuatro_campos(cliente, cfg):
+    from app.reglas import pedidos
+
+    sid = pedido_cerrado(cliente, cfg)
+    otra = cotizar(cliente, correo="otra@example.com")["id"]  # una solicitud sin pedido no se toca
+    antes = dict(fila_pedido(cfg, sid))
+    solicitud_antes = dict(conectar(cfg).execute("SELECT * FROM solicitudes WHERE solicitud_id = ?", (sid,)).fetchone())
+    pedidos.borrar_datos_vencidos(conectar(cfg))
+    despues = dict(fila_pedido(cfg, sid))
+    assert {k for k in antes if antes[k] != despues[k]} == {*DATOS, "datos_borrados_en"}
+    assert dict(conectar(cfg).execute("SELECT * FROM solicitudes WHERE solicitud_id = ?", (sid,)).fetchone()) == solicitud_antes
+    assert fila_pedido(cfg, otra) is None
+
+
+def test_borra_aunque_make_no_este_configurado(cliente, cfg):
+    sid = pedido_cerrado(cliente, cfg)
+    r = seguimiento.ciclo(dataclasses.replace(cfg, make_webhook_url=""))
+    assert r == {"recordatorios": 0, "reintentos": 0, "omitido": False}
+    assert fila_pedido(cfg, sid)["telefono"] is None
+
+
+def test_un_fallo_al_borrar_no_detiene_los_recordatorios(cliente, cfg, enviados, monkeypatch, caplog):
+    from app.reglas import pedidos
+    from tests.test_multiproceso import crear_recordatorio_vencido
+
+    crear_recordatorio_vencido(cfg, cliente)
+    enviados.clear()
+
+    def falla(conn):
+        raise RuntimeError("telefono 3001112233")
+
+    monkeypatch.setattr(pedidos, "borrar_datos_vencidos", falla)
+    assert seguimiento.ciclo(cfg)["recordatorios"] == 1
+    errores = [x for x in caplog.records if x.levelno >= logging.ERROR]
+    assert len(errores) == 1 and "RuntimeError" in errores[0].getMessage()
+    assert "3001112233" not in caplog.text + str([x.__dict__ for x in caplog.records])
+
+
+def test_un_fallo_al_borrar_eventos_no_detiene_el_borrado_de_datos(cliente, cfg, monkeypatch):
+    from app.reglas import pedidos
+
+    sid = pedido_cerrado(cliente, cfg)
+
+    def falla(conn):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(pedidos, "borrar_eventos_vencidos", falla)
+    seguimiento.ciclo(dataclasses.replace(cfg, make_webhook_url=""))
+    assert fila_pedido(cfg, sid)["telefono"] is None
+
+
+def test_un_fallo_entre_el_borrado_y_el_evento_no_deja_nada_a_medias(cliente, cfg, monkeypatch):
+    from app.reglas import pedidos
+
+    sid = pedido_cerrado(cliente, cfg)
+    antes = dict(fila_pedido(cfg, sid))
+    monkeypatch.setattr(pedidos, "auditar", lambda *a: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        pedidos.borrar_datos_vencidos(conectar(cfg))
+    assert dict(fila_pedido(cfg, sid)) == antes and eventos_de_borrado(cfg) == []
+
+
+def test_dos_ciclos_a_la_vez_escriben_un_solo_evento(cliente, cfg):
+    from app.reglas import pedidos
+
+    sids = [pedido_cerrado(cliente, cfg, correo=f"p{i}@example.com") for i in range(3)]
+    barrera = threading.Barrier(2)
+
+    def correr(_):
+        conn = conectar(cfg)
+        try:
+            barrera.wait()
+            return pedidos.borrar_datos_vencidos(conn)
+        finally:
+            conn.close()
+
+    with ThreadPoolExecutor(2) as ex:
+        borrados = list(ex.map(correr, range(2)))
+    assert sum(borrados) == 3
+    assert sorted(e["registro_id"] for e in eventos_de_borrado(cfg)) == sorted(str(s) for s in sids)
+
+
+def test_la_api_puede_borrar_y_registrar_sin_usuario(cliente, cfg):
+    """Corre con el rol de la API (conectar), que no tiene DELETE sobre pedidos ni INSERT directo en auditoria."""
+    from app.reglas import pedidos
+
+    pedido_cerrado(cliente, cfg)
+    assert pedidos.borrar_datos_vencidos(conectar(cfg)) == 1
+
+
+def clave_limite(cfg, clave, edad):
+    with psycopg.connect(cfg.database_url_admin, autocommit=True) as admin:
+        admin.execute("INSERT INTO carsystem.eventos_limite (clave, creado_en) VALUES (%s, now() - %s::interval)", (clave, edad))
+
+
+def test_borra_los_eventos_del_limite_diario_vencidos(cliente, cfg):
+    from app.reglas import pedidos
+
+    for clave, edad in [("pedido24h:vieja", "24 hours 1 minute"), ("pedido24h:nueva", "23 hours 59 minutes"),
+                        ("ped:otra", "3 days"), ("login:otra", "3 days"), ("pedido24h2:x", "3 days")]:
+        clave_limite(cfg, clave, edad)
+    assert pedidos.borrar_eventos_vencidos(conectar(cfg)) == 1
+    assert sorted(f[0] for f in conectar(cfg).execute("SELECT clave FROM eventos_limite").fetchall()) == [
+        "login:otra", "ped:otra", "pedido24h2:x", "pedido24h:nueva"]
+
+
+def test_ciclo_borra_los_eventos_del_limite_vencidos(cliente, cfg):
+    clave_limite(cfg, "pedido24h:vieja", "25 hours")
+    seguimiento.ciclo(dataclasses.replace(cfg, make_webhook_url=""))
+    assert direcciones_guardadas(cfg) == []
+
+
+def test_crear_ya_no_borra_eventos_pero_solo_cuenta_las_ultimas_24_horas(cliente, cfg):
+    clave_limite(cfg, "pedido24h:testclient", "25 hours")
+    clave_limite(cfg, "pedido24h:otra", "25 hours")
+    a, b, c, d = cotizaciones(cliente, 4)
+    assert [pedir(cliente, x).status_code for x in (a, b, c, d)] == [201, 201, 201, 429]  # la vencida no cuenta
+    assert "pedido24h:otra" in direcciones_guardadas(cfg)  # solo el ciclo la borra
+
+
+def test_el_bucle_pide_el_borrado_una_vez_por_intervalo(cfg, monkeypatch):
+    import asyncio
+
+    llamadas, reloj = [], iter([0.0, 20.0, 40.0, 700.0, 720.0])
+    monkeypatch.setattr(seguimiento, "ciclo", lambda c, con_borrado=True: llamadas.append(con_borrado))
+    monkeypatch.setattr(seguimiento, "time", types.SimpleNamespace(monotonic=lambda: next(reloj)))  # no el reloj del bucle de asyncio
+
+    async def dormir(_):
+        if len(llamadas) == 4:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(seguimiento, "asyncio", types.SimpleNamespace(sleep=dormir, to_thread=asyncio.to_thread))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(seguimiento.bucle(cfg))
+    assert llamadas == [True, False, False, True]
+
+
+def test_ciclo_sin_borrado_no_toca_los_datos(cliente, cfg):
+    sid = pedido_cerrado(cliente, cfg)
+    seguimiento.ciclo(dataclasses.replace(cfg, make_webhook_url=""), con_borrado=False)
+    assert fila_pedido(cfg, sid)["telefono"] == "3001112233"

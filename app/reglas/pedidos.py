@@ -171,9 +171,15 @@ def _exigir_cupo_del_dia(conn, conexion: str) -> None:
 
 
 def _anotar_en_el_dia(conn, conexion: str) -> None:
-    """Cuenta el pedido y borra los vencidos de todas las conexiones: una dirección no se guarda más de lo necesario."""
-    conn.execute("DELETE FROM eventos_limite WHERE starts_with(clave, ?) AND creado_en <= now() - interval '24 hours'", (_CLAVE_DIA,))
+    """Cuenta el pedido. Los vencidos los borra el ciclo de seguimiento (borrar_eventos_vencidos): aquí se tiene el bloqueo global."""
     conn.execute("INSERT INTO eventos_limite (clave) VALUES (?)", (_CLAVE_DIA + conexion,))
+
+
+def borrar_eventos_vencidos(conn) -> int:
+    """Borra las direcciones del límite diario (BR-20) de más de 24 horas, de todas las conexiones: una dirección no se guarda
+    más de lo necesario. Solo las de este límite (prefijo _CLAVE_DIA); el conteo ya ignora las vencidas. Devuelve cuántas borró."""
+    return conn.execute("DELETE FROM eventos_limite WHERE starts_with(clave, ?) AND creado_en <= now() - interval '24 hours'",
+                        (_CLAVE_DIA,)).rowcount
 
 
 def crear(conn, solicitud_id: int, datos, conexion: str) -> bool:
@@ -230,3 +236,26 @@ def confirmar(conn, solicitud_id: int, usuario_id: int) -> str:
                                      " RETURNING confirmado_en", (usuario_id, solicitud_id)).fetchone()["confirmado_en"]
         auditar(conn, usuario_id, "confirmar_pedido", "solicitudes", solicitud_id)
     return confirmado_en
+
+
+# ---------- Borrado de los datos de entrega (TASK-PEDIDO-05, PD-04, SR-24, Ley 1581) ----------
+
+DIAS_CONSERVACION = 30  # desde el cierre de la solicitud, ganada o perdida; un pedido sobre una solicitud abierta no se borra
+
+
+def borrar_datos_vencidos(conn) -> int:
+    """Deja en NULL teléfono, municipio, dirección y notas de los pedidos cuya solicitud se cerró hace más de DIAS_CONSERVACION
+    días, y registra un evento `borrar_datos_pedido` por pedido, sin usuario ni datos. Todo en una transacción: nunca una fila
+    sin su evento ni un evento sin su fila. Dos servidores a la vez no repiten un pedido: la fila bloqueada por el otro se
+    omite y, cuando este la ve, ya está marcada. Devuelve cuántos pedidos borró."""
+    with transaccion(conn):
+        borrados = conn.execute(
+            "WITH vencidos AS (SELECT p.solicitud_id FROM pedidos p WHERE p.datos_borrados_en IS NULL AND EXISTS"
+            " (SELECT 1 FROM cierres c WHERE c.solicitud_id = p.solicitud_id AND c.creado_en < now() - make_interval(days => ?))"
+            " ORDER BY p.solicitud_id FOR UPDATE OF p SKIP LOCKED)"
+            " UPDATE pedidos SET telefono = NULL, municipio = NULL, direccion = NULL, notas = NULL, datos_borrados_en = now()"
+            " FROM vencidos WHERE pedidos.solicitud_id = vencidos.solicitud_id AND pedidos.datos_borrados_en IS NULL"
+            " RETURNING pedidos.solicitud_id", (DIAS_CONSERVACION,)).fetchall()
+        for f in sorted(borrados, key=lambda f: f["solicitud_id"]):
+            auditar(conn, None, "borrar_datos_pedido", "solicitudes", f["solicitud_id"])
+    return len(borrados)

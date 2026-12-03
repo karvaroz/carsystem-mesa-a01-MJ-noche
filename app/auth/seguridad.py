@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import ipaddress
+import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
@@ -12,6 +13,9 @@ from pydantic import AfterValidator, Field
 
 from app.db.conexion import ahora, auditar, conectar, transaccion
 from app.deps import obtener_conn
+
+log = logging.getLogger("carsystem.seguridad")
+_aviso_proxy_emitido = False  # una vez por proceso
 
 COOKIE_SESION = "carsystem_sesion"
 COOKIE_CSRF = "carsystem_csrf"
@@ -34,7 +38,19 @@ def ip_cliente(request: Request, cfg) -> str:
             return str(ipaddress.ip_address(valor.rsplit(":", 1)[0]))
         except ValueError:
             pass
+    if confiable:
+        _avisar_sin_direccion_del_visitante()
     return origen
+
+
+def _avisar_sin_direccion_del_visitante() -> None:
+    """Una petición llegó desde la red del proxy sin una dirección de visitante válida: los límites por conexión (BR-20, 10
+    minutos) contarían a todos los clientes como uno solo. Un aviso por proceso, sin direcciones ni valores de cabeceras."""
+    global _aviso_proxy_emitido
+    if not _aviso_proxy_emitido:
+        _aviso_proxy_emitido = True
+        log.warning("Una petición llegó desde una red de REDES_PROXY sin CloudFront-Viewer-Address válida: los límites por "
+                    "conexión pueden estar contando a todos los visitantes como uno solo. Revise la configuración de CloudFront y del ALB.")
 
 
 def conexion_de(ip: str) -> str:
