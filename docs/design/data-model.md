@@ -53,6 +53,7 @@ Carga inicial: un movimiento `saldo_inicial` por SKU con `stock_fisico` (K-5) �
 | `auditoria` | `id`, `usuario_id` nulo, `accion`, `tabla`, `registro_id`, `antes` JSON, `despues` JSON, `creado_en` | Solo `INSERT` (sin endpoints de edición ni borrado) | Lectura: gerencia |
 | `meta` | `clave` PK, `valor` | — | Sistema |
 | `imagenes` (v6) | `imagen_id` PK, `entidad`, `entidad_id`, `llave_s3` UNIQUE, `tipo_contenido`, `bytes`, `estado` (pendiente/activa/rechazada), `subida_por` FK, `creada_en` | `entidad` en `productos`, `solicitudes`; JPG, PNG o WebP; `bytes` de 1 a 5 MB | Fotos de productos: lectura pública. De solicitudes: asesor y gerencia. Borrado: gerencia. Los archivos están en S3 ([ADR-008](../architecture/decisions/ADR-008-fotos-s3.md)) |
+| `eventos_limite` (v5) | `eventos_limite_id` PK, `clave`, `creado_en` | Índice (`clave`, `creado_en`). `clave` es el límite y a quién se le cuenta: `login:`, `olvide:`, `restablecer:` y `sol:` con la IP; `contrasena:` con el `usuario_id`. La IP es un dato personal (Ley 1581) | Solo el sistema: `carsystem_api` tiene SELECT, INSERT y DELETE, sin UPDATE. **Conservación:** 25 horas para todas las claves; la ventana más larga es de 10 minutos. Las borra el ciclo de seguimiento cada 10 minutos (`seguridad.borrar_eventos_vencidos`), aunque Make no esté configurado. Los respaldos anteriores al borrado las conservan |
 
 ### Histórico (solo lectura, para líneas base)
 

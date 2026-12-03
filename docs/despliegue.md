@@ -222,6 +222,14 @@ El orden importa: con la imagen nueva y la base en una versión anterior a la 7,
 4. **Desplegar** la aplicación (Actions → *Desplegar*) y esperar a que quede en verde. Si falla, vea «Si *Desplegar* falla». La interfaz se publica antes que la API: hasta que termine el reemplazo, el catálogo se ve sin fotos. Si los servidores aún no tienen los cambios de gerencia (PR 17), tampoco funcionan durante ese rato *Cerradas*, la revisión del precio antes de enviar ni *Resultados*.
 5. **Probar:** suba una foto en *Precios y reglas* → *Fotos*, véala en el catálogo sin sesión y elimínela.
 
+## Publicar la página Vendedores y las conversaciones de WhatsApp
+Por sí sola no cambia la base, pero `main` ya incluye la migración v9 de Productos y *Desplegar* publica todo `main`: la API nueva no arranca con la base en la versión 8. Siga los pasos de «Publicar la página Productos», que publican las dos páginas a la vez, y haga también la comprobación del punto 3 de aquí.
+1. **Terraform** (en `infra/prod`): `terraform plan -out plan.bin`, léalo entero, `terraform apply plan.bin` y `rm plan.bin`. Publica la ruta `/gerencia/vendedores`; sin este paso, la página responde «Página no encontrada».
+2. **Desplegar,** como en «Despliegue de rutina». Mientras se reemplazan los servidores, la interfaz nueva trabaja con la API anterior: «Ver conversación» no aparece hasta que terminen.
+3. **Comprobar** con un usuario de gerencia: *Gerencia › Vendedores* muestra los vendedores, y la bandeja muestra «Ver conversación» en una solicitud abierta con mensajes. Con un asesor, la página dice que no está disponible para su rol.
+
+Para revertir, publique la versión anterior: no hay datos que deshacer.
+
 ## Publicar el descuento por volumen y la página Marketing
 Decisión: [ADR-010](architecture/decisions/ADR-010-volumen-y-margen.md). Diseño: [DESIGN-MKT-01](design/DESIGN-MKT-01.md). Los pasos los ejecuta el dueño, uno después de otro y el mismo día: ningún agente migra producción, aplica Terraform ni despliega (GOV-AUTH-006). La aprobación APR-MKT-01 no los autoriza.
 

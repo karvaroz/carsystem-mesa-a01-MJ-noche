@@ -89,7 +89,7 @@ Los enlaces de los correos usan `APP_URL`. Payloads de cada `tipo`: [docs/make-c
 
 ## Agente de WhatsApp (2026-12-01)
 
-`POST /api/solicitudes` devuelve además `codigo` (COT-XXXXX) y, con precio, `whatsapp_url`. Los endpoints `/api/agente/*`, `/api/vendedores` y la reasignación de vendedor están en [docs/make-agente.md](../make-agente.md).
+`POST /api/solicitudes` devuelve además `codigo` (COT-XXXXX) y, con precio, `whatsapp_url`. Los endpoints `/api/agente/*`, `/api/vendedores` y la reasignación de vendedor están en [docs/make-agente.md](../make-agente.md); los cambios del 2026-12-03 están al final de este documento.
 
 **2026-12-02 (agente sin herramientas):** `POST /api/agente/entrada` agrega `contexto_json` y `POST /api/agente/salida` acepta `intencion`, `acciones`, `resumen_conversacion` y `objeciones` (opcionales). Sin ellos responde como antes. Sin cambios de esquema.
 
@@ -178,3 +178,25 @@ Esquema v9 ([ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md), [
 - Dos ediciones a la vez se serializan y queda la última. Un cambio de costo rige en las cotizaciones siguientes; las enviadas no se reescriben.
 
 `/api/catalogo`, `/api/catalogo/{sku}` y `/api/existencias` no cambian sus campos: el costo y el proveedor solo salen a gerencia.
+
+## Vendedores y conversaciones de WhatsApp (2026-12-03)
+
+Parte 1 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7 (APR-TABLAS-01). Sin cambios de esquema: la versión sigue en 8.
+
+| Método y ruta | Rol | Cambio |
+|---|---|---|
+| `GET /api/solicitudes/{id}/conversacion` | **gerencia** | Nuevo, solo lectura. → `{resumen, objeciones, mensajes: [{id, rol, texto, corregido, creado_en}]}`. `resumen` y `objeciones` pueden ser nulos; `rol` es `cliente` o `agente`; `corregido` es 1 si el sistema reemplazó el texto de la IA, y 0 si no. Trae los 200 mensajes más recientes, del más antiguo al más nuevo; sin mensajes, la lista va vacía. Nunca incluye `wa_id`. 404 si la solicitud no existe; 409 si está cerrada: «Esta solicitud ya está cerrada: su conversación no se muestra.» |
+| `PATCH /api/solicitudes/{id}/vendedor` | **gerencia** | `{vendedor_id}` → `{id, vendedor_id}`, como antes. Ahora solo cambia el vendedor de una compra confirmada y abierta, y solo por uno activo; los errores están abajo |
+| `GET /api/bandeja` | asesor, gerencia | Cada fila agrega `vendedor_id` (nulo si no hay) y `tiene_conversacion`: 1 si la solicitud está abierta y tiene mensajes de WhatsApp; si no, 0 |
+
+`GET /api/vendedores` y `PATCH /api/vendedores/{id}` no cambian. En las rutas de gerencia, sin sesión 401; asesor 403.
+
+Errores de `PATCH /api/solicitudes/{id}/vendedor`, en el orden en que se comprueban:
+
+| Código | Cuándo | Mensaje |
+|---|---|---|
+| 404 | La solicitud no existe | «Solicitud no encontrada.» |
+| 409 | Está cerrada (`ganada` o `perdida`) | «Esta solicitud ya está cerrada.» |
+| 409 | `estado_conversacion` no es `compra_confirmada` | «El cliente todavía no confirma la compra. El vendedor se asigna en ese momento.» |
+| 422 | El vendedor no existe | «Vendedor no encontrado.» |
+| 409 | El vendedor está inactivo | «Ese vendedor está inactivo. Elija otro.» |

@@ -175,6 +175,21 @@ class LimitadorPG:
             conn.close()
 
 
+HORAS_EVENTOS = 25  # más que cualquier ventana de LimitadorPG.permitir, incluso una de 24 horas
+
+
+def borrar_eventos_vencidos(conn) -> int:
+    """Borra las filas de más de HORAS_EVENTOS de todos los límites: guardan direcciones IP (Ley 1581) y LimitadorPG solo borra las
+    de la clave que consulta, así que las de quien no vuelve quedarían para siempre. Ningún límite las cuenta ya. Devuelve cuántas borró.
+
+    LimitadorPG puede estar borrando las mismas filas en otro orden: con lock_timeout menor que deadlock_timeout (1 s) casi siempre
+    se rinde este borrado, que se repite a los 10 minutos, y no la petición de un visitante. No es una garantía: si el borrado
+    tarda más de 500 ms (la primera vez, con muchas filas), una petición que ya esperaba puede fallar una vez."""
+    with transaccion(conn):
+        conn.execute("SET LOCAL lock_timeout = '500ms'")
+        return conn.execute("DELETE FROM eventos_limite WHERE creado_en <= now() - make_interval(hours => ?)", (HORAS_EVENTOS,)).rowcount
+
+
 def firmar(cfg, valor: str) -> str:
     firma = hmac.new(cfg.secret_key.encode(), valor.encode(), hashlib.sha256).hexdigest()[:32]
     return f"{valor}.{firma}"
