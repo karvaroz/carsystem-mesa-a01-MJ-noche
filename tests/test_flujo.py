@@ -72,7 +72,7 @@ def test_h3_rama_sin_existencias_bandeja_confirmar_cerrar(cliente, enviados, cfg
     assert any(s["id"] == r["id"] for s in bandeja)
     assert cliente.post(f"/api/solicitudes/{r['id']}/confirmar", json={}, headers=h).status_code == 422  # sin borrador
     ok = cliente.post(f"/api/solicitudes/{r['id']}/confirmar", json={"borrador": "Hola, tenemos 12 hoy y 1 en 3 días."}, headers=h)
-    assert ok.status_code == 200 and ok.json()["precio_total"] == 13 * 128000
+    assert ok.status_code == 200 and ok.json()["precio_total"] == 13 * 125_400  # 13 × 128.000 = 1.664.000: tramo de 2 %; 128.000 × 0,98 = 125.440 → 125.400
     # Ganar con 13 unidades cuando hay 12 → 409, existencias nunca negativas
     assert cliente.post(f"/api/solicitudes/{r['id']}/cierre", json={"resultado": "ganada"}, headers=h).status_code == 409
     perdida = cliente.post(f"/api/solicitudes/{r['id']}/cierre", json={"resultado": "perdida", "motivo": "Sin disponibilidad"}, headers=h)
