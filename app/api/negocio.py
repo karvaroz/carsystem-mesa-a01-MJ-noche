@@ -7,6 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.api.solicitudes import correo_de_otro, exigir_ley_1581, insertar_cliente, validar_correo
 from app.auth.seguridad import requiere_rol
 from app.db.conexion import auditar, fila, filas, transaccion
 from app.deps import obtener_conn
@@ -40,6 +41,33 @@ class ClienteCambio(Estricto):
     segmento: Literal["Taller", "Particular"]
     ciudad: str | None = Field(None, max_length=60)
     dias_credito: int = Field(ge=0, le=120)  # 0 = contado
+
+
+class ClienteNuevo(ClienteCambio):
+    correo: str | None = Field(None, max_length=120)
+    acepta_ley_1581: bool
+
+    @field_validator("correo")
+    @classmethod
+    def _correo(cls, v: str | None) -> str | None:
+        return validar_correo(v)
+
+    @field_validator("acepta_ley_1581")
+    @classmethod
+    def _ley(cls, v: bool) -> bool:
+        return exigir_ley_1581(v)
+
+
+@router.post("/clientes", status_code=201)
+def crear_cliente(datos: ClienteNuevo, conn=Depends(obtener_conn), u=Depends(gerencia)):
+    """Alta sin cotización. El asesor sigue creando clientes al registrar un pedido."""
+    with transaccion(conn, usuario_id=u["id"]):
+        correo_de_otro(conn, datos.correo)
+        cid = insertar_cliente(conn, datos.nombre, datos.segmento, datos.correo, datos.ciudad or None, datos.dias_credito)
+        # Sin nombre ni correo: la auditoría no se puede borrar (Ley 1581).
+        auditar(conn, u["id"], "crear_cliente", "clientes", cid, None,
+                {"segmento": datos.segmento, "ciudad": datos.ciudad or None, "dias_credito": datos.dias_credito})
+    return {"id": cid}
 
 
 @router.put("/clientes/{cliente_id}")
