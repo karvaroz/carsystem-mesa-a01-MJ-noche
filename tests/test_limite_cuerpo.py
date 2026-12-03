@@ -1,4 +1,4 @@
-"""Ninguna petición se acumula completa en memoria: más de MAX_CUERPO bytes recibidos da 413 (TH-21, SR-26)."""
+"""Ninguna petición se acumula completa en memoria: más de MAX_CUERPO bytes recibidos da 413 (TH-21, SR-27)."""
 import asyncio
 import dataclasses
 import http.client
