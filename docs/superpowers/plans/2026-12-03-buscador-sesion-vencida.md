@@ -1,6 +1,6 @@
 # TASK-BUSCADOR-01: keep the form when the session expires during the customer search
 
-**Type:** BUGFIX · **Status:** IN_REVIEW · **Addresses:** non-blocking note 2 of the [PQR review](2026-12-03-pqr.md#independent-review-k024-k025) · **Base:** `claude/pqr` at `394d132`; merge after it
+**Type:** BUGFIX · **Status:** VERIFIED locally by the independent reviewer (recorded here by the author); waiting for the owner's acceptance · **Addresses:** non-blocking note 2 of the [PQR review](2026-12-03-pqr.md#independent-review-k024-k025) · **Base:** `claude/pqr` at `394d132`; merge after it
 
 **Root cause.** `BuscadorCliente` passed every error to `useManejarError`, which answers a 401 with `router.push("/login/…")`. That unmounts the form, and `useAvisoSinGuardar` covers only link clicks and page unload.
 
@@ -52,11 +52,19 @@ The script, on each screen and width: types the message or description; simulate
 |---|---|
 | Acceptance criteria, root cause, checks and build (U1, U5) | MET: runs 09 to 11 |
 | Linked to its finding (U2) | MET: see the header |
-| Reviewed and verified by another session (U3, U4) | NOT_MET: pending |
+| Reviewed and verified by another session (U3, U4) | MET: see the independent review |
 | Nothing lost, no suppressions, no secrets or personal data (U6 to U8) | MET: run 10 covers search, selection, saving and other errors |
 | Documentation (U9) | NOT_APPLICABLE: `interface-spec.md` needs no change; the message follows its rule of linking errors with `aria-describedby` |
 | Registers and limits (U10, U11) | MET: this file |
 | Regression test | WAIVED: WVR-BUSCADOR-01 |
+
+## Independent review (K024, K025)
+
+A separate agent session, read only, approved `c254c90` and then its correction `10369bc`, with a security pass without findings. It rebuilt the interface from the source (identical to the committed `out`), ran the checks of RUN-11 and the browser script (60 of 60), and wrote its own script: the first version failed 6 checks on `394d132`, and the final one passes 48 of 48, including late answers, two 401 in a row and a network failure.
+
+- Corrected after the first review: the message was not linked to the field, and this file said `main` instead of `origin/main`.
+- Open, non-blocking: the known limit above, and WVR-BUSCADOR-01, which needs a renewal or a permanent test by 2026-12-10.
+- Not verified: CI, staging, production, other browsers and a real screen reader.
 
 ## Found outside this task (not fixed)
 
