@@ -237,7 +237,24 @@ def consulta_de_la_guia(conn) -> tuple:
     conn.execute("SET search_path TO public")  # la función `consulta` de la guía no fija esquema
     f = conn.execute(guia[guia.rindex("```sql", 0, fin) + 6:guia.index(";", fin)]).fetchone()
     conn.execute("SET search_path TO carsystem, pg_temp")
-    return bool(f["volumen"]), bool(f["productos"]), f["pqr"], f["pedidos"]
+    return bool(f["volumen"]), bool(f["productos"]), f["pqr"], f["pedidos"], bool(f["nombres"])
+
+
+COMPLETA = (True, True, "carsystem.pqr", "carsystem.pedidos", True)
+
+
+def la_guia_dice(conn) -> str | None:
+    """«Qué hacer» en la fila de la tabla del paso 1 que coincide con la base. None: ninguna, y la guía manda detenerse."""
+    from app.config import RAIZ
+    from app.db.conexion import version_esquema
+
+    guia = (RAIZ / "docs" / "despliegue.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1].split("\n2. **Respaldo.**")[0]
+    tabla = [[celda.strip(" `") for celda in linea.strip().strip("|").split("|")] for linea in guia.splitlines() if linea.startswith("   |")]
+    assert tabla[0] == ["Versión", "volumen", "productos", "pqr", "pedidos", "nombres", "Qué hacer"] and len(tabla) == 7
+    assert "**Con cualquier otra combinación, deténgase y pregunte.**" in guia
+    version = version_esquema(conn)
+    leido = ["Menor que 8" if version < 8 else str(version), *map(str, consulta_de_la_guia(conn))]
+    return next((fila[-1] for fila in tabla[2:] if fila[:-1] == leido), None)
 
 
 def productos_de_v9(conn) -> tuple:
@@ -287,38 +304,50 @@ def test_una_base_anterior_recibe_lo_que_falta_en_orden(cfg, base_vacia, monkeyp
     tabla = lambda: conn.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'pedidos'").fetchone()
     volumen = lambda: conn.execute("SELECT 1 FROM information_schema.columns WHERE column_name = 'subtotal_minimo_cop'").fetchone()
     assert tabla() is None and (volumen() is None) == (version < 8) and productos_de_v9(conn) == ((1, 1, 2) if version >= 9 else (0, 0, 0))
-    assert consulta_de_la_guia(conn) == (version >= 8, version >= 9, "carsystem.pqr" if version >= 10 else None, None)
+    assert consulta_de_la_guia(conn) == (version >= 8, version >= 9, "carsystem.pqr" if version >= 10 else None, None, False)
+    assert la_guia_dice(conn).startswith("Siga")
     assert preparar_base(conn) is False
     efectos_de_v8_a_v11(conn)
     reglas = conn.execute("SELECT COUNT(*) FROM reglas_precio").fetchone()[0]
     assert preparar_base(conn) is False  # repetirlo no cambia nada
     efectos_de_v8_a_v11(conn)
     assert conn.execute("SELECT COUNT(*) FROM reglas_precio").fetchone()[0] == reglas
-    assert consulta_de_la_guia(conn) == (True, True, "carsystem.pqr", "carsystem.pedidos")
+    assert consulta_de_la_guia(conn) == COMPLETA and la_guia_dice(conn).startswith("Las migraciones ya se aplicaron")
 
 
 @pytest.mark.parametrize("cargar_antes", [False, True])
-@pytest.mark.parametrize("base, dice", [(8, "9"), (8, "10"), (9, "10")])
-def test_una_base_de_desarrollo_de_la_rama_se_reconoce_y_se_corrige(cfg, base_vacia, monkeypatch, base, dice, cargar_antes):
-    """El pedido web se llamó v9 y después v10 mientras se desarrolló. (8, "9"): pedidos sin los permisos de Productos ni PQR;
-    (8, "10"): la misma después de otro `cargar` de la rama; (9, "10"): pedidos con Productos y sin PQR."""
+@pytest.mark.parametrize("base, dice", [(8, "9"), (8, "10"), (9, "10"), (10, "11")])
+def test_una_base_de_desarrollo_de_la_rama_se_reconoce_y_se_crea_de_nuevo(cfg, base_vacia, monkeypatch, base, dice, cargar_antes):
+    """El pedido web se llamó v9 y después v10 mientras se desarrolló, y su tabla no tenía nombres_productos. (8, "9"): pedidos sin los
+    permisos de Productos ni PQR; (8, "10"): la misma después de otro `cargar` de la rama; (9, "10"): pedidos con Productos y sin PQR;
+    (10, "11"): todo, salvo la columna. CREATE TABLE IF NOT EXISTS no la agrega: ninguna se arregla con `cargar`."""
     from app.db.conexion import RAIZ_DB, preparar_base, version_esquema
 
-    sql = lambda n: (RAIZ_DB / "migraciones" / f"v{n}.sql").read_text(encoding="utf-8")
+    hoy = (RAIZ_DB / "migraciones" / "v11.sql").read_text(encoding="utf-8")
+    vieja = "".join(linea for linea in hoy.splitlines(keepends=True) if "nombres_productos" not in linea)
+    assert vieja.count("\n") == hoy.count("\n") - 1
     conn = base_en(monkeypatch, cfg, base_vacia, base)
-    conn.executescript(sql(11).replace("'11'", f"'{dice}'"))
+    conn.executescript(vieja.replace("'11'", f"'{dice}'"))
     assert version_esquema(conn) == int(dice)
-    assert consulta_de_la_guia(conn) == (True, base == 9, None, "carsystem.pedidos")  # ninguna fila de la tabla: la guía se detiene
-    if cargar_antes:  # quien no leyó la guía: queda en 11 con algo menos, y la guía también lo reconoce
+    assert consulta_de_la_guia(conn) == (True, base >= 9, "carsystem.pqr" if base >= 10 else None, "carsystem.pedidos", False)
+    assert la_guia_dice(conn) is None
+    if cargar_antes:  # quien no leyó la guía: queda en 11 y sin la columna, y la guía también manda detenerse
         preparar_base(conn)
-        assert version_esquema(conn) == 11
-        assert consulta_de_la_guia(conn) != (True, True, "carsystem.pqr", "carsystem.pedidos")
-    conn.executescript(sql(9))
-    conn.executescript(sql(10))
-    for _ in range(2):
-        preparar_base(conn)
-        efectos_de_v8_a_v11(conn)
-    assert consulta_de_la_guia(conn) == (True, True, "carsystem.pqr", "carsystem.pedidos")
+        assert version_esquema(conn) == 11 and consulta_de_la_guia(conn)[3:] == ("carsystem.pedidos", False) and la_guia_dice(conn) is None
+    conn.execute("DROP SCHEMA carsystem CASCADE")  # el remedio de la guía, solo en desarrollo
+    assert preparar_base(conn) is True
+    efectos_de_v8_a_v11(conn)
+    assert consulta_de_la_guia(conn) == COMPLETA and la_guia_dice(conn).startswith("Las migraciones ya se aplicaron")
+
+
+def test_la_guia_manda_crear_de_nuevo_solo_las_bases_de_desarrollo():
+    from app.config import RAIZ
+
+    paso = (RAIZ / "docs" / "despliegue.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1].split("\n2. **Respaldo.**")[0]
+    assert "**Si es la de producción, deténgase y pregunte:** nunca la cree de nuevo" in paso and "créela de nuevo" in paso
+    assert "consulta < db/migraciones" not in paso and "python -m app.db.cargar\n" not in paso  # nada que ejecutar a mano
+    comprobar = (RAIZ / "docs" / "despliegue.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1].split("\n3. **Migraciones")[1].split("\n4. **Terraform")[0]
+    assert "nombres_productos" in comprobar
 
 
 @pytest.mark.parametrize("version", [6, 7, 8, 9, 10])

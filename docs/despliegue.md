@@ -269,34 +269,25 @@ No empiece si falta alguna:
    SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'carsystem'
                   AND table_name = 'reglas_precio' AND column_name = 'subtotal_minimo_cop') AS volumen,
           has_table_privilege('carsystem_api', 'carsystem.compatibilidades', 'DELETE') AS productos,
+          EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'carsystem'
+                  AND table_name = 'pedidos' AND column_name = 'nombres_productos') AS nombres,
           to_regclass('carsystem.pqr') AS pqr, to_regclass('carsystem.pedidos') AS pedidos;
    ```
-   Compare los cinco datos con esta tabla:
+   Compare los seis datos con esta tabla:
 
-   | Versión | `volumen` | `productos` | `pqr` | `pedidos` | Qué hacer |
-   |---|---|---|---|---|---|
-   | Menor que 8 | `False` | `False` | `None` | `None` | Siga, y haga además «Si la producción está por debajo de la versión 8», abajo: **cambian precios** |
-   | 8 | `True` | `False` | `None` | `None` | Siga: el paso 3 aplica la v9, la v10 y la v11 |
-   | 9 | `True` | `True` | `None` | `None` | Siga: el paso 3 aplica la v10 y la v11 |
-   | 10 | `True` | `True` | `carsystem.pqr` | `None` | Siga: el paso 3 aplica solo la v11 |
-   | 11 | `True` | `True` | `carsystem.pqr` | `carsystem.pedidos` | Las migraciones ya se aplicaron. Haga las comprobaciones del paso 3 y siga con el 4 |
+   | Versión | `volumen` | `productos` | `pqr` | `pedidos` | `nombres` | Qué hacer |
+   |---|---|---|---|---|---|---|
+   | Menor que 8 | `False` | `False` | `None` | `None` | `False` | Siga, y haga además «Si la producción está por debajo de la versión 8», abajo: **cambian precios** |
+   | 8 | `True` | `False` | `None` | `None` | `False` | Siga: el paso 3 aplica la v9, la v10 y la v11 |
+   | 9 | `True` | `True` | `None` | `None` | `False` | Siga: el paso 3 aplica la v10 y la v11 |
+   | 10 | `True` | `True` | `carsystem.pqr` | `None` | `False` | Siga: el paso 3 aplica solo la v11 |
+   | 11 | `True` | `True` | `carsystem.pqr` | `carsystem.pedidos` | `True` | Las migraciones ya se aplicaron. Haga las comprobaciones del paso 3 y siga con el 4 |
 
-   **Con cualquier otra combinación, deténgase y pregunte.** `cargar` solo mira el número y no aplicaría la migración que falta: por ejemplo, con 11 y `pedidos` en `None`, o con 8 o más y `volumen` en `False`. También deténgase si la versión es mayor que la del código o sale un error como «relation … does not exist»: puede ser otra base.
+   **Con cualquier otra combinación, deténgase y pregunte.** `cargar` solo mira el número y no aplicaría la migración que falta: por ejemplo, con 11 y `nombres` en `False`, con 11 y `pedidos` en `None`, o con 8 o más y `volumen` en `False`. También deténgase si la versión es mayor que la del código o sale un error como «relation … does not exist»: puede ser otra base.
 
-   **`pedidos` en `carsystem.pedidos` y `productos` en `False` o `pqr` en `None`** es una base de desarrollo creada con la rama del pedido web, cuando su migración se llamaba v9 o v10. Puede ser:
-   - **9 con pedidos, sin los permisos de *Productos* y sin PQR;**
-   - **10 con pedidos y sin PQR,** con los permisos de *Productos* o sin ellos;
-   - **11 a la que le falta algo de eso,** si alguien ya ejecutó `cargar`.
-
-   Una base de desarrollo en 11 con todo lo de la tabla, pero creada antes de agregar `pedidos.nombres_productos`, no se arregla con `cargar`: créela de nuevo. Se nota porque la API falla al consultar un pedido.
-
-   Si es la de producción, **deténgase y pregunte.** Si es de desarrollo, créela de nuevo o aplique a mano lo que falta. El remedio es el mismo para todas, no borra nada y se puede repetir:
-   ```bash
-   consulta < db/migraciones/v9.sql
-   consulta < db/migraciones/v10.sql
-   python -m app.db.cargar
-   ```
-   Después, la consulta de arriba debe dar la fila de la versión 11.
+   **`pedidos` en `carsystem.pedidos` y `nombres` en `False`** es una base **de desarrollo** que ya tenía los pedidos web de esta rama, con cualquier versión (9, 10 u 11) y con *Productos* y *PQR* o sin ellos. `cargar` no la arregla: la tabla ya existe, así que no recibe la columna nueva, y los pedidos fallarían.
+   - **Si es de desarrollo,** créela de nuevo: borre esa base y cárguela vacía, como en «Ejecución local». Se pierde lo que tenía.
+   - **Si es la de producción, deténgase y pregunte:** nunca la cree de nuevo. Producción no ha tenido la tabla `pedidos`, así que ese estado significa que algo no es lo que parece: otra base, o un cambio que nadie registró.
 2. **Respaldo.** Anote el SHA que funciona («Despliegue de rutina») y siga el paso 1 de «Publicar el descuento por volumen…», con sus paradas. No migre sin respaldo.
 3. **Migraciones: v8 (marketing), v9 (productos), v10 (PQR) y v11 (pedido web).** Un solo comando aplica las que falten, en ese orden y en una sola transacción:
    ```bash
@@ -311,14 +302,16 @@ No empiece si falta alguna:
    **Cómo comprobarlo:**
    ```sql
    SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';
-   SELECT to_regclass('carsystem.pedidos') AS pedidos, to_regclass('carsystem.disponible_actual') AS vista, to_regclass('carsystem.pqr') AS pqr;
+   SELECT to_regclass('carsystem.pedidos') AS pedidos, to_regclass('carsystem.disponible_actual') AS vista, to_regclass('carsystem.pqr') AS pqr,
+          EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'carsystem'
+                  AND table_name = 'pedidos' AND column_name = 'nombres_productos') AS nombres;
    SELECT grantee, string_agg(privilege_type, ', ' ORDER BY privilege_type) AS permisos
    FROM information_schema.role_table_grants WHERE table_schema = 'carsystem' AND table_name = 'pedidos' GROUP BY grantee;
    SELECT count(*) AS triggers FROM pg_trigger WHERE tgrelid = 'carsystem.pedidos'::regclass AND NOT tgisinternal;
    SELECT pg_get_userbyid(defaclrole) AS rol, defaclnamespace::regnamespace AS esquema, defaclobjtype AS tipo, defaclacl AS permisos
    FROM pg_default_acl;
    ```
-   - La versión es la que exige el código (11), y existen las dos tablas y la vista. **Deténgase** si falta alguna, aunque el número esté bien.
+   - La versión es la que exige el código (11), existen las dos tablas y la vista, y `nombres` es `True` (la columna `pedidos.nombres_productos`). **Deténgase** si falta algo, aunque el número esté bien.
    - `triggers` es 0: con el de auditoría, el teléfono y la dirección quedarían copiados en una tabla que no se puede borrar. **Deténgase** si hay alguno.
    - En `pedidos`, `carsystem_api` tiene `INSERT, SELECT, UPDATE`, sin `DELETE`. El único otro rol es el dueño.
    - `pg_default_acl` no da permisos sobre tablas nuevas (`tipo` = `r`) del esquema `carsystem`, ni para todos los esquemas (`esquema` = `-`). **Deténgase** si aparece alguno para un rol distinto del dueño: ese rol leería teléfonos y direcciones.
