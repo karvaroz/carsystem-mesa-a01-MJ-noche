@@ -20,6 +20,7 @@ MAX_MENSAJE = 1000
 MAX_MENSAJES_DIA = 40
 TEXTO_SIN_CODIGO = ("¡Hola! Para atenderte por aquí, primero arma tu cotización en {catalogo} y toca «Seguir por WhatsApp». "
                     "Así te damos precios y existencias reales.")
+TEXTO_VENCIDA = "Tu cotización venció; este es el total actualizado.\n\n"
 TEXTO_EN_REVISION = "Un asesor está revisando tu cotización {codigo} y te responde pronto."
 
 
@@ -157,6 +158,11 @@ def _promociones(conn, s, items, aplicadas: dict[str, Linea]) -> list[dict]:
     return promos
 
 
+def _montos(total, items: list[dict]) -> list:
+    """Dinero que la cotización muestra hoy."""
+    return [total] + [i[k] for i in items for k in ("precio_unitario", "subtotal", "precio_lista")]
+
+
 def ver_cotizacion(conn, cfg, codigo: str) -> dict:
     s = _solicitud(conn, codigo)
     items = filas(conn.execute(
@@ -173,9 +179,7 @@ def ver_cotizacion(conn, cfg, codigo: str) -> dict:
             aplicadas[l.sku] = l
     promos = _promociones(conn, s, items, aplicadas)
     pct = [l.descuento_pct for l in aplicadas.values()] + [p["pct"] for p in promos]
-    dinero = ([s["valor_cotizado"]] + [i["precio_unitario"] for i in items] + [i["subtotal"] for i in items]
-              + [i["precio_lista"] for i in items] + [m for p in promos for m in p["montos"]])
-    _anotar_oficiales(conn, s["id"], dinero, pct)
+    _anotar_oficiales(conn, s["id"], _montos(s["valor_cotizado"], items), pct)  # los de las promociones son precios unitarios
     return {
         "codigo": codigo, "estado": s["estado"], "estado_conversacion": s["estado_conversacion"],
         "segmento": s["segmento"], "vehiculo": _vehiculo(s), "items": items, "total": s["valor_cotizado"],
@@ -434,7 +438,7 @@ def _ejecutar_intencion(conn, cfg, s, mensaje_id: str, intencion: str, acciones:
                                "«quiero comprar» en un rato para confirmarla.")
         if intencion in ("quiere_comprar", "confirma_compra"):  # un «sí» sin resumen previo vuelve a mostrar el resumen
             vista = preparar_compra(conn, cfg, codigo)["resumen"]
-            aviso = "Tu cotización venció; este es el total actualizado.\n\n" if _vencida(s) else ""  # s: antes de preparar
+            aviso = TEXTO_VENCIDA if _vencida(s) else ""  # s: antes de preparar
             return False, (aviso + "Este es el resumen de tu compra:\n" + _lineas_oficiales(vista)
                            + "\n\n¿Confirmas la compra? Responde sí o no.")
         if confirmando:  # el «sí» solo vale justo después del resumen
@@ -452,7 +456,8 @@ def _ejecutar_intencion(conn, cfg, s, mensaje_id: str, intencion: str, acciones:
     rechazos = "No pude hacer esto:\n" + "\n".join(f"• {x}" for x in r["rechazos"]) if r["rechazos"] else ""
     if not r["cambios"]:
         return False, rechazos
-    return not rechazos, "\n\n".join(x for x in ("Así queda tu cotización:\n" + _lineas_oficiales(r["cotizacion"]), rechazos) if x)
+    aviso = TEXTO_VENCIDA if _vencida(s) else ""  # s: antes del cambio, que también actualiza el precio de las demás líneas
+    return not rechazos, "\n\n".join(x for x in (aviso + "Así queda tu cotización:\n" + _lineas_oficiales(r["cotizacion"]), rechazos) if x)
 
 
 def salida(conn, cfg, mensaje_id: str, codigo: str, respuesta: str, intencion: str | None = None,
@@ -473,7 +478,13 @@ def salida(conn, cfg, mensaje_id: str, codigo: str, respuesta: str, intencion: s
         vista = ver_cotizacion(conn, cfg, codigo)  # también refresca los montos oficiales
         s = _solicitud(conn, codigo)
         texto = (respuesta or "").strip()[:1500 if bloque else 3500] if con_ia else ""  # WhatsApp admite 4.096 caracteres
-        revisar = bool(montos.no_oficiales(texto, set(_json(s["montos_oficiales"], [])), set(_json(s["pct_oficiales"], []))))
+        dinero, pct = set(_json(s["montos_oficiales"], [])), set(_json(s["pct_oficiales"], []))
+        if _sin_precios(vista):
+            dinero, pct = set(), set()  # ni el de lista: el precio lo da el asesor
+        elif con_ia and intencion == "modificar" and acciones:
+            # El carrito cambió y la IA escribió antes de eso: un precio anterior quedaría junto al total nuevo.
+            dinero = set(_montos(vista["total"], vista["items"]))
+        revisar = bool(montos.no_oficiales(texto, dinero, pct))
         if revisar:
             texto = "" if bloque else _resumen_oficial(vista)
         texto = "\n\n".join(x for x in (texto, bloque) if x) or "¿Te ayudo con algo más de tu cotización?"

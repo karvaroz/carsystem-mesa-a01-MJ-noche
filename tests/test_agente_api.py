@@ -850,3 +850,56 @@ def test_modificar_por_intencion_actualiza_el_tramo_que_ve_el_cliente(api):
     assert sube.startswith("Con 3 tienes 6 % de descuento.\n\nAsí queda tu cotización:") and sube.endswith("Total: $558.300")
     baja = turno(api, cot["codigo"], "modificar", "Conservas el 6 % de descuento.", cantidad(1))["texto_final"]
     assert "6 %" not in baja and baja.endswith("Total: $188.100")
+
+
+def disco(cantidad) -> str:
+    return json.dumps([{"tipo": "cambiar_cantidad", "sku": "FR-102", "cantidad": cantidad}])
+
+
+def test_al_modificar_no_queda_un_precio_viejo_junto_al_total_nuevo(api, cfg_agente):
+    cot = cotizacion(api, items=DISCO)
+    mensaje(api, cot["codigo"])
+    texto = turno(api, cot["codigo"], "modificar", "Listo, 3 discos a $188.100 cada uno.", disco(3))["texto_final"]
+    assert "188.100" not in texto and texto.startswith("Así queda tu cotización:") and texto.endswith("Total: $558.300")
+    assert conectar(cfg_agente).execute("SELECT COUNT(*) FROM mensajes_whatsapp WHERE requiere_revision").fetchone()[0] == 1
+
+
+def test_al_modificar_una_cotizacion_vencida_se_avisa_y_no_queda_el_precio_viejo(api, cfg_agente):
+    cot = cotizacion(api, items=DISCO)
+    mensaje(api, cot["codigo"])
+    cambiar_lista(cfg_agente, 210_000)
+    vencer(cfg_agente, cot["codigo"])
+    texto = turno(api, cot["codigo"], "modificar", "Claro, 2 discos a $188.100 cada uno.", disco(2))["texto_final"]
+    assert "188.100" not in texto and texto.endswith("Total: $399.000")
+    assert texto.startswith("Tu cotización venció; este es el total actualizado.\n\nAsí queda tu cotización:")
+
+
+def test_al_modificar_sin_cambios_una_cotizacion_vencida_no_se_anuncia_un_total_nuevo(api, cfg_agente):
+    cot = cotizacion(api, items=DISCO)
+    mensaje(api, cot["codigo"])
+    vencer(cfg_agente, cot["codigo"])
+    assert "venció" not in turno(api, cot["codigo"], "modificar", "Listo.", disco(50))["texto_final"]  # se rechaza: no hay 50
+
+
+@pytest.mark.parametrize("monto", ["$186.100 cada uno", "$558.300 en total", "$198.000 de lista"])
+def test_al_modificar_se_conserva_el_texto_con_montos_de_hoy(api, monto):
+    cot = cotizacion(api, items=DISCO)
+    mensaje(api, cot["codigo"])
+    texto = turno(api, cot["codigo"], "modificar", f"Listo, 3 discos: {monto}.", disco(3))["texto_final"]
+    assert texto.startswith(f"Listo, 3 discos: {monto}.\n\nAsí queda tu cotización:")
+
+
+def test_al_preguntar_que_cambiar_se_puede_citar_el_precio_de_una_alternativa(api):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    texto = turno(api, cot["codigo"], "modificar", "¿Agrego el disco FR-102 de $188.100?", "[]")["texto_final"]
+    assert texto.startswith("¿Agrego el disco FR-102 de $188.100?\n\nTu cotización sigue así:")
+
+
+@pytest.mark.parametrize("intencion", [None, "consulta"])
+def test_una_cotizacion_sin_precios_no_muestra_el_precio_de_lista(api, intencion):
+    cot = cotizacion(api, items=[{"sku": "FR-101", "cantidad": 1}])
+    mensaje(api, cot["codigo"])
+    datos = {"mensaje_id": "wamid.lista", "codigo": cot["codigo"], "respuesta": "Cuesta $128.000."} | ({"intencion": intencion} if intencion else {})
+    texto = api.post("/api/agente/salida", headers=H, data=datos).json()["texto_final"]
+    assert texto == f"Un asesor está revisando tu cotización {cot['codigo']} y te responde pronto."
