@@ -109,8 +109,9 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
         return JSONResponse({"error": {"codigo": "VALIDACION", "mensaje": "Revise los datos enviados.", "campos": campos}},
                             status_code=422)
 
+    @app.exception_handler(precio.ReferenciaInexistente)
     @app.exception_handler(precio.TotalFueraDeRango)
-    async def total_fuera_de_rango(request: Request, exc: precio.TotalFueraDeRango):
+    async def cotizacion_invalida(request: Request, exc: ValueError):
         return JSONResponse({"error": {"codigo": "VALIDACION", "mensaje": str(exc)}}, status_code=422)
 
     @app.exception_handler(psycopg.errors.CheckViolation)

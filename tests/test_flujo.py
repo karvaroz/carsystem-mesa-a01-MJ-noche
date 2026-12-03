@@ -104,6 +104,24 @@ def test_cierre_ganada_descuenta_y_marca_reorden(cliente, cfg):
     assert cliente.post(f"/api/solicitudes/{s['id']}/cierre", headers=h, json={"resultado": "perdida", "motivo": "Precio"}).status_code == 409
 
 
+def test_venta_cruzada_con_referencia_inexistente_no_cierra_ni_escribe(cliente, cfg):
+    s = cliente.post("/api/solicitudes", json=solicitud()).json()
+    h = entrar(cliente, "asesor1")
+    conn = conectar(cfg)
+    tablas = ("solicitudes", "solicitud_items", "cierres", "movimientos_stock", "recordatorios", "auditoria")
+    leer = lambda: {t: sorted(str(dict(f)) for f in conn.execute(f"SELECT * FROM {t}").fetchall()) for t in tablas}
+    antes = leer()
+    mala, buena = {"sku": "ZZ-999", "cantidad": 1}, {"sku": "FI-602", "cantidad": 1}
+    for items in ([mala], [buena, mala]):
+        r = cliente.post(f"/api/solicitudes/{s['id']}/cierre", headers=h, json={"resultado": "ganada", "items_adicionales": items})
+        assert r.status_code == 422, r.text
+        assert r.json() == {"error": {"codigo": "VALIDACION", "mensaje": "La referencia ZZ-999 no existe. Revise el SKU."}}
+        assert leer() == antes
+    # Con la referencia corregida, la misma venta se cierra
+    r = cliente.post(f"/api/solicitudes/{s['id']}/cierre", headers=h, json={"resultado": "ganada", "items_adicionales": [buena]})
+    assert r.status_code == 201, r.text
+
+
 def test_cerrada_no_vuelve_a_la_bandeja_aunque_el_correo_este_pendiente(cliente, monkeypatch):
     from app.integraciones import make
     monkeypatch.setattr(make, "enviar", lambda cfg, tipo, datos: False)  # Make caído → envio_pendiente
