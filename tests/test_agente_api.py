@@ -1164,6 +1164,27 @@ def test_los_datos_de_entrega_no_llegan_al_agente(api):
     assert not [(d, t) for t in salidas for d in ENTREGA.values() if d in t]
 
 
+@pytest.mark.parametrize("resultado", [{"resultado": "ganada"}, {"resultado": "perdida", "motivo": "Precio"}])
+def test_los_datos_de_entrega_no_salen_con_la_conversacion(api, resultado):
+    """SR-24 y SR-26: gerencia lee el chat de una solicitud con pedido web sin los datos de entrega, y cerrada no lee nada."""
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    assert pedido_web(api, cot).status_code == 201
+    mensaje(api, "¿Qué pasó con mi pedido?", mensaje_id="wamid.pedido")
+    assert turno(api, cot["codigo"], "quiere_comprar", mensaje_id="wamid.pedido")["texto_final"] == YA_PEDIDA
+    h = entrar(api, "gerente1")
+    ruta = f"/api/solicitudes/{cot['id']}/conversacion"
+    r = api.get(ruta)
+    assert r.status_code == 200 and [m["rol"] for m in r.json()["mensajes"]] == ["cliente", "cliente", "agente"]
+    assert not [d for d in ENTREGA.values() if d in r.text]
+    fila = api.get("/api/bandeja", params={"estado": "abiertas"}).json()[0]
+    assert fila["tiene_conversacion"] == 1 and fila["pedido"]["telefono"] == ENTREGA["telefono"]
+    assert api.post(f"/api/solicitudes/{cot['id']}/cierre", headers=h, json=resultado).status_code == 201
+    assert api.get(ruta).status_code == 409
+    fila = api.get("/api/bandeja", params={"estado": "cerradas"}).json()[0]
+    assert fila["tiene_conversacion"] == 0 and fila["pedido"] is None and fila["correo"] is None
+
+
 # ---------- BR-18: WhatsApp no confirma lo que ya no hay ----------
 
 def perder(cfg_agente, unidades, sku="FI-601"):
@@ -1463,11 +1484,11 @@ def test_la_bandeja_no_muestra_pedido_web_y_compra_por_whatsapp_juntos(api, cfg_
     h = entrar(api, "gerente1")
     vendedor = api.get("/api/vendedores").json()[1]
     r = api.patch(f"/api/solicitudes/{web['id']}/vendedor", headers=h, json={"vendedor_id": vendedor["id"]})
-    assert r.status_code == 200  # gerencia puede asignar un vendedor a un pedido web: eso no lo convierte en compra por WhatsApp
+    assert r.status_code == 409 and "todavía no confirma" in r.json()["error"]["mensaje"]  # un pedido web no lleva vendedor
     filas = api.get("/api/bandeja", params={"estado": "abiertas"}).json()
     assert [f["id"] for f in filas] == [wa["id"], web["id"]]  # la API pone la compra por WhatsApp antes del pedido web sin confirmar
     assert [(f["pedido"] is not None, f["estado_conversacion"] == "compra_confirmada") for f in filas] == [(False, True), (True, False)]
-    assert filas[1]["vendedor"] == vendedor["nombre"] and filas[1]["codigo"] == web["codigo"]
+    assert filas[1]["vendedor"] is None and filas[1]["vendedor_id"] is None and filas[1]["codigo"] == web["codigo"]
     assert filas[0]["vendedor"] == "Ana Vendedora" and filas[0]["codigo"] == wa["codigo"]
     assert filas[1]["pedido"]["telefono"] == ENTREGA["telefono"]
     assert [f["id"] for f in api.get("/api/bandeja").json()] == [web["id"]]  # solo el pedido web está por confirmar

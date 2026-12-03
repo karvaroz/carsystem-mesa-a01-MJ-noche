@@ -374,6 +374,8 @@ def bandeja(estado: Literal["pendientes", "abiertas", "cerradas"] = "pendientes"
         " s.vehiculo_marca, s.vehiculo_linea, s.vehiculo_anio, s.valor_cotizado, s.vigencia_hasta, s.first_message_at,"
         " s.price_sent_at, s.envio_pendiente, s.codigo, COALESCE(w.estado, 'sin_whatsapp') AS estado_conversacion,"
         " v.nombre AS vendedor, c.nombre AS cliente, c.segmento, c.condicion_pago, c.dias_credito,"
+        " w.vendedor_id, (s.estado NOT IN ('ganada', 'perdida') AND EXISTS (SELECT 1 FROM mensajes_whatsapp m"
+        " WHERE m.solicitud_id = s.solicitud_id)) AS tiene_conversacion,"
         # El contacto solo hace falta mientras la solicitud está abierta (SR-18).
         " CASE WHEN s.estado NOT IN ('ganada', 'perdida') THEN c.correo END AS correo,"
         # El borrador es de la IA solo si nadie del equipo lo ha guardado.
