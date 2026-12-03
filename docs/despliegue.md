@@ -222,6 +222,52 @@ El orden importa: con la imagen nueva y la base en una versión anterior a la 7,
 4. **Desplegar** la aplicación (Actions → *Desplegar*) y esperar a que quede en verde. Si falla, vea «Si *Desplegar* falla». La interfaz se publica antes que la API: hasta que termine el reemplazo, el catálogo se ve sin fotos. Si los servidores aún no tienen los cambios de gerencia (PR 17), tampoco funcionan durante ese rato *Cerradas*, la revisión del precio antes de enviar ni *Resultados*.
 5. **Probar:** suba una foto en *Precios y reglas* → *Fotos*, véala en el catálogo sin sesión y elimínela.
 
+## Publicar el descuento por volumen y la página Marketing
+Decisión: [ADR-009](architecture/decisions/ADR-009-volumen-y-margen.md). Diseño: [DESIGN-MKT-01](design/DESIGN-MKT-01.md). Los pasos los ejecuta el dueño, uno después de otro y el mismo día: ningún agente migra producción, aplica Terraform ni despliega (GOV-AUTH-006). La aprobación APR-MKT-01 no los autoriza.
+
+**Antes de empezar, lea dos datos de producción.** Con el túnel del paso 9 del runbook y la URL del dueño (`DATABASE_URL_ADMIN`), en `psql`:
+```sql
+SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';
+SELECT regla_id, tipo, segmento, sku, porcentaje, vigente_desde, activo
+FROM carsystem.reglas_precio WHERE tipo = 'margen_minimo' ORDER BY vigente_desde;
+```
+La versión de la base de producción es **desconocida** hasta que lo lea. Si es 7, siga abajo. Si es menor, el mismo comando del paso 2 aplica también las migraciones que falten (v6 y v7 llevan las fotos y las campañas): siga además «Activar las fotos en un entorno ya desplegado». Anote las reglas de margen: la que rige hoy se reactiva al revertir. Si no hay ninguna activa, cree la anterior antes de revertir (sin ella, la base calcula el piso con 0 % y la API usa `MARGEN_MINIMO_PCT`).
+
+1. **Respaldo.** Anote el SHA que funciona («Despliegue de rutina») y ejecute `python -m scripts.respaldo` con `DATABASE_URL_ADMIN`. Compruebe que `respaldos/carsystem-AAAAMMDD-HHMMSS.json` existe y pese; con `python -m scripts.respaldo --probar` se prueba su restauración.
+2. **Migración v8** (`python -m app.db.cargar`, con el dueño de las tablas y por el túnel, como en el paso 9.4). Solo agrega: columna `subtotal_minimo_cop`, el tipo `volumen`, una restricción y un índice. Si la base tiene productos y está en una versión menor a 8, siembra una regla `margen_minimo` de 36,99 y tres tramos (1 % desde $500.000, 2 % desde $1.000.000, 3 % desde $2.000.000), una sola vez: repetirla no pisa lo que gerencia edite. No toca secuencias.
+   **Qué cambia desde este paso, aunque la aplicación anterior siga activa:** el margen mínimo pasa a 27 % del precio con IVA. La batería EL-401 de un taller sube de $365.800 a $379.500 y el alternador EL-402 de $655.500 a $680.900 (pedidos pequeños). Los tramos solo rigen cuando se despliega la aplicación nueva. La aplicación anterior sigue funcionando con la base en la versión 8.
+   **Cómo comprobarlo:**
+   ```sql
+   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';   -- 8
+   SELECT regla_id, tipo, subtotal_minimo_cop, porcentaje, activo FROM carsystem.reglas_precio
+   WHERE tipo IN ('margen_minimo', 'volumen') ORDER BY regla_id;       -- 36,99 y tres tramos activos
+   SELECT carsystem.precio_minimo('EL-401');                           -- 379463
+   ```
+3. **Terraform** (`infra/prod`, `terraform plan -out plan.bin`, revisar, `apply`, `rm plan.bin`). Publica la ruta `/marketing` en la función de rutas de CloudFront; sin este paso `/marketing/` no se resuelve. El plan también puede traer cambios de otros PR ya fusionados que aún no se hayan aplicado (la alarma de créditos excedentes de CPU y el presupuesto sin créditos): léalo entero y aplíquelo solo si todo coincide. Se comprueba después del paso 4, porque la página llega con la interfaz.
+4. **Desplegar** (Actions → *Desplegar* sobre `main`, con el CI en verde) y espere el reemplazo de servidores; si falla, vea «Si *Desplegar* falla». La aplicación nueva y el agente de WhatsApp salen en la misma imagen: no la reemplace por una anterior solo en parte.
+   **Cómo comprobarlo:**
+   - `curl -s -o /dev/null -w '%{http_code}\n' https://<dominio>.cloudfront.net/api/marketing` responde 401 (sin sesión).
+   - `/marketing/` carga con un usuario de gerencia y muestra campañas, segmentos, margen y reorden; con un asesor, «sin permiso».
+   - En *Precios y reglas* aparecen el tipo «Volumen», los tres tramos y el margen «27 % del precio con IVA».
+   - Una cotización de $706.000 de lista a un particular (1 SU-301 y 1 MO-202) sale en $698.900. Crea una solicitud real: hágala con un cliente de prueba y ciérrela como perdida.
+
+### Revertir
+No hace falta tocar el código ni la columna. Con la base en la versión 8 y la aplicación nueva o la anterior, desactive la regla de margen de 36,99 y los tres tramos **por tipo y valor, no por identificador** (el identificador cambia de una base a otra). La regla de margen no se edita en la interfaz, así que este es el SQL exacto, con el dueño de las tablas:
+```sql
+SET search_path TO carsystem, pg_temp;
+BEGIN;
+UPDATE reglas_precio SET activo = false, actualizado_en = now()
+ WHERE activo AND tipo = 'margen_minimo' AND porcentaje = 36.99;
+UPDATE reglas_precio SET activo = false, actualizado_en = now()
+ WHERE activo AND tipo = 'volumen' AND (subtotal_minimo_cop, porcentaje) IN ((500000, 1), (1000000, 2), (2000000, 3));
+COMMIT;
+```
+- Vuelve a regir la regla de margen activa con `vigente_desde` más reciente que quede; los precios ya cotizados no cambian. Repetirlo no cambia nada.
+- Si gerencia cambió el valor o el porcentaje de un tramo, esa fila no coincide y sigue activa: desactívela en *Precios y reglas*.
+- Compruebe con la consulta de comprobación del paso 2: `activo` en falso para esas cuatro reglas, y `precio_minimo('EL-401')` con el margen anterior (con 37 %, 379490).
+- Probado el 2026-12-02 en una copia de la base local (`carsystem_local`, con una regla anterior de 37 agregada en la copia): las cuatro reglas pasaron a inactivas, la de 37 quedó activa y la segunda ejecución no cambió nada.
+- Para volver también a la aplicación anterior, escriba el SHA anotado en `/carsystem/prod/app/imagen` («Si *Desplegar* falla», paso 2).
+
 ## Retiro (después de la calificación)
 1. Copia local de la base: `python -m scripts.respaldo` con `DATABASE_URL_ADMIN` apuntando a RDS por el túnel (misma URL del paso 9.4; deja un JSON en `respaldos/`; compruébelo con `--probar` si es necesario).
 2. En `infra/prod/terraform.tfvars` ponga `proteccion_borrado = false` y ejecute `terraform apply` (RDS no se borra con la protección activa).
