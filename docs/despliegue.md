@@ -274,7 +274,7 @@ Los comandos y el SQL se ensayaron el 2026-12-02 en copias locales, con un dueñ
 **Esta sección es para un `main` cuya última migración es la v8.** El actual incluye la v9 y la v10: `cargar` aplica todas las que falten y deja la versión en 10, no en 8, y *Desplegar* exige la 10. Use «Publicar la página PQR»; si la producción está por debajo de la 8, deténgase y pregunte antes de migrar.
 
 ### Antes de empezar
-1. **Código.** El cambio está fusionado en `main` con el CI en verde, y su copia local está en ese `main` (`git switch main && git pull`). Fusionar no publica nada. Trabaje en la raíz del repositorio con el entorno de Python activo. **Si `main` ya incluye la migración v9 (página Productos), no use esta sección sola:** el paso 2 aplicaría la v8 y la v9 juntas y dejaría la versión en 9. Siga «Publicar la página Productos», apartado «Si la producción está por debajo de la versión 8», que remite a los pasos de esta sección.
+1. **Código.** El cambio está fusionado en `main` con el CI en verde, y su copia local está en ese `main` (`git switch main && git pull`). Fusionar no publica nada. Trabaje en la raíz del repositorio con el entorno de Python activo. **Con el `main` actual (v9 y v10), no use esta sección sola:** el paso 2 aplicaría también la v9 y la v10 y dejaría la versión en 10. Siga «Publicar la página PQR».
 2. **Conexión.** Abra el túnel (paso 9.2 del runbook) y déjelo abierto. No suspenda procesos del Auto Scaling group. En otra terminal exporte `DATABASE_URL_ADMIN` **y** `DATABASE_URL` con la URL del dueño, como en el paso 9.4, pero sin ejecutar `cargar` ni el último `unset`. Use esa misma terminal hasta terminar el paso 2.
 3. **Para ejecutar el SQL de esta guía** sin instalar `psql`, pegue esto una vez en esa terminal:
 
@@ -303,12 +303,12 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
    FROM carsystem.reglas_precio WHERE tipo = 'margen_minimo' ORDER BY vigente_desde;
    ```
    **Versión.** Es desconocida hasta que la lea.
-   - **7:** siga. Con código que incluye la v9, el paso 2 deja la versión en **9**, no en 8 (véanse las notas «con la v9» más abajo).
+   - **7:** siga solo con código cuya última migración es la v8. Con el `main` actual, deténgase y pregunte: el paso 2 aplicaría la v8, la v9 y la v10 juntas.
    - **Menor que 7:** el paso 2 aplica también las migraciones que falten (v6 y v7 llevan las fotos y las campañas). Siga además «Activar las fotos en un entorno ya desplegado».
-   - **8, con código que no incluye la v9:** la migración ya se aplicó. No la repita: haga las comprobaciones del paso 2 y siga con el paso 3.
-   - **8, con código que incluye la v9:** la v8 ya se aplicó, pero **no siga con el paso 3 ni lance *Desplegar***: la aplicación nueva no arranca con una base menor que la 9. Siga «Publicar la página Productos» desde su «Antes de empezar»; su Terraform y su *Desplegar* publican también *Marketing*. Si *Marketing* aún no estaba publicada, haga al final además la lista «Cómo comprobarlo, con *Desplegar* en verde» del paso 4 de esta sección.
-   - **9, con código que incluye la v9:** es la versión correcta tras migrar con la v9 (no es «otra base»). Haga las comprobaciones de este paso 2 y las de «Publicar la página Productos».
-   - **Mayor que 8 con código que no incluye la v9, mayor que 9, o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
+   - **8, con código cuya última migración es la v8:** la migración ya se aplicó. No la repita: haga las comprobaciones del paso 2 y siga con el paso 3.
+   - **8, con el `main` actual:** la v8 ya se aplicó, pero **no siga con el paso 3 ni lance *Desplegar***: la aplicación nueva no arranca con una base menor que la 10. Siga «Publicar la página PQR»; su Terraform y su *Desplegar* publican también *Marketing*. Si *Marketing* aún no estaba publicada, haga al final además la lista «Cómo comprobarlo, con *Desplegar* en verde» del paso 4 de esta sección.
+   - **9 o 10, con el `main` actual:** son versiones correctas (no es «otra base»). Siga «Publicar la página PQR», que dice qué hacer con cada una.
+   - **Mayor que 8 con código cuya última migración es la v8, mayor que 10, o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
 
    **Margen.** Rige la regla activa con el `vigente_desde` más reciente que ya empezó y no ha terminado. Es la que vuelve a regir si revierte.
    - **36,99 o menos (por ejemplo, 20):** siga.
@@ -340,7 +340,7 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
      auditoria: 4 más (47 → 51)
      reglas_precio: 4 más (2 → 6)
    ```
-   Los totales cambian según la base. Con un respaldo de la versión 8 dice `OK, mismos conteos`. Con código que incluye la v9, la copia de un respaldo de la versión 7 queda en la 9 (la v9 no agrega filas): donde esta guía dice 8 para la versión de la copia, lea 9. `ERROR, conteos distintos` lista las tablas que no cuadran: si nadie estaba usando la base en ese momento, no confíe en ese respaldo.
+   Los totales cambian según la base. Con un respaldo de la versión 8 dice `OK, mismos conteos`. Con el `main` actual, la copia de un respaldo de la versión 7 u 8 queda en la 10 (la v9 y la v10 no agregan filas; `pqr` sale como tabla nueva con 0 filas): donde esta guía dice 8 para la versión de la copia, lea 10. `ERROR, conteos distintos` lista las tablas que no cuadran: si nadie estaba usando la base en ese momento, no confíe en ese respaldo.
 2. **Migración v8.** En la misma terminal:
    ```bash
    python -m app.db.cargar
@@ -358,12 +358,12 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
 
    **Cómo comprobarlo:**
    ```sql
-   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';   -- 8 (9 con código que incluye la v9)
+   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';   -- 8 (10 con el main actual)
    SELECT regla_id, tipo, subtotal_minimo_cop, porcentaje, activo FROM carsystem.reglas_precio
    WHERE tipo IN ('margen_minimo', 'volumen') ORDER BY regla_id;       -- 36,99 y tres tramos, activos
    SELECT carsystem.precio_minimo('EL-401');                           -- 379463 si su costo sigue en $277.000
    ```
-   La regla de margen anterior también sale activa: es normal, rige la más reciente. Los porcentajes se ven con punto (`36.99`). **Deténgase** si la versión no es 8 (con código que incluye la v9, debe ser 9) o falta alguna de las cuatro reglas: no siga con el paso 4.
+   La regla de margen anterior también sale activa: es normal, rige la más reciente. Los porcentajes se ven con punto (`36.99`). **Deténgase** si la versión no es 8 (con el `main` actual, debe ser 10) o falta alguna de las cuatro reglas: no siga con el paso 4.
 
    **Qué cambia desde este paso, aunque la aplicación anterior siga activa:**
    - El margen mínimo pasa a 27 % del precio con IVA. Si antes regía 20, con los precios y costos iniciales, la batería EL-401 de un taller sube de $365.800 a $379.500 y el alternador EL-402 de $655.500 a $680.900 (pedidos pequeños).
@@ -392,7 +392,7 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
 ### Revertir
 Hay tres niveles. Empiece por el primero: basta para volver a los precios anteriores.
 
-**1. Solo los precios.** No hace falta tocar el código ni la columna. Con la base en la versión 8 (o 9, con la v9) y la aplicación nueva o la anterior, desactive la regla de margen de 36,99 y los tres tramos **por tipo y valor, no por identificador** (el identificador cambia de una base a otra). La regla de margen no se edita en la interfaz, así que este es el SQL exacto. Prepare la conexión y `consulta` como en «Antes de empezar»:
+**1. Solo los precios.** No hace falta tocar el código ni la columna. Con la base en la versión 8, 9 o 10 y la aplicación nueva o la anterior, desactive la regla de margen de 36,99 y los tres tramos **por tipo y valor, no por identificador** (el identificador cambia de una base a otra). La regla de margen no se edita en la interfaz, así que este es el SQL exacto. Prepare la conexión y `consulta` como en «Antes de empezar»:
 ```sql
 SET search_path TO carsystem, pg_temp;
 BEGIN;
@@ -406,7 +406,7 @@ COMMIT;
 - **Si sale bien** verá `UPDATE 1` y `UPDATE 3`. Si lo repite, `UPDATE 0` dos veces: es normal, ya estaba hecho.
 - Si el segundo `UPDATE` da menos de 3, gerencia cambió o desactivó un tramo. El que siga activo se desactiva en *Precios y reglas* de la aplicación nueva; la anterior no puede (422), y entonces hay que hacerlo con SQL.
 - Vuelve a regir la regla de margen activa con `vigente_desde` más reciente que quede; los precios ya cotizados no cambian.
-- **Compruebe** con el SQL del paso 2: `activo` en `False` para esas cuatro reglas, y `precio_minimo('EL-401')` con el margen anterior (332400 si era 20 %). La versión sigue en 8 (9 con la v9): es correcto.
+- **Compruebe** con el SQL del paso 2: `activo` en `False` para esas cuatro reglas, y `precio_minimo('EL-401')` con el margen anterior (332400 si era 20 %). La versión no cambia (8, 9 o 10): es correcto.
 
 **2. También los servidores.** Compruebe que la imagen existe y escriba el SHA anotado en `/carsystem/prod/app/imagen` («Si *Desplegar* falla», paso 2). Eso solo cambia los servidores que arranquen después. Para reemplazar los que ya están funcionando, inicie un reemplazo con el comando de abajo y espere `Successful`, que se consulta con el comando del paso 1 de esa sección. Sin probar en este repositorio:
 ```bash
@@ -438,7 +438,7 @@ Los comandos y el SQL se ensayaron el 2026-12-03 en una base local desechable (P
   - **(b) Publicar las dos juntas,** con este cambio ya en `main`: siga «Si la producción está por debajo de la versión 8», más abajo. Una sola migración, un solo Terraform y un solo *Desplegar*.
 
   **Si ya fusionó** este cambio y la producción está por debajo de la 8, la opción (a) ya no está disponible: siga la (b).
-- **Mayor que 9, o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
+- **Mayor que 10 (la 10 es la de PQR), o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
 
 ### Antes de fusionar: el número de la migración
 **Resuelto (2026-12-03):** Productos es la v9, PQR es la v10 y `feat/pedido-web` toma la v11. Lo que sigue explica por qué y sirve para la próxima rama.
@@ -460,7 +460,7 @@ Si **esta** rama es la segunda, los números de esta guía también cambian: «v
    - **8:** siga.
    - **Menor que 8:** deténgase. El mismo comando aplicaría también la v8, que cambia precios. Siga «Si la producción está por debajo de la versión 8» (abajo) y no use la sección del descuento por volumen sola.
    - **9:** puede que ya esté aplicada, o que el 9 sea de otra rama. No repita nada: haga la comprobación del paso 2 y, si faltan permisos o triggers, deténgase y pregunte. **Si todo está correcto** (los permisos y triggers que da el SQL del paso 2), la migración ya está hecha: siga con el paso 3.
-   - **Mayor que 9, o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
+   - **Mayor que 10 (la 10 es la de PQR), o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
 
 ### Si la producción está por debajo de la versión 8 (v8 y v9 juntas)
 Siga este camino si eligió la opción (b) de «Antes de fusionar», o si este cambio ya está fusionado en `main` y la producción está por debajo de la 8. Con este cambio en `main`, `python -m app.db.cargar` aplica en una sola transacción todo lo que falte (v6 y v7 si la versión es menor que 7, la v8 y la v9) y deja la versión en **9**. La sección del descuento por volumen sola no sirve en este caso: espera la versión 8 y dice «Deténgase si la versión no es 8». Haga esto, en este orden y el mismo día:

@@ -9,7 +9,7 @@ import pytest
 from app.db.cargar import ESPERADO, conteo_correcto
 from app.config import RAIZ
 from app.api.productos import ProductoCambio, Vehiculo, texto_compatibilidad
-from app.db.conexion import conectar, preparar_base, version_esquema
+from app.db.conexion import VERSION, conectar, preparar_base, version_esquema
 from app.limite_cuerpo import MAX_CUERPO
 from tests.conftest import entrar, solicitud
 
@@ -31,7 +31,7 @@ def test_v9_sobre_v8_no_cambia_datos_y_es_repetible(cfg):
     for _ in range(2):
         conn.execute("UPDATE meta SET valor = '8' WHERE clave = 'version_esquema'")
         preparar_base(conn)
-        assert version_esquema(conn) == 9 and datos() == antes
+        assert version_esquema(conn) == VERSION and datos() == antes
 
 
 def test_proveedores_y_compatibilidades_quedan_auditados(cfg):
