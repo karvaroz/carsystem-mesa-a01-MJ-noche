@@ -106,6 +106,8 @@ export default function Precios() {
           const { tipo, segmento, sku, subtotal_minimo_cop, porcentaje, vigente_desde, vigente_hasta } = g
           await api("PUT", `/api/reglas-precio/${g.id}`, { tipo, segmento, sku, subtotal_minimo_cop, porcentaje, vigente_desde, vigente_hasta, activo: !g.activo })
           avisos.exito("Regla actualizada.")
+          // Si está abierta en el formulario, guardarla no debe deshacer este cambio.
+          setEditando((e) => (e?.id === g.id ? { ...e, activo: g.activo ? 0 : 1 } : e))
           r.recargar()
         } catch (e) { manejar(e) }
       },
@@ -184,8 +186,8 @@ export default function Precios() {
             ) },
             { titulo: "Sobre costo", celda: (p) => {
               const precio = Number(editados[p.sku] ?? p.precio_cop)
-              return <span className="inline-grid justify-items-start gap-0.5"><Insignia tono={bajoMinimo(precio, p.costo_promedio_cop) ? "peligro" : "ok"}>{sobreCosto(precio, p.costo_promedio_cop)} %</Insignia>
-                <span className="text-[11px] text-[#6d7d8d]">{delPrecio(precio, p.costo_promedio_cop)} % del precio</span></span>
+              return <span className="inline-grid justify-items-start gap-0.5"><Insignia tono={bajoMinimo(precio, p.costo_promedio_cop) ? "peligro" : "ok"} className="text-sm font-bold">{sobreCosto(precio, p.costo_promedio_cop)} %</Insignia>
+                <span className="text-[13px] text-[#4e6072]">{delPrecio(precio, p.costo_promedio_cop)} % del precio</span></span>
             } },
             { titulo: "Acción", sinEtiquetaMovil: true, celda: (p) => {
               const cambiado = editados[p.sku] !== undefined && Number(editados[p.sku]) !== p.precio_cop
