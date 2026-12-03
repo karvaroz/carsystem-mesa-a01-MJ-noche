@@ -1,6 +1,6 @@
 # TASK-LIMITE-02: delete expired rate-limit rows (main only)
 
-**Type:** BUGFIX with a security review · **Priority:** P2 · **Status:** IN_REVIEW · **Requirement:** SR-10
+**Type:** BUGFIX with a security review · **Priority:** P2 · **Status:** VERIFIED locally by the independent reviewer (recorded here by the author); waiting for the owner's acceptance · **Requirement:** SR-10
 
 **Root cause.** `LimitadorPG.permitir` deletes expired rows only for the key it checks. The IP address of a visitor who never returns stays in `eventos_limite` for ever (personal data, Ley 1581).
 
@@ -35,3 +35,10 @@ conditions: >
 | RUN-2026-12-03-08, whole suite with the fix | `python -m pytest -q` | 509 passed |
 
 Not verified: behaviour on staging or production.
+
+## Independent review
+
+A separate agent session approved `7a5fdc8`, with a security pass. It reproduced RUN-06 (8 failed, 17 passed) and ran `test_multiproceso.py`, `test_negocio.py` and `test_gerencia.py` with the fix (116 passed); it did not rerun the whole suite. With 200,000 expired rows, two cleanups at once and 300 limiter requests, no request failed and the slowest took 0.4 s. It had two non-blocking notes:
+
+- "Next run" was ambiguous in two places: corrected in the next commit, text only, not reviewed again.
+- `docs/design/pedido-web.md` says the cycle ends at once without Make. That file is outside this approval: correct it when `feat/pedido-web` merges main.
