@@ -72,7 +72,7 @@ Está en el menú *Gerencia* como «Marketing». Usa los componentes de las dem�
 5. **Margen y descuento máximo** por referencia, y **Punto de reorden** («Propuesta de Marketing, por confirmar con Operaciones»), con su fórmula.
 6. **Pendiente de aprobar:** oferta de inauguración (con enlace a *Precios y reglas*), Carsystem Puntos y margen definitivo.
 
-Estados: cargando, error con reintento y sin permiso (el asesor ve «Esta sección no está disponible para su rol»; la API responde 403). El color siempre va con texto. El control deslizante tiene etiqueta, se maneja con teclado, con foco visible, y anuncia su valor, la inversión nueva y las ventas estimadas. En teléfono las tablas pasan a tarjetas, sin desplazamiento horizontal de la página.
+Estados: cargando, error con reintento y sin permiso (el asesor ve «Esta sección no está disponible para su rol»; la API responde 403). El color siempre va con texto. El control deslizante tiene etiqueta, se maneja con teclado, con foco visible, y anuncia su valor, la inversión nueva y las ventas estimadas. En teléfono las tablas pasan a tarjetas, sin desplazamiento horizontal de la página. Entre 768 y 1023 px la tabla de segmentos usa celdas más angostas para verse completa; la de campañas se desplaza dentro de su recuadro.
 
 ## Página Productos (`/gerencia/productos/`, DESIGN-PROD-01 §4)
 
