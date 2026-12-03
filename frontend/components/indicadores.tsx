@@ -47,7 +47,7 @@ function Roas({ valor, umbral }: { valor: number | null; umbral?: number | null 
   return <span><Insignia tono={e.tono} className="text-sm font-bold">{dosDecimales(valor)}</Insignia><span className={cifra}>{e.texto}</span></span>
 }
 
-/** Sin `umbral` el ROAS va sin color: en la página pública, el umbral revelaría el margen. */
+/** Sin `umbral` el ROAS va sin color: así sale en Indicadores, porque /api/kpi/publico no lo envía (SR-21). */
 export function TablaCampanas({ filas, umbral }: { filas: Campana[]; umbral?: number | null }) {
   return (
     <>
