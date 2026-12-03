@@ -26,6 +26,8 @@ const ACCIONES: Record<string, string> = {
   crear_producto: "Creó un producto", cambiar_producto: "Cambió un producto",
   crear_festivo: "Agregó un festivo", editar_festivo: "Cambió un festivo", eliminar_festivo: "Eliminó un festivo",
   crear_proveedor: "Agregó un proveedor", editar_proveedor: "Cambió el nombre de un proveedor",
+  crear_empleado: "Agregó una persona al equipo", editar_empleado: "Cambió los datos de una persona del equipo", editar_area: "Cambió un área",
+  crear_herramienta: "Agregó una herramienta", editar_herramienta: "Cambió una herramienta", editar_etapa: "Cambió una etapa del proceso",
   subir_foto: "Agregó una foto", eliminar_foto: "Eliminó una foto",
   correo_manual: "Escribió al cliente por su cuenta", baja_seguimiento: "Cliente se dio de baja",
   compra_whatsapp: "Compra confirmada por WhatsApp", reasignar_vendedor: "Reasignó el vendedor", cambiar_vendedor: "Cambió un vendedor",
@@ -37,6 +39,7 @@ const OBJETOS: Record<string, string> = {
   solicitudes: "Solicitud", productos: "Producto", existencias: "Existencias de", reglas_precio: "Regla de precio", usuarios: "Usuario n.º",
   sesiones: "Usuario n.º", cierres: "Cierre", conteos_inventario: "Conteo", vendedores: "Vendedor", imagenes: "Foto n.º",
   clientes: "Cliente", campanas: "Campaña", conocimiento: "Pregunta n.º", proveedores: "Proveedor n.º", compatibilidades: "Vehículos de", festivos: "Festivo",
+  empleados: "Persona", areas: "Área", herramientas: "Herramienta n.º", etapas_proceso: "Etapa",
 }
 const CAMPOS: Record<string, string> = {
   precio_cop: "Precio", valor_cotizado: "Valor cotizado", valor_cop: "Valor", estado: "Estado", motivo: "Motivo", rol: "Rol", activo: "Activo", usuario: "Usuario",
@@ -50,6 +53,7 @@ const CAMPOS: Record<string, string> = {
   responsable: "Responsable", descripcion: "Descripción", continua_a: "Continúa",
   garantia_meses: "Garantía (meses)", compatibilidad_texto: "Compatibilidad", referencia_fabricante: "Ref. del fabricante",
   proveedor: "Proveedor", vehiculos_quitados: "Vehículos quitados", vehiculos_agregados: "Vehículos agregados",
+  area: "Área", responsabilidad: "Responsabilidad", es_personal: "Personal", riesgo: "Riesgo", participa_cliente: "Participa el cliente", secciones: "Qué cambió",
 }
 const VALORES: Record<string, string> = { en_bandeja: "en bandeja", precio_enviado: "con precio", margen_minimo: "margen mínimo" }
 const POR_PAGINA = 50
@@ -60,13 +64,13 @@ const PASOS: DriveStep[] = [
 ]
 const FILTROS = { accion: "", usuario: "", dia_desde: "", dia_hasta: "", detalle: false }
 
-function valor(k: string, v: unknown) {
+function valor(k: string, v: unknown, completo = false) {
   if (v === null || v === undefined || v === "") return "—"
   if (typeof v === "number" && /precio|valor|costo|inversion|subtotal/.test(k)) return pesos(v)
   if (typeof v === "boolean" || (k === "activo" && typeof v === "number")) return v ? "Sí" : "No"
   const s = VALORES[String(v)] ?? String(v)
   // Las listas de vehículos van completas: cortadas no dirían qué cambió.
-  return s.length > 60 && !k.startsWith("vehiculos_") ? s.slice(0, 60) + "…" : s
+  return !completo && s.length > 60 && !k.startsWith("vehiculos_") ? s.slice(0, 60) + "…" : s
 }
 
 /** Solo lo que cambió. Sin valor anterior (altas), lo que trae contenido y una persona reconoce. */
@@ -76,16 +80,18 @@ function Cambios({ f, detalle }: { f: Fila; detalle: boolean }) {
   // Al eliminar (un festivo, una fila) solo hay valor anterior.
   const borrado = f.accion === "DELETE" || (a !== null && f.despues === null)
   const claves = Object.keys(borrado && a ? a : d).filter((k) =>
-    (detalle || k in CAMPOS) && (a && !borrado ? valor(k, a[k]) !== valor(k, d[k]) : valor(k, (a ?? d)[k]) !== "—"))
+    (detalle || k in CAMPOS) && (a && !borrado ? valor(k, a[k], true) !== valor(k, d[k], true) : valor(k, (a ?? d)[k]) !== "—"))
   // La base no guarda contraseñas en la auditoría: un cambio por fuera de la aplicación llega sin diferencias visibles.
   if (!claves.length && f.tabla === "usuarios" && f.accion === "UPDATE" && JSON.stringify(a) === JSON.stringify(d))
     return <span className="font-semibold text-[#8a5d00]">Sin diferencias visibles: pudo ser un acceso antiguo o una contraseña cambiada fuera de la aplicación.</span>
   if (!claves.length) return <span className="text-[#6d7d8d]">—</span>
   return (
     <ul className="grid gap-0.5 text-xs break-words">
-      {claves.map((k) => (
-        <li key={k}><b>{CAMPOS[k] ?? k}:</b> {a && (k in a || f.accion === "UPDATE") && <><s className="text-[#6d7d8d]">{valor(k, a[k])}</s>{!borrado && " → "}</>}{!borrado && valor(k, d[k])}</li>
-      ))}
+      {claves.map((k) => {
+        // Si la diferencia está después del corte, los dos textos van completos: cortados se verían iguales.
+        const completo = !!a && !borrado && valor(k, a[k]) === valor(k, d[k])
+        return <li key={k}><b>{CAMPOS[k] ?? k}:</b> {a && (k in a || f.accion === "UPDATE") && <><s className="text-[#6d7d8d]">{valor(k, a[k], completo)}</s>{!borrado && " → "}</>}{!borrado && valor(k, d[k], completo)}</li>
+      })}
     </ul>
   )
 }

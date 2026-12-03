@@ -22,6 +22,8 @@ export type Pqr = {
   /** Código del empleado, como E06 */
   responsable_id: string | null
   responsable: string | null
+  /** false o 0 si ya no trabaja en la empresa; null sin responsable */
+  responsable_activo: boolean | number | null
   /** Día de Bogotá, AAAA-MM-DD */
   fecha: string
   dias_abierta: number | null
@@ -32,6 +34,11 @@ export type Pqr = {
   cerrada_en: string | null
   cerrada_por: string | null
 }
+
+/** Sin el campo (una API anterior, durante un despliegue) se toma como activo. */
+export const responsableInactivo = (p: Pick<Pqr, "responsable_activo">): boolean => p.responsable_activo === false || p.responsable_activo === 0
+export const nombreResponsable = (p: Pick<Pqr, "responsable" | "responsable_activo">): string =>
+  !p.responsable ? "Sin responsable" : responsableInactivo(p) ? `${p.responsable} (Inactivo)` : p.responsable
 
 export const diasAbierta = (n: number): string => (n === 0 ? "Desde hoy" : n === 1 ? "Hace 1 día" : `Hace ${n} días`)
 
