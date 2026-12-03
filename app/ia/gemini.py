@@ -81,6 +81,8 @@ def sugerir(cfg, texto_entrada: str) -> dict | None:
         resultado = validar_salida(json.loads(texto))
         if resultado is None:
             log.warning("Salida de Gemini descartada por no cumplir el esquema o contener cifras")
+        else:
+            log.info("Gemini respondió %s con un borrador válido", r.status_code)
         return resultado
     except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
         log.warning("Gemini no disponible: %s", type(e).__name__)
