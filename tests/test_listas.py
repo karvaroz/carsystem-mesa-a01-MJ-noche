@@ -8,8 +8,9 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app.db.conexion import conectar
+from app.db.conexion import conectar, transaccion
 from tests.conftest import entrar
+from tests.test_productos import _esperar_bloqueo
 
 
 def test_permisos_de_listas(cfg):
@@ -181,16 +182,21 @@ def test_proveedor_repetido(cliente):
 
 
 def test_dos_altas_del_mismo_proveedor_a_la_vez(cliente, cfg):
+    """La prueba retiene el bloqueo global hasta que las dos altas lo esperan: así se cruzan siempre, no por suerte."""
     def alta(nombre):
         c = TestClient(cliente.app)  # sesión propia
         h = entrar(c, "gerente1")
         return lambda: c.post("/api/proveedores", headers=h, json={"nombre": nombre})
 
     pedidos = [alta("Nuevo S.A."), alta("NUEVO S.A.")]
+    conn = conectar(cfg)
     with ThreadPoolExecutor(2) as hilos:
-        respuestas = [f.result(30) for f in [hilos.submit(p) for p in pedidos]]
+        with transaccion(conn, inmediata=True):
+            futuros = [hilos.submit(p) for p in pedidos]
+            _esperar_bloqueo(cfg, esperados=2)
+        respuestas = [f.result(30) for f in futuros]
     assert sorted(r.status_code for r in respuestas) == [201, 409]
-    assert conectar(cfg).execute("SELECT COUNT(*) FROM proveedores WHERE lower(nombre) = 'nuevo s.a.'").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM proveedores WHERE lower(nombre) = 'nuevo s.a.'").fetchone()[0] == 1
 
 
 def test_una_accion_un_evento(cliente):

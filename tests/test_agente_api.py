@@ -624,6 +624,25 @@ def test_en_festivo_no_promete_llamar_hoy(api, cfg_agente):
     assert f"Llamar antes de las {correo_vendedor._hora(llamar)}" in r["correo"]["html"]
 
 
+def test_sin_dias_habiles_la_compra_no_queda_a_medias(api, cfg_agente):
+    """Sin una fecha que prometer, la compra no se confirma: se puede repetir cuando gerencia corrija los festivos."""
+    from app.agente import horario
+
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    preparar(api, cot["codigo"])
+    hoy = datetime.now(horario.BOGOTA).date()
+    admin = conectar(cfg_agente, cfg_agente.database_url_admin)
+    admin.execute("INSERT INTO festivos (fecha, nombre) SELECT ?::date + n, 'Cierre' FROM generate_series(0, 40) n"
+                  " ON CONFLICT DO NOTHING", (hoy,))
+    with pytest.raises(RuntimeError, match="sin días hábiles"):
+        api.post(f"/api/agente/compra/{cot['codigo']}/confirmar", headers=H, json={})
+    assert estado(api, cot["codigo"]) == "confirmando"
+    assert admin.execute("SELECT COUNT(*) FROM vendedores WHERE ultima_asignacion IS NOT NULL").fetchone()[0] == 0
+    admin.execute("DELETE FROM festivos WHERE nombre = 'Cierre'")
+    assert confirmar(api, cot["codigo"])["ok"] is True
+
+
 def test_confirma_compra_sin_resumen_previo_pide_confirmar_en_vez_de_comprar(api):
     cot = cotizacion(api)
     mensaje(api, cot["codigo"])

@@ -223,8 +223,8 @@ def test_horas_habiles_descuenta_festivos():
 - Holidays are typed one by one. Nothing loads the official calendar.
 - A holiday closes the whole day: there are no half days.
 - Changing a supplier's name changes it for every product that uses it. The audit keeps the previous name.
-- If someone has a product form open while another person renames its supplier, saving that form sends the old name and creates that supplier again. Found by reading the code; the product form identifies suppliers by name.
-- With no opening in the next 30 days, the agent cannot confirm a purchase. Only a month of consecutive holidays would cause it.
+- If someone has a product form open while another person renames its supplier, saving that form sends the old name and creates that supplier again. The reviewer reproduced it. The extra supplier cannot be deleted. The product form identifies suppliers by name.
+- With no opening in the next 30 days, the agent cannot confirm a purchase: the request fails and the purchase stays unconfirmed, so it can be repeated. Only a month of consecutive holidays would cause it.
 
 ## Evidence (local, 2026-12-03)
 

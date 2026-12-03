@@ -85,7 +85,7 @@ Está en el menú *Gerencia* como «Productos». Usa los componentes de *Cliente
 - No se pueden reordenar las fotos: la primera que se sube es la portada; para cambiarla hay que eliminar y volver a subir.
 - Si dos personas editan el mismo producto a la vez, queda el último guardado; la pantalla no avisa del choque.
 - Un producto con el precio exactamente en el mínimo puede cotizarse hasta 100 pesos por encima de su precio de lista, porque el piso de la cotización se redondea hacia arriba a la centena.
-- Los proveedores no se borran desde la aplicación. Su nombre se corrige en *Proveedores y festivos* y cambia en todos los productos que lo usan.
+- Los proveedores no se borran desde la aplicación. Su nombre se corrige en *Proveedores y festivos* y cambia en todos los productos que lo usan. Si alguien tenía abierto el formulario de uno de esos productos durante el cambio, al guardarlo vuelve a crear el proveedor con el nombre anterior: se corrige editando el producto, pero el proveedor sobrante queda en la lista.
 - Los límites de la búsqueda por vehículo (líneas que empiezan igual, como CX-3 y CX-30, y años del selector), del borrador de la IA, de la nota de polaridad y del punto de reorden están en [DESIGN-PROD-01, sección 14](DESIGN-PROD-01.md#límites-conocidos).
 
 ## Accesibilidad y diseño adaptable (UX-A11Y-001)

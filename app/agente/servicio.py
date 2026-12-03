@@ -313,10 +313,11 @@ def confirmar_compra(conn, cfg, codigo: str, resumen: str | None, objeciones: st
         _conversacion(conn, s["id"], vendedor_id=v["id"], compra_solicitada_en=t, estado="compra_confirmada",
                       resumen_ia=(resumen or "")[:2000] or None, objeciones_ia=(objeciones or "")[:2000] or None)
         auditar(conn, None, "compra_whatsapp", "solicitudes", s["id"], None, {"vendedor": v["nombre"], "codigo": codigo})
-    momento = datetime.now(timezone.utc)
-    return {"ok": True, "vendedor": {"nombre": v["nombre"]},
-            "llamar_antes_de": horario.llamar_antes_de(momento, festivos).isoformat(),
-            "plazo": horario.texto_plazo(momento, festivos)}
+        # Dentro de la transacción: si no hay día hábil que prometer, la compra no queda confirmada a medias.
+        momento = datetime.now(timezone.utc)
+        return {"ok": True, "vendedor": {"nombre": v["nombre"]},
+                "llamar_antes_de": horario.llamar_antes_de(momento, festivos).isoformat(),
+                "plazo": horario.texto_plazo(momento, festivos)}
 
 
 # ---------- Entrada y salida de mensajes (§5.1, §5.3) ----------
