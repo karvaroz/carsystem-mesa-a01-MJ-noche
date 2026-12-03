@@ -40,6 +40,7 @@ conditions: >
 | RUN-2026-12-03-02, new tests on the old code | `python -m pytest -q tests/test_pedidos.py -k "eventos or 24_horas or afloja or ventana or se_rinde"` | 6 failed, 5 passed |
 | RUN-2026-12-03-03, same command with the fix | same | 11 passed |
 | RUN-2026-12-03-04, whole suite with the fix | `python -m pytest -q` | 624 passed |
+| RUN-2026-12-03-05, whole suite after merging `feat/pedido-web` `3211a22` (merge `8ec358c`) | `python -m pytest -q` | 784 passed |
 
 The project has no `docs/test-runs`, so only the results are kept here. Not verified: behaviour on staging or production.
 
@@ -48,3 +49,5 @@ The project has no `docs/test-runs`, so only the results are kept here. Not veri
 A separate agent session reviewed `e3ff0ba` with a security pass and reproduced RUN-02 (6 failed, 5 passed) and RUN-03 (11 passed); `tests/test_multiproceso.py`: 24 passed. It did not rerun the whole suite. It requested changes: a stale 24-hour sentence in `data-model.md` (blocking) and an overstated deadlock guarantee (non-blocking). Both are corrected in the next commit, which changes only text.
 
 The same reviewer approved `e3ff0ba` and `6bf881c` with no remaining findings.
+
+After that review, `feat/pedido-web` `3211a22` was merged without conflicts, and the paragraph of `pedido-web.md` that listed this problem as pending was removed. The reviewer has not seen that removal.

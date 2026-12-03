@@ -161,7 +161,6 @@ El borrado corre en el ciclo de seguimiento (`seguimiento.ciclo`, que el bucle r
 
 **Lo que este borrado no cubre:**
 - **Archivos de `scripts/respaldo.py`.** Cada respaldo queda en `respaldos/`, en el equipo de quien lo ejecuta, con teléfono, dirección y notas en texto legible. Nada los borra: conservan los datos hasta que una persona elimine el archivo. **Quién lo hace y en qué plazo lo decide el dueño** [PD-08]. Restaurar uno trae los datos de vuelta, y el ciclo los borra otra vez si ya pasaron los 30 días.
-- **Direcciones de otros límites.** `eventos_limite` también guarda la dirección de conexión con las claves de los demás límites por IP (por ejemplo `sol:`, `ped:` y la del inicio de sesión). Esas filas se borran solo cuando la misma dirección vuelve a usar ese límite; si no vuelve, se quedan. Corregirlo es otra tarea.
 - **Sin servidor no hay borrado.** Corre dentro de la aplicación: si no hay ningún servidor encendido, o si se vuelve a la versión anterior (que no conoce `pedidos`), no se borra nada. Al encender de nuevo esta versión, la primera pasada borra lo vencido.
 
 ### Despliegue y regreso
