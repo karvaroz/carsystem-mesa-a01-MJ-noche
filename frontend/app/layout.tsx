@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google"
 
 import "./globals.css"
 import { ProveedorAvisos } from "@/components/avisos"
+import { BotonWhatsapp } from "@/components/boton-whatsapp"
 import { Encabezado } from "@/components/encabezado"
 import { ProveedorSesion } from "@/components/sesion"
 import { ThemeProvider } from "@/components/theme-provider"
@@ -29,6 +30,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
               <span>© Carsystem Repuestos · Valle de Aburrá</span>
               <span>Atención: Lun–vie 7:30–18:00 · Sáb 7:30–13:00</span>
             </footer>
+            <BotonWhatsapp />
             </ProveedorAvisos>
           </ProveedorSesion>
         </ThemeProvider>
