@@ -57,23 +57,6 @@ def test_transaccion_inmediata_serializa_escrituras(cfg):
     assert orden == ["a", "b"]
 
 
-@pytest.fixture
-def base_vacia():
-    import uuid
-
-    import psycopg
-    from psycopg import conninfo, sql
-
-    from tests.conftest import URL_PRUEBAS
-
-    nombre = "vacia_" + uuid.uuid4().hex[:10]
-    with psycopg.connect(URL_PRUEBAS, autocommit=True) as c:
-        c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(nombre)))
-    yield conninfo.make_conninfo(URL_PRUEBAS, dbname=nombre)
-    with psycopg.connect(URL_PRUEBAS, autocommit=True) as c:
-        c.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(nombre)))
-
-
 def test_respaldo_y_restauracion(cliente, cfg, tmp_path, base_vacia):
     from scripts import respaldo
     from tests.conftest import entrar, solicitud
@@ -220,6 +203,159 @@ def test_respaldo_anterior_a_v4_se_restaura(cliente, cfg, tmp_path, base_vacia):
     destino = conectar(cfg, base_vacia)
     assert destino.execute("SELECT DISTINCT origen FROM solicitud_items").fetchall() == [{"origen": "web"}]
     assert destino.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "9"
+
+
+def test_las_migraciones_van_seguidas_hasta_la_version():
+    """Un número que falta no se aplicaría nunca: preparar_base solo aplica los mayores que la versión de la base."""
+    from app.db.conexion import MIGRACIONES, RAIZ_DB, VERSION
+
+    assert [n for n, _ in MIGRACIONES] == list(range(4, VERSION + 1))
+    assert [a for _, a in MIGRACIONES] == [RAIZ_DB / "migraciones" / f"v{n}.sql" for n in range(4, VERSION + 1)]
+    assert {a for _, a in MIGRACIONES} == set((RAIZ_DB / "migraciones").glob("*.sql"))  # ningún archivo queda sin aplicar
+    for n, archivo in MIGRACIONES:
+        assert f"VALUES ('version_esquema', '{n}')" in archivo.read_text(encoding="utf-8")
+
+
+def base_en(monkeypatch, cfg, url, version):
+    """Una base real de esa versión, hecha solo con sus migraciones (no una de hoy a la que se le quitan cosas)."""
+    from app.db import conexion
+
+    conn = conectar(cfg, url)
+    with monkeypatch.context() as m:
+        m.setattr(conexion, "MIGRACIONES", [x for x in conexion.MIGRACIONES if x[0] <= version])
+        assert conexion.preparar_base(conn) is True
+    assert conexion.version_esquema(conn) == version
+    return conn
+
+
+def efectos_de_v8_y_v9(conn) -> None:
+    from app.db.conexion import version_esquema
+
+    assert version_esquema(conn) == 9
+    tramos = conn.execute("SELECT subtotal_minimo_cop, porcentaje FROM reglas_precio WHERE tipo = 'volumen' AND activo ORDER BY 1").fetchall()
+    assert [tuple(t.values()) for t in tramos] == [(500_000, 1), (1_000_000, 2), (2_000_000, 3)]
+    assert conn.execute("SELECT COUNT(*) FROM reglas_precio WHERE tipo = 'margen_minimo' AND porcentaje = 36.99").fetchone()[0] == 1
+    assert conn.execute("SELECT precio_minimo('EL-401')").fetchone()[0] == 379_463  # 27 % del precio, en la base
+    assert conn.execute("SELECT 1 FROM pg_indexes WHERE indexname = 'reglas_precio_tramo_activo'").fetchone()
+    assert conn.execute("SELECT COUNT(*) FROM pedidos").fetchone()[0] == 0
+    assert conn.execute("SELECT saldo, reservado, disponible FROM disponible_actual WHERE sku = 'FR-101'").fetchone() == {
+        "saldo": 12, "reservado": 0, "disponible": 12}
+    permisos = conn.execute("SELECT privilege_type FROM information_schema.role_table_grants WHERE grantee = 'carsystem_api'"
+                            " AND table_name = 'pedidos' ORDER BY 1").fetchall()
+    assert [p[0] for p in permisos] == ["INSERT", "SELECT", "UPDATE"]
+
+
+@pytest.mark.parametrize("version", [7, 8])
+def test_una_base_anterior_recibe_v8_y_v9_en_orden(cfg, base_vacia, monkeypatch, version):
+    from app.db.conexion import preparar_base
+
+    conn = base_en(monkeypatch, cfg, base_vacia, version)
+    tabla = lambda: conn.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'pedidos'").fetchone()
+    volumen = lambda: conn.execute("SELECT 1 FROM information_schema.columns WHERE column_name = 'subtotal_minimo_cop'").fetchone()
+    assert tabla() is None and (volumen() is None) == (version == 7)
+    assert preparar_base(conn) is False
+    efectos_de_v8_y_v9(conn)
+    reglas = conn.execute("SELECT COUNT(*) FROM reglas_precio").fetchone()[0]
+    assert preparar_base(conn) is False  # repetirlo no cambia nada
+    efectos_de_v8_y_v9(conn)
+    assert conn.execute("SELECT COUNT(*) FROM reglas_precio").fetchone()[0] == reglas
+
+
+@pytest.mark.parametrize("version", [7, 8])
+def test_un_respaldo_anterior_a_los_pedidos_se_restaura_con_v8_y_v9(cfg, base_vacia, tmp_path, monkeypatch, version):
+    import dataclasses
+
+    from scripts import respaldo
+
+    base_en(monkeypatch, cfg, base_vacia, version).close()
+    origen = dataclasses.replace(cfg, database_url=base_vacia, database_url_admin=base_vacia)
+    copia, antes = respaldo.respaldar(origen, tmp_path), respaldo.conteos(origen)
+    conn = conectar(cfg, base_vacia)
+    conn.execute("DROP SCHEMA carsystem CASCADE")
+    conn.close()
+    respaldo.restaurar(copia, cfg, base_vacia)
+    efectos_de_v8_y_v9(conectar(cfg, base_vacia))
+    bien, lineas = respaldo.comparar(antes, respaldo.conteos(cfg, base_vacia), version)
+    assert bien and "  pedidos: tabla nueva, 0 filas" in lineas, lineas
+
+
+def test_respaldo_con_pedidos_y_tramos(cliente, cfg, tmp_path, base_vacia):
+    """Lo apartado, el total aceptado y un tramo editado quedan iguales en la copia, y la copia admite datos nuevos."""
+    from app.reglas import precio
+    from scripts import respaldo
+    from tests.conftest import entrar, solicitud
+
+    conn = conectar(cfg)
+    conn.execute("UPDATE reglas_precio SET porcentaje = 2.5 WHERE subtotal_minimo_cop = 500000")
+    cot = cliente.post("/api/solicitudes", json=solicitud(items=[{"sku": "FR-101", "cantidad": 4}])).json()
+    datos = {"entrega": "domicilio", "telefono": "3001112233", "municipio": "Bello", "direccion": "Calle 10 # 20-30",
+             "notas": "Portería", "total_esperado": cot["precio_total"], "acepta_datos": True}
+    token = {"X-Cotizacion-Token": cot["pedido_url"].split("#")[1]}
+    assert cliente.post("/api/pedido", headers=token, json=datos).status_code == 201
+    h = entrar(cliente, "asesor1")
+    assert cliente.post(f"/api/solicitudes/{cot['id']}/pedido/confirmar", headers=h).status_code == 200
+    copia = respaldo.respaldar(cfg, tmp_path)
+    respaldo.restaurar(copia, cfg, base_vacia)
+    assert respaldo.comparar(respaldo.conteos(cfg), respaldo.conteos(cfg, base_vacia), 9) == (True, ["OK, mismos conteos"])
+    destino = conectar(cfg, base_vacia)
+    for consulta in ("SELECT * FROM pedidos", "SELECT * FROM disponible_actual ORDER BY sku", "SELECT * FROM solicitud_items ORDER BY item_id",
+                     "SELECT * FROM reglas_precio ORDER BY regla_id"):
+        assert destino.execute(consulta).fetchall() == conn.execute(consulta).fetchall(), consulta
+    assert destino.execute("SELECT reservado FROM disponible_actual WHERE sku = 'FR-101'").fetchone()[0] == 4
+    assert precio.tramo_volumen(destino, 600_000) == 2.5
+    destino.execute("INSERT INTO reglas_precio (tipo, porcentaje, subtotal_minimo_cop) VALUES ('volumen', 4, 5000000)")  # sin chocar ids
+
+
+@pytest.mark.parametrize("origen, destino, version, ok, textos", [
+    ({"a": 2, "b": 5}, {"a": 2, "b": 5}, 8, True, ["mismos conteos"]),
+    ({"a": 2, "b": 5}, {"a": 2, "b": 6}, 8, False, ["b: 5 en la base, 6 en la copia"]),
+    ({"a": 2}, {"a": 2, "c": 0}, 8, False, ["c: no está en la base, 0 en la copia"]),
+    ({"a": 2, "b": 5}, {"a": 2, "b": 9}, 7, True, ["b: 4 más (5 → 9)", "migraciones"]),
+    ({"a": 2, "b": 5}, {"a": 2, "b": 5, "c": 3}, 7, True, ["c: tabla nueva, 3 filas", "migraciones"]),
+    ({"a": 2, "b": 5}, {"a": 2, "b": 5}, 7, True, ["mismos conteos"]),
+    ({"a": 2, "b": 5}, {"a": 1, "b": 9}, 7, False, ["a: 2 en la base, 1 en la copia"]),
+    ({"a": 2, "b": 0}, {"a": 2}, 7, False, ["b: 0 en la base, no está en la copia"]),
+], ids=["igual", "misma_version_fila_de_mas", "misma_version_tabla_de_mas", "anterior_crece", "anterior_tabla_nueva",
+        "anterior_sin_cambios", "anterior_pierde_una_fila", "anterior_pierde_una_tabla"])
+def test_comparar_conteos_del_respaldo(origen, destino, version, ok, textos):
+    from scripts.respaldo import comparar
+
+    bien, lineas = comparar(origen, destino, version, 8)
+    assert bien is ok
+    assert lineas[0].startswith("OK" if ok else "ERROR")
+    assert all(t in "\n".join(lineas) for t in textos)
+
+
+@pytest.mark.parametrize("version, perder, codigo", [(8, False, 0), (7, False, 0), (7, True, 1)])
+def test_probar_respaldo_segun_la_version(cfg, tmp_path, monkeypatch, capsys, version, perder, codigo):
+    """Un respaldo de la versión 7 gana al restaurarse las cuatro reglas de v8 y su auditoría: no es un error."""
+    from scripts import respaldo
+
+    if version == 7:
+        admin = conectar(cfg, cfg.database_url_admin)
+        admin.execute("DELETE FROM reglas_precio WHERE tipo = 'volumen' OR porcentaje = 36.99")
+        admin.execute("UPDATE meta SET valor = '7' WHERE clave = 'version_esquema'")
+        admin.close()
+    if perder:
+        restaurar = respaldo.restaurar
+
+        def con_perdida(copia, c, url):
+            restaurar(copia, c, url)
+            destino = conectar(c, url)
+            destino.execute("DELETE FROM hist_publicaciones WHERE ctid = (SELECT min(ctid) FROM hist_publicaciones)")
+            destino.close()
+        monkeypatch.setattr(respaldo, "restaurar", con_perdida)
+    monkeypatch.setattr(respaldo, "cargar_config", lambda: cfg)
+    monkeypatch.setattr(respaldo, "RAIZ", tmp_path)
+    monkeypatch.setattr("sys.argv", ["respaldo", "--probar"])
+    assert respaldo.main() == codigo
+    salida = capsys.readouterr().out
+    if perder:
+        assert "ERROR" in salida and "hist_publicaciones: 22 en la base, 21 en la copia" in salida
+    elif version == 7:
+        assert "OK" in salida and "reglas_precio: 4 más" in salida and "auditoria: 4 más" in salida
+    else:
+        assert "OK, mismos conteos" in salida
 
 
 RAIZ_REPO = Path(__file__).resolve().parents[1]

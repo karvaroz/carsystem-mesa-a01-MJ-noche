@@ -20,7 +20,7 @@ const ACCIONES: Record<string, string> = {
   cambiar_precio: "Cambió un precio", crear_regla: "Creó una regla de precio", editar_regla: "Editó una regla de precio",
   entrada_stock: "Registró una entrada de mercancía", conteo_stock: "Registró un conteo físico",
   editar_borrador: "Editó una respuesta", confirmar_precio: "Confirmó un precio", cierre_ganada: "Cerró una venta", cierre_perdida: "Cerró como perdida",
-  registrar_solicitud: "Registró una cotización", cambiar_cliente: "Corrigió un cliente", agregar_correo_cliente: "Agregó el correo de un cliente", crear_campana: "Creó una campaña", editar_campana: "Editó una campaña",
+  registrar_solicitud: "Registró una cotización", crear_cliente: "Creó un cliente", cambiar_cliente: "Corrigió un cliente", agregar_correo_cliente: "Agregó el correo de un cliente", crear_campana: "Creó una campaña", editar_campana: "Editó una campaña",
   crear_pregunta: "Agregó una pregunta de la IA", editar_pregunta: "Editó una pregunta de la IA",
   subir_foto: "Agregó una foto", eliminar_foto: "Eliminó una foto",
   correo_manual: "Escribió al cliente por su cuenta", baja_seguimiento: "Cliente se dio de baja",
@@ -36,7 +36,7 @@ const OBJETOS: Record<string, string> = {
 }
 const CAMPOS: Record<string, string> = {
   precio_cop: "Precio", valor_cotizado: "Valor cotizado", valor_cop: "Valor", estado: "Estado", motivo: "Motivo", rol: "Rol", activo: "Activo", usuario: "Usuario",
-  borrador: "Respuesta", porcentaje: "Porcentaje", segmento: "Segmento", sku: "SKU", tipo: "Tipo", vigente_desde: "Desde", vigente_hasta: "Hasta", correo: "Correo",
+  borrador: "Respuesta", porcentaje: "Porcentaje", subtotal_minimo_cop: "Pedido desde", segmento: "Segmento", sku: "SKU", tipo: "Tipo", vigente_desde: "Desde", vigente_hasta: "Hasta", correo: "Correo",
   contrasena: "Contraseña", invitacion: "Con invitación", existencias: "Existencias", nota: "Motivo", nombre: "Nombre", categoria: "Categoría", marca: "Marca",
   ubicacion: "Ubicación", stock_minimo: "Mínimo", costo_promedio_cop: "Costo promedio", tiempo_reposicion_dias: "Reposición (días)", canal: "Canal", codigo: "Código",
   mensaje_cliente: "Mensaje", motivo_bandeja: "Por qué fue a la bandeja", vehiculo_marca: "Marca del vehículo", vehiculo_linea: "Línea", vehiculo_anio: "Año",
@@ -56,7 +56,7 @@ const FILTROS = { accion: "", usuario: "", dia_desde: "", dia_hasta: "", detalle
 
 function valor(k: string, v: unknown) {
   if (v === null || v === undefined || v === "") return "—"
-  if (typeof v === "number" && /precio|valor|costo|inversion/.test(k)) return pesos(v)
+  if (typeof v === "number" && /precio|valor|costo|inversion|subtotal/.test(k)) return pesos(v)
   if (typeof v === "boolean" || (k === "activo" && typeof v === "number")) return v ? "Sí" : "No"
   const s = VALORES[String(v)] ?? String(v)
   return s.length > 60 ? s.slice(0, 60) + "…" : s

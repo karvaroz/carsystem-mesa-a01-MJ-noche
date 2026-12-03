@@ -20,7 +20,9 @@ from app.integraciones import make, seguimiento
 from app.main import crear_app
 from tests.conftest import entrar, solicitud
 
+ENVIAR = make.enviar  # el real: la prueba que usa el cliente lo reemplaza con `enviados`
 V9 = Path(__file__).resolve().parents[1] / "db" / "migraciones" / "v9.sql"
+CON_2_PCT = 125_400  # FR-101 ($128.000) con el tramo de volumen del 2 %, desde 8 unidades ($1.024.000)
 
 
 def cotizar(cliente, cantidad=1, correo="taller@example.com", **cambios) -> dict:
@@ -535,7 +537,7 @@ def test_dos_pedidos_por_las_ultimas_unidades(cliente, cfg):
     from app.api.pedidos import PedidoIn
     from app.reglas import pedidos
 
-    total = 128000 * 12
+    total = 12 * CON_2_PCT
     a, b = cotizar(cliente, 12), cotizar(cliente, 12, correo="otro@example.com")
     salida = threading.Barrier(2)
 
@@ -1133,11 +1135,11 @@ def test_la_venta_avisa_y_puede_usar_lo_apartado_sin_confirmar(cliente, cfg):
         assert mensaje_error(r) == "No hay existencias suficientes de FR-101 (quedan 12, 6 reservadas para otros pedidos)."
     assert disponible(conectar(cfg)) == (12, 6, 6) and auditados(cfg, "cierre_ganada") == []
     r = ganar(cliente, h, venta, True)
-    assert r.status_code == 201 and r.json()["valor_cop"] == 8 * 128000, r.text
+    assert r.status_code == 201 and r.json()["valor_cop"] == 8 * CON_2_PCT, r.text
     assert disponible(conectar(cfg)) == (4, 6, 0)
     evento, = auditados(cfg, "cierre_ganada")
     assert evento["usuario_id"] == id_de(cfg, "asesor1") and json.loads(evento["despues"]) == {
-        "estado": "ganada", "motivo": None, "valor_cop": 8 * 128000,
+        "estado": "ganada", "motivo": None, "valor_cop": 8 * CON_2_PCT,
         "apartadas_sin_confirmar": {"FR-101": 2}, "pedidos_afectados": [a, b]}  # 6 libres + 2 apartadas
     for sid in (a, b):  # siguen en la bandeja, sin cambios
         assert fila_bandeja(cliente, sid)["pedido"]["confirmado_en"] is None
@@ -1378,7 +1380,7 @@ def test_venta_de_mostrador_y_pedido_nuevo_a_la_vez(cliente, cfg, primero):
     venta, viejo = cotizar(cliente, 12)["id"], con_pedido(cliente, cfg, 4, "a@example.com")
     nuevo = cotizar(cliente, 8, correo="b@example.com")
     h = entrar(cliente, "asesor1")
-    acciones = {"venta": lambda: ganar(cliente, h, venta, True), "pedido": lambda: pedir(cliente, nuevo, total=8 * 128000)}
+    acciones = {"venta": lambda: ganar(cliente, h, venta, True), "pedido": lambda: pedir(cliente, nuevo, total=8 * CON_2_PCT)}
     orden = [primero, *(k for k in acciones if k != primero)]
     r = dict(zip(orden, en_orden(cfg, *(acciones[k] for k in orden))))
     assert r["venta"].status_code == 201 and disponible(conectar(cfg))[0] == 0  # nunca por debajo de 0
@@ -1413,7 +1415,7 @@ def test_confirmar_y_cerrar_deciden_con_la_solicitud_bloqueada(cliente, cfg, acc
 def test_tres_pedidos_falsos_no_impiden_vender_en_el_mostrador(cliente, cfg):
     """El ataque de la revisión de seguridad: una conexión aparta las 12 unidades con 3 pedidos."""
     falsos = [cotizar(cliente, 4, correo=f"falso{i}@example.com") for i in range(3)]
-    assert [pedir(cliente, c, total=512000).status_code for c in falsos] == [201] * 3
+    assert [pedir(cliente, c, total=506_800).status_code for c in falsos] == [201] * 3
     assert disponible(conectar(cfg)) == (12, 12, 0)
     h = entrar(cliente, "asesor1")
     r = cliente.post("/api/solicitudes/equipo", headers=h, json=solicitud(
@@ -1490,6 +1492,68 @@ def test_los_avisos_usan_una_sola_conexion_a_la_vez(cliente, cfg, monkeypatch):
         monkeypatch.setattr(make, "enviar", enviar)
         assert pedir(cliente, cot).status_code == 201
     assert vistas == [("aviso_asesor", 1), ("pedido", 1)]
+
+
+# ---------- Pedido web junto con los tramos de volumen y los registros de Make (fusión con marketing) ----------
+
+@pytest.mark.parametrize("extra, precio_extra, valor", [
+    ([{"sku": "MO-202", "cantidad": 1}], 420_000, 926_800),  # solo lo agregado ($420.000) no llega al primer tramo
+    ([{"sku": "MO-202", "cantidad": 2}], 415_800, 1_338_400),  # lo agregado ($840.000) sí: 1 %
+    ([{"sku": "FR-101", "cantidad": 1}, {"sku": "MO-202", "cantidad": 1}], 415_800, 1_049_300),  # lo agregado suma $548.000
+    ([{"sku": "FR-101", "cantidad": 1}], None, 633_500),  # hoy valdría $128.000 sola: conserva los $126.700
+], ids=["bajo el tramo", "en el tramo", "con una referencia ya pedida", "solo una unidad más"])
+def test_lo_agregado_al_cerrar_un_pedido_web_usa_su_propio_tramo(cliente, cfg, extra, precio_extra, valor):
+    """DESIGN-MKT-01 §4.2: el tramo usa solo lo agregado y lo ya cotizado conserva su precio, también la unidad de más."""
+    cot = cotizar(cliente, 4)
+    assert cot["precio_total"] == 506_800  # 4 × $126.700, con el 1 % de volumen
+    assert pedir(cliente, cot, total_esperado=506_800).status_code == 201
+    h = entrar(cliente, "asesor1")
+    assert confirmar(cliente, h, cot["id"]).status_code == 200
+    r = ganar(cliente, h, cot["id"], items_adicionales=extra)
+    assert r.status_code == 201 and r.json()["valor_cop"] == valor
+    conn = conectar(cfg)
+    precios = dict(tuple(f.values()) for f in conn.execute(
+        "SELECT sku, precio_unitario FROM solicitud_items WHERE solicitud_id = ?", (cot["id"],)).fetchall())
+    assert precios == {"FR-101": 126_700} | ({"MO-202": precio_extra} if precio_extra else {})
+    v = cliente.get("/api/pedido", headers=enlace(cot)).json()
+    assert v["total"] == valor == sum(i["cantidad"] * i["precio_unitario"] for i in v["items"])
+    assert conn.execute("SELECT valor_cop FROM cierres WHERE solicitud_id = ?", (cot["id"],)).fetchone()[0] == valor
+    assert fila_pedido(cfg, cot["id"])["total_cop"] == 506_800  # lo que aceptó el cliente no cambia
+    vendidas = dict(tuple(f.values()) for f in conn.execute(
+        "SELECT sku, -SUM(cantidad)::int FROM movimientos_stock WHERE tipo = 'salida_venta' AND cierre_id ="
+        " (SELECT cierre_id FROM cierres WHERE solicitud_id = ?) GROUP BY sku", (cot["id"],)).fetchall())
+    agregadas = {e["sku"]: e["cantidad"] for e in extra}
+    assert vendidas == agregadas | {"FR-101": 4 + agregadas.get("FR-101", 0)}
+
+
+def test_make_recibe_el_pedido_y_los_registros_no_llevan_datos_ni_enlaces(cliente, cfg, monkeypatch, caplog):
+    """Con el envío real de make.py y los registros propios de httpx: solo el tipo y el resultado."""
+    import httpx
+
+    recibidos = []
+
+    def responder(peticion):
+        recibidos.append(json.loads(peticion.content))
+        return httpx.Response(200)
+
+    with httpx.Client(transport=httpx.MockTransport(responder)) as falso:
+        monkeypatch.setattr(httpx, "post", falso.post)
+        monkeypatch.setattr(make, "enviar", ENVIAR)
+        caplog.set_level(logging.INFO)  # el nivel de la raíz en producción
+        cot = cotizar(cliente, 4)
+        assert pedir(cliente, cot, total_esperado=506_800).status_code == 201
+    assert [d["tipo"] for d in recibidos] == ["respuesta", "aviso_asesor", "pedido"]
+    respuesta, aviso, pedido = recibidos
+    assert respuesta["pedido_url"] == pedido["pedido_url"] == cot["pedido_url"]
+    assert respuesta["precio_total"] == pedido["total"] == 506_800 and aviso["motivo"] == "Pedido web por confirmar"
+    assert set(pedido) == {"tipo", "correo", "nombre", "solicitud_id", "codigo", "items", "pedido_url", "total", "entrega", "plazo"}
+    assert not [d for d in ("3001112233", "Calle 10", "Portería") if d in json.dumps(recibidos, ensure_ascii=False)]
+    de_make = [r.getMessage() for r in caplog.records if r.name == "carsystem.make"]
+    assert de_make == [f"Make respondió 200 para '{t}'" for t in ("respuesta", "aviso_asesor", "pedido")]
+    registros = caplog.text + str([r.__dict__ for r in caplog.records])
+    secretos = (cfg.make_webhook_url, "make.invalid", cot["pedido_url"], enlace(cot)["X-Cotizacion-Token"], "taller@example.com",
+                "Taller Prueba", "3001112233", "Calle 10", "Portería")
+    assert not [s for s in secretos if s in registros]
 
 
 # ---------- Borrado de los datos de entrega (TASK-PEDIDO-05, PD-04, SR-24) ----------
@@ -1649,6 +1713,31 @@ def test_dos_ciclos_a_la_vez_escriben_un_solo_evento(cliente, cfg):
         borrados = list(ex.map(correr, range(2)))
     assert sum(borrados) == 3
     assert sorted(e["registro_id"] for e in eventos_de_borrado(cfg)) == sorted(str(s) for s in sids)
+
+
+def test_otro_servidor_tiene_un_pedido_y_cada_uno_se_borra_y_registra_una_vez(cliente, cfg):
+    """Sin depender del azar: el otro servidor tiene una fila bloqueada, este hace las demás sin esperar y la siguiente pasada la completa."""
+    from app.reglas import pedidos
+
+    sids = [pedido_cerrado(cliente, cfg, correo=f"p{i}@example.com") for i in range(3)]
+    ocupado, libres = sids[1], [sids[0], sids[2]]
+    registrados = lambda: sorted(int(e["registro_id"]) for e in eventos_de_borrado(cfg))
+    otro, este = conectar(cfg), conectar(cfg)
+    otro.execute("BEGIN")
+    otro.execute("SELECT 1 FROM pedidos WHERE solicitud_id = ? FOR UPDATE", (ocupado,))
+    este.execute("SET lock_timeout = '3s'")  # si esperara la fila, falla aquí en vez de colgarse
+    try:
+        assert pedidos.borrar_datos_vencidos(este) == 2
+        assert registrados() == libres
+        assert [fila_pedido(cfg, s)["telefono"] for s in sids] == [None, "3001112233", None]
+        assert fila_pedido(cfg, ocupado)["datos_borrados_en"] is None
+    finally:
+        otro.execute("ROLLBACK")
+    fechas = {s: fila_pedido(cfg, s)["datos_borrados_en"] for s in libres}
+    assert pedidos.borrar_datos_vencidos(este) == 1  # solo el que faltaba
+    assert registrados() == sids and fila_pedido(cfg, ocupado)["telefono"] is None
+    assert pedidos.borrar_datos_vencidos(otro) == 0 and registrados() == sids
+    assert {s: fila_pedido(cfg, s)["datos_borrados_en"] for s in libres} == fechas
 
 
 def test_la_api_puede_borrar_y_registrar_sin_usuario(cliente, cfg):

@@ -24,10 +24,12 @@ const EQUIPO = [
 ]
 const GERENCIA = [
   { href: "/gerencia/", texto: "Resultados" },
+  { href: "/indicadores/", texto: "Indicadores" },
   { href: "/gerencia/precios/", texto: "Precios y reglas" },
   { href: "/gerencia/clientes/", texto: "Clientes" },
   { href: "/gerencia/rfm/", texto: "Cartera RFM" },
   { href: "/gerencia/campanas/", texto: "Campañas" },
+  { href: "/marketing/", texto: "Marketing" },
   { href: "/gerencia/conocimiento/", texto: "Preguntas de la IA" },
   { href: "/gerencia/usuarios/", texto: "Usuarios" },
   { href: "/gerencia/auditoria/", texto: "Auditoría" },
@@ -43,7 +45,7 @@ export function Encabezado() {
   const activo = (href: string) => (href === "/" || href === "/gerencia/" ? ruta === href : ruta.startsWith(href))
   // La interfaz solo organiza enlaces; el rol lo verifica la API en cada endpoint (SR-03).
   const enlaces = usuario ? EQUIPO : CLIENTE
-  const enGerencia = ruta.startsWith("/gerencia/")
+  const enGerencia = GERENCIA.some((g) => activo(g.href))
 
   async function salir() {
     await api("POST", "/api/auth/logout").catch(() => {})

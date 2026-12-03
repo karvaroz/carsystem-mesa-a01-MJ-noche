@@ -100,6 +100,8 @@ Si se descontara lo que apartan todos, A y B se bloquearían entre sí aunque al
 | Un conteo físico deja el saldo por debajo de lo reservado | Disponible = 0; la bandeja marca el faltante |
 | Ese conteo deja menos unidades que las de los pedidos **confirmados** | Ninguno de esos pedidos se puede cerrar como venta (BR-15: las unidades de cada uno están apartadas por los otros) hasta que el personal cancele alguno o registre una entrada |
 | Se cierra la venta de un pedido confirmado mientras otro sin confirmar aparta las mismas unidades | Se entrega sin aviso: sus unidades ya son suyas. Si al cerrar se agregan otras que están apartadas, sale el aviso de BR-19 solo por esas. Ejemplo: saldo 12, pedido propio confirmado de 5 y otro sin confirmar de 7; cerrar 5 no avisa y cerrar 6 avisa por 1. El otro pedido queda en la bandeja |
+| Se agregan productos al cerrar un pedido | Rige la regla de volumen de [DESIGN-MKT-01](DESIGN-MKT-01.md) §4.2: el tramo de lo agregado sale solo de lo agregado, y lo ya pedido conserva su precio, también si se suman unidades. El valor de la venta es la suma de todo y es el total que muestra el enlace; `total_cop` sigue siendo lo que aceptó el cliente |
+| Gerencia cambia un tramo, un precio o el margen con la cotización vigente | El total no cambia y el pedido se acepta con el que se mostró. Cambia solo si el cliente modifica el carrito por WhatsApp o si vence y WhatsApp la renueva: entonces la página responde que el total cambió |
 | Hay más de 100 solicitudes en una lista de la bandeja | La lista se corta en 100 filas. Los pedidos web van primero en `abiertas`, y en `pendientes` solo los que todavía apartan unidades, para que muchos pedidos falsos vencidos no tapen una solicitud urgente. La página lo avisará (tarea de pantallas) |
 | Alguien confirma un pedido mientras el mostrador lee el aviso de BR-19 | El cierre vuelve a revisar: esas unidades ya están protegidas y da 409 sin ofrecer la opción |
 | Make caído | El pedido queda guardado y visible en la bandeja. La página no afirma que salió un correo |
@@ -157,9 +159,14 @@ El borrado corre en el ciclo de seguimiento (`seguimiento.ciclo`, que el bucle r
 
 **Otros lugares con estos datos (revisado):** la auditoría solo guarda la forma de entrega (`pedido_web`), nada en `confirmar_pedido` ni en `borrar_datos_pedido`; Make y Gemini no los reciben; los registros no los llevan (`test_datos_personales_no_salen`); las respuestas de `/api/` no se guardan en caché (`no-store`); la bandeja solo los lee mientras la solicitud está abierta. **Los respaldos de la base hechos antes del borrado conservan el dato, por diseño**, hasta que ese respaldo se elimine según su propia retención.
 
+**Lo que este borrado no cubre:**
+- **Archivos de `scripts/respaldo.py`.** Cada respaldo queda en `respaldos/`, en el equipo de quien lo ejecuta, con teléfono, dirección y notas en texto legible. Nada los borra: conservan los datos hasta que una persona elimine el archivo. **Quién lo hace y en qué plazo lo decide el dueño** [PD-08]. Restaurar uno trae los datos de vuelta, y el ciclo los borra otra vez si ya pasaron los 30 días.
+- **Direcciones de otros límites.** `eventos_limite` también guarda la dirección de conexión con las claves de los demás límites por IP (por ejemplo `sol:`, `ped:` y la del inicio de sesión). Esas filas se borran solo cuando la misma dirección vuelve a usar ese límite; si no vuelve, se quedan. Corregirlo es otra tarea.
+- **Sin servidor no hay borrado.** Corre dentro de la aplicación: si no hay ningún servidor encendido, o si se vuelve a la versión anterior (que no conoce `pedidos`), no se borra nada. Al encender de nuevo esta versión, la primera pasada borra lo vencido.
+
 ### Despliegue y regreso
 
-1. Respaldo y migración v9 (la ejecuta el dueño). Antes debe estar aplicada la v8 (marketing, rama `feat/marketing-precios`, que se fusiona primero). La versión anterior de la aplicación funciona con v9.
+1. Respaldo y migración v9 (la ejecuta el dueño). `python -m app.db.cargar` aplica las que falten en orden: si la base sigue en v7, también la v8 (marketing), que **cambia precios** ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md)). La versión anterior de la aplicación funciona con v9.
 2. Rutas `respuesta` (botón) y `pedido` en Make.
 3. Aplicación con `VERSION = 9`.
 4. `terraform apply` con las páginas `/repuesto` y `/pedido` en `rutas.js`, **antes** de publicar la interfaz [H: comentario de `rutas.js`].
@@ -336,7 +343,7 @@ Ningún valor de «Propuesta» viene de las fuentes. El dueño aceptó las ocho 
 | PD-05 | Pedido mínimo | Ninguno |
 | PD-06 | Motivo al cancelar un pedido falso o sin respuesta | Usar los 5 actuales. Ninguno describe bien este caso y puede distorsionar el informe de pérdidas; agregar uno cambia una restricción de la base |
 | PD-07 | Descuento de taller sin verificar | Aceptarlo por ahora; el asesor lo revisa al llamar |
-| PD-08 | Texto de la autorización de datos | El de §8, revisado por quien responda por la Ley 1581 |
+| PD-08 | Texto de la autorización de datos | El de §8, revisado por quien responda por la Ley 1581. **Abierto:** quién borra los archivos de `respaldos/` y en qué plazo (§5) |
 
 ## 11. Solicitud de aprobación (GOV-AUTH-012, GOV-AUTH-008)
 

@@ -132,7 +132,13 @@ def test_las_respuestas_de_la_api_no_se_guardan_en_cache(cliente, monkeypatch):
     h = entrar(cliente, "asesor1")
     respuestas = [cliente.get("/api/bandeja"), cliente.get("/api/catalogo"), cliente.get("/api/catalogo/NO-EXISTE"),
                   cliente.get("/api/pedido"), cliente.post("/api/solicitudes", json={}), cliente.get("/api/no-existe"),
-                  cliente.post("/api/solicitudes/1/cierre", json={}, headers=h), cliente.get("/api/kpi/publico")]
+                  cliente.post("/api/solicitudes/1/cierre", json={}, headers=h), cliente.get("/api/kpi/publico"), cliente.get("/api/contacto"),
+                  cliente.get("/api/marketing")]  # 403: es de gerencia
+    h = entrar(cliente, "gerente1")
+    respuestas += [cliente.get(f"/api/{r}") for r in ("marketing", "resultados", "margen-minimo", "reglas-precio", "clientes")]
+    respuestas += [cliente.post("/api/clientes", headers=h, json={
+        "nombre": "Cliente Nuevo", "segmento": "Taller", "ciudad": "Bello", "dias_credito": 0, "acepta_ley_1581": True})]
+    assert [r.status_code for r in respuestas[-6:]] == [200] * 5 + [201]
     assert all(cache(r) == ["no-store"] for r in respuestas)
     assert "no-store" not in "".join(cache(cliente.get("/")))  # las páginas siguen como estaban
 

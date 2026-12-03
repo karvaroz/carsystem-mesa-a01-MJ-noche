@@ -14,13 +14,15 @@ from app.agente import codigos, correo_vendedor, horario, montos
 from app.api.catalogo import compatibilidades_que_aplican
 from app.db.conexion import ahora, auditar, filas, transaccion
 from app.reglas.pedidos import disponible_para, faltantes, tiene_pedido
-from app.reglas.precio import cotizar, descuento_para
+from app.reglas.precio import Linea, cotizar
 
 MAX_ITEMS = 10
 MAX_MENSAJE = 1000
 MAX_MENSAJES_DIA = 40
 TEXTO_SIN_CODIGO = ("¡Hola! Para atenderte por aquí, primero arma tu cotización en {catalogo} y toca «Seguir por WhatsApp». "
                     "Así te damos precios y existencias reales.")
+TEXTO_VENCIDA = "Tu cotización venció; este es el total actualizado.\n\n"
+TEXTO_EN_REVISION = "Un asesor está revisando tu cotización {codigo} y te responde pronto."
 
 
 class Rechazo(Exception):
@@ -49,11 +51,14 @@ def _conversacion(conn, sid: int, **campos) -> None:
                  f" ON CONFLICT (solicitud_id) DO UPDATE SET {sets}, actualizado_en = now()", (sid, *campos.values()))
 
 
-def _anotar_oficiales(conn, sid: int, dinero: list, pct: list) -> None:
-    s = conn.execute("SELECT montos_oficiales, pct_oficiales FROM conversaciones_whatsapp WHERE solicitud_id = ?", (sid,)).fetchone()
+def _anotar_oficiales(conn, sid: int, dinero: list, pct: list | None) -> None:
+    """El dinero se acumula. Los porcentajes se reemplazan (un tramo perdido deja de ser oficial); con None no se tocan."""
+    s = conn.execute("SELECT montos_oficiales FROM conversaciones_whatsapp WHERE solicitud_id = ?", (sid,)).fetchone()
     d = set(_json(s["montos_oficiales"] if s else None, [])) | {int(round(x)) for x in dinero if x is not None}
-    p = set(_json(s["pct_oficiales"] if s else None, [])) | {round(float(x), 2) for x in pct if x is not None}
-    _conversacion(conn, sid, montos_oficiales=json.dumps(sorted(d)), pct_oficiales=json.dumps(sorted(p)))
+    campos = {"montos_oficiales": json.dumps(sorted(d))}
+    if pct is not None:
+        campos["pct_oficiales"] = json.dumps(sorted({round(float(x), 2) for x in pct}))
+    _conversacion(conn, sid, **campos)
 
 
 def whatsapp_url(cfg, codigo: str | None) -> str | None:
@@ -126,36 +131,50 @@ def _solicitud(conn, codigo: str, bloquear: bool = False):
     return s
 
 
+def _vencida(s) -> bool:
+    return not s["vigencia_hasta"] or s["vigencia_hasta"] <= ahora()
+
+
+def _regla(l: Linea) -> str | None:
+    """Texto del descuento de una línea; None es precio de lista. Lo lee el cliente: no debe saber que existe un precio mínimo."""
+    if not l.descuento_pct:
+        return None
+    return "Descuento ajustado" if l.limitado_por_margen else f"Descuento {l.descuento_pct:g} %"
+
+
+def _regla_guardada(item) -> str | None:
+    """Texto cuando el cálculo de hoy ya no explica el precio guardado: no se sabe qué descuento tuvo ni si era el de lista."""
+    if item["regla"] == "Precio mínimo":  # texto de versiones anteriores
+        return "Descuento ajustado"
+    return item["regla"] or (None if item["precio_unitario"] is None else "Precio cotizado")
+
+
 def _recalcular(conn, cfg, s) -> None:
     """Precios con el motor de la web, regla aplicada, total y vigencia renovada."""
     items = filas(conn.execute("SELECT item_id, sku, cantidad FROM solicitud_items WHERE solicitud_id = ? ORDER BY item_id",
                                (s["id"],)).fetchall())
     lineas, total, vigencia = cotizar(conn, cfg, s["segmento"], items)
     for it, l in zip(items, lineas):
-        if l.limitado_por_margen:
-            regla = "Precio mínimo"
-        elif l.descuento_pct:
-            regla = f"Descuento {l.descuento_pct:g} %"
-        else:
-            regla = None
         conn.execute("UPDATE solicitud_items SET precio_unitario = ?, regla = ? WHERE item_id = ?",
-                     (l.precio_unitario, regla, it["item_id"]))
+                     (l.precio_unitario, _regla(l), it["item_id"]))
     conn.execute("UPDATE solicitudes SET valor_cotizado = ?, vigencia_hasta = ?, actualizado_en = ? WHERE solicitud_id = ?",
                  (total, vigencia, ahora(), s["id"]))
 
 
-def _promociones(conn, cfg, s, items) -> list[dict]:
-    """Ofertas vigentes que aplican al segmento y a referencias de la cotización, con el precio resultante."""
+def _promociones(conn, s, items, aplicadas: dict[str, Linea]) -> list[dict]:
+    """Ofertas vigentes que dieron el precio guardado de alguna referencia. `aplicadas`: líneas cuyo descuento es real, por SKU."""
     reglas = conn.execute(
         "SELECT sku, porcentaje, ((vigente_hasta AT TIME ZONE 'UTC') - interval '1 day')::date AS vigente_hasta"
         " FROM reglas_precio WHERE activo AND tipo = 'oferta' AND (segmento IS NULL OR segmento = ?)"
         " AND vigente_desde <= now() AND (vigente_hasta IS NULL OR vigente_hasta > now())", (s["segmento"],)).fetchall()
+    # El motor toma solo el mayor entre las ofertas de la referencia y su tramo: una menor no se aplicó.
+    mayor = {sku: max([l.volumen_pct] + [r["porcentaje"] for r in reglas if r["sku"] in (None, sku)]) for sku, l in aplicadas.items()}
     promos = []
     for r in reglas:
-        aplicables = [i for i in items if r["sku"] in (None, i["sku"])]
-        if not aplicables:
+        ejemplo = next((i for i in items if r["sku"] in (None, i["sku"]) and i["sku"] in mayor
+                        and r["porcentaje"] >= mayor[i["sku"]]), None)
+        if ejemplo is None:
             continue
-        ejemplo = aplicables[0]
         promos.append({
             "nombre": f"Oferta {r['porcentaje']:g} %" + (f" en {r['sku']}" if r["sku"] else ""),
             "pct": float(r["porcentaje"]),
@@ -166,6 +185,11 @@ def _promociones(conn, cfg, s, items) -> list[dict]:
     return promos
 
 
+def _montos(total, items: list[dict]) -> list:
+    """Dinero que la cotización muestra hoy."""
+    return [total] + [i[k] for i in items for k in ("precio_unitario", "subtotal", "precio_lista")]
+
+
 def ver_cotizacion(conn, cfg, codigo: str) -> dict:
     s = _solicitud(conn, codigo)
     items = filas(conn.execute(
@@ -174,11 +198,16 @@ def ver_cotizacion(conn, cfg, codigo: str) -> dict:
         " WHERE i.solicitud_id = ? ORDER BY i.item_id", (s["id"],)).fetchall())
     for i in items:  # lo que este cliente puede comprar: las unidades que aparta su propio pedido cuentan como suyas
         i["existencias"] = disponible_para(conn, i["sku"], s["id"])
-    promos = _promociones(conn, cfg, s, items)
-    pct = [descuento_para(conn, s["segmento"], i["sku"]) for i in items] + [p["pct"] for p in promos]
-    dinero = ([s["valor_cotizado"]] + [i["precio_unitario"] for i in items] + [i["subtotal"] for i in items]
-              + [i["precio_lista"] for i in items] + [m for p in promos for m in p["montos"]])
-    _anotar_oficiales(conn, s["id"], dinero, pct)
+    lineas, _, _ = cotizar(conn, cfg, s["segmento"], items)
+    aplicadas = {}  # un descuento es real si explica el precio guardado y no lo recortó el piso
+    for i, l in zip(items, lineas):
+        coincide = l.precio_unitario == i["precio_unitario"]
+        i["regla"] = _regla(l) if coincide else _regla_guardada(i)  # la web y la bandeja guardan el precio sin este texto
+        if coincide and not l.limitado_por_margen:
+            aplicadas[l.sku] = l
+    promos = _promociones(conn, s, items, aplicadas)
+    pct = [l.descuento_pct for l in aplicadas.values()] + [p["pct"] for p in promos]
+    _anotar_oficiales(conn, s["id"], _montos(s["valor_cotizado"], items), pct)  # los de las promociones son precios unitarios
     return {
         "codigo": codigo, "estado": s["estado"], "estado_conversacion": s["estado_conversacion"],
         "segmento": s["segmento"], "vehiculo": _vehiculo(s), "items": items, "total": s["valor_cotizado"],
@@ -203,10 +232,10 @@ def alternativas(conn, cfg, codigo: str, categoria: str | None, texto: str | Non
                 and (not categoria or c["categoria"].lower() == categoria.strip().lower())
                 and (not q or q in f"{c['producto']} {c['sku']} {c['categoria']}".lower())][:limite]
     if elegidos:
-        lineas, _, _ = cotizar(conn, cfg, s["segmento"], [{"sku": c["sku"], "cantidad": 1} for c in elegidos])
-        for c, l in zip(elegidos, lineas):
-            c["precio"] = l.precio_unitario
-        _anotar_oficiales(conn, s["id"], [c["precio"] for c in elegidos], [])
+        for c in elegidos:  # cada una por separado: juntas sumarían un tramo de volumen que nadie pidió
+            (linea,), _, _ = cotizar(conn, cfg, s["segmento"], [{"sku": c["sku"], "cantidad": 1}])
+            c["precio"] = linea.precio_unitario
+        _anotar_oficiales(conn, s["id"], [c["precio"] for c in elegidos], None)
     return {"alternativas": elegidos}
 
 
@@ -285,7 +314,8 @@ def preparar_compra(conn, cfg, codigo: str) -> dict:
         _exigir_sin_pedido_web(conn, s)
         faltan = _anular_si_faltan_unidades(conn, s)
         if not faltan:
-            _recalcular(conn, cfg, s)  # precio y vigencia al día antes de confirmar
+            if _vencida(s):  # si sigue vigente, conserva precios, total y vigencia
+                _recalcular(conn, cfg, s)
             _conversacion(conn, s["id"], estado="confirmando")
     if faltan:
         raise Rechazo(faltan)
@@ -303,6 +333,8 @@ def confirmar_compra(conn, cfg, codigo: str, resumen: str | None, objeciones: st
         _exigir_sin_pedido_web(conn, s)
         if s["estado_conversacion"] != "confirmando":
             return {"ok": False, "error": "Primero usa preparar_compra, muestra el resumen y pregunta si confirma."}
+        if _vencida(s):  # venció entre el resumen y el «sí»: no se vende al precio viejo
+            return {"ok": False, "error": "La cotización venció. Usa preparar_compra otra vez, muestra el total nuevo y pregunta si confirma."}
         faltan = _anular_si_faltan_unidades(conn, s)
         if not faltan:
             v = conn.execute("SELECT vendedor_id AS id, nombre FROM vendedores WHERE activo"
@@ -377,7 +409,7 @@ def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, t
             return _respuesta_fija(f"Tu cotización {s['codigo']} ya fue atendida por {s['vendedor'] or 'nuestro equipo'}. "
                                    f"Para una nueva compra, arma otra cotización en {catalogo}")
         if s["estado"] != "precio_enviado":
-            return _respuesta_fija(f"Un asesor está revisando tu cotización {s['codigo']} y te responde pronto.")
+            return _respuesta_fija(TEXTO_EN_REVISION.format(codigo=s["codigo"]))
         if len(texto) > MAX_MENSAJE:
             return _respuesta_fija("Tu mensaje es muy largo. ¿Me lo resumes en pocas líneas?")
         inicio_dia = datetime.now(horario.BOGOTA).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
@@ -409,7 +441,14 @@ def _lineas_oficiales(vista: dict) -> str:
     return "\n".join(lineas) + f"\nTotal: {correo_vendedor.pesos(vista['total'])}"
 
 
+def _sin_precios(vista: dict) -> bool:
+    """Todavía la revisa un asesor: no hay montos que mostrar."""
+    return vista["total"] is None or any(i["subtotal"] is None for i in vista["items"])
+
+
 def _resumen_oficial(vista: dict, pedido_web: bool) -> str:
+    if _sin_precios(vista):
+        return TEXTO_EN_REVISION.format(codigo=vista["codigo"])
     return ("Te confirmo los valores oficiales de tu cotización:\n" + _lineas_oficiales(vista)
             + ("\n¿Te ayudo con algo más?" if pedido_web else "\n¿Te ayudo con algo más o quieres comprarla?"))
 
@@ -434,11 +473,13 @@ def _ejecutar_intencion(conn, cfg, s, mensaje_id: str, intencion: str, acciones:
             c = confirmar_compra(conn, cfg, codigo, resumen, objeciones)
             if c["ok"]:
                 return False, f"¡Listo! *{c['vendedor']['nombre']}* te va a llamar {c['plazo'].rstrip('.')}."
-            return False, ("En este momento no pude asignarte un asesor. Tu cotización sigue guardada: escríbeme "
-                           "«quiero comprar» en un rato para confirmarla.")
+            if not _vencida(s):  # si venció, sigue abajo: resumen con el total nuevo y otra confirmación
+                return False, ("En este momento no pude asignarte un asesor. Tu cotización sigue guardada: escríbeme "
+                               "«quiero comprar» en un rato para confirmarla.")
         if intencion in ("quiere_comprar", "confirma_compra"):  # un «sí» sin resumen previo vuelve a mostrar el resumen
             vista = preparar_compra(conn, cfg, codigo)["resumen"]
-            return False, ("Este es el resumen de tu compra:\n" + _lineas_oficiales(vista)
+            aviso = TEXTO_VENCIDA if _vencida(s) else ""  # s: antes de preparar
+            return False, (aviso + "Este es el resumen de tu compra:\n" + _lineas_oficiales(vista)
                            + "\n\n¿Confirmas la compra? Responde sí o no.")
         if confirmando:  # el «sí» solo vale justo después del resumen
             _conversacion(conn, s["id"], estado="abierta")
@@ -447,7 +488,8 @@ def _ejecutar_intencion(conn, cfg, s, mensaje_id: str, intencion: str, acciones:
         if not acciones and s["estado"] == "precio_enviado":  # con acciones lo revisa modificar_carrito
             _exigir_sin_pedido_web(conn, s)
         if acciones == []:  # la IA pregunta qué quiere; si además afirma un cambio, el cliente ve que no se hizo
-            return True, "Tu cotización sigue así:\n" + _lineas_oficiales(ver_cotizacion(conn, cfg, codigo))
+            vista = ver_cotizacion(conn, cfg, codigo)
+            return True, _resumen_oficial(vista, False) if _sin_precios(vista) else "Tu cotización sigue así:\n" + _lineas_oficiales(vista)
         if acciones is None:
             return False, "No pude hacer ese cambio. ¿Me dices el producto y la cantidad que quieres?"
         r = modificar_carrito(conn, cfg, codigo, acciones)
@@ -456,7 +498,8 @@ def _ejecutar_intencion(conn, cfg, s, mensaje_id: str, intencion: str, acciones:
     rechazos = "No pude hacer esto:\n" + "\n".join(f"• {x}" for x in r["rechazos"]) if r["rechazos"] else ""
     if not r["cambios"]:
         return False, rechazos
-    return not rechazos, "\n\n".join(x for x in ("Así queda tu cotización:\n" + _lineas_oficiales(r["cotizacion"]), rechazos) if x)
+    aviso = TEXTO_VENCIDA if _vencida(s) else ""  # s: antes del cambio, que también actualiza el precio de las demás líneas
+    return not rechazos, "\n\n".join(x for x in (aviso + "Así queda tu cotización:\n" + _lineas_oficiales(r["cotizacion"]), rechazos) if x)
 
 
 def salida(conn, cfg, mensaje_id: str, codigo: str, respuesta: str, intencion: str | None = None,
@@ -477,7 +520,13 @@ def salida(conn, cfg, mensaje_id: str, codigo: str, respuesta: str, intencion: s
         vista = ver_cotizacion(conn, cfg, codigo)  # también refresca los montos oficiales
         s = _solicitud(conn, codigo)
         texto = (respuesta or "").strip()[:1500 if bloque else 3500] if con_ia else ""  # WhatsApp admite 4.096 caracteres
-        revisar = bool(montos.no_oficiales(texto, set(_json(s["montos_oficiales"], [])), set(_json(s["pct_oficiales"], []))))
+        dinero, pct = set(_json(s["montos_oficiales"], [])), set(_json(s["pct_oficiales"], []))
+        if _sin_precios(vista):
+            dinero, pct = set(), set()  # ni el de lista: el precio lo da el asesor
+        elif con_ia and intencion == "modificar" and acciones:
+            # El carrito cambió y la IA escribió antes de eso: un precio anterior quedaría junto al total nuevo.
+            dinero = set(_montos(vista["total"], vista["items"]))
+        revisar = bool(montos.no_oficiales(texto, dinero, pct))
         if revisar:
             texto = "" if bloque else _resumen_oficial(vista, tiene_pedido(conn, s["id"]))
         texto = "\n\n".join(x for x in (texto, bloque) if x) or "¿Te ayudo con algo más de tu cotización?"

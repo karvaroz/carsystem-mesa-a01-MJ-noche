@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runbook paso 9: crea los roles en RDS y deja la base en v3 + v4 + v5, por un túnel de Session Manager.
+# Runbook paso 9: crea los roles en RDS y deja la base en v3 con todas las migraciones (db/migraciones), por un túnel de Session Manager.
 # Requisitos: plugin de Session Manager, el entorno de Python del proyecto (psycopg), secretos ya cargados
 # (cargar-secretos.sh), un servidor encendido con HealthCheck/ReplaceUnhealthy suspendidos.
 # Uso (desde la raíz del repositorio):  bash infra/prod/migrar-base.sh [ruta/al/python]
@@ -104,4 +104,4 @@ unset CODIF
 ESTADO=0
 DATABASE_URL_ADMIN="$URL" DATABASE_URL="$URL" "$PY" -m app.db.cargar || ESTADO=$?
 unset URL
-[ $ESTADO -eq 0 ] && echo "Base lista (v5)." || { echo "cargar terminó con código $ESTADO (revise los conteos arriba)."; exit $ESTADO; }
+[ $ESTADO -eq 0 ] && echo "Base lista: v3 con todas las migraciones." || { echo "cargar terminó con código $ESTADO (revise los conteos arriba). Si la base está en uso y solo sale ERR en clientes, es normal: las migraciones ya se aplicaron. Compruébelo con el SQL de docs/despliegue.md."; exit $ESTADO; }

@@ -112,7 +112,7 @@ def cargar_config() -> Config:
         gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),
         make_webhook_url=os.environ.get("MAKE_WEBHOOK_URL", "").strip(),
         vigencia_dias=_int("VIGENCIA_DIAS", 7),
-        margen_minimo_pct=_int("MARGEN_MINIMO_PCT", 20),
+        margen_minimo_pct=_int("MARGEN_MINIMO_PCT", 37),
         roas_umbral=_float_o_none("ROAS_UMBRAL"),
         seguimiento_minutos=_int("SEGUIMIENTO_MINUTOS", 2),
         sesion_horas=_int("SESION_HORAS", 8),

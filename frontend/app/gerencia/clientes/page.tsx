@@ -12,6 +12,7 @@ import { useManejarError, useRecurso } from "@/components/recurso"
 import { useSesion } from "@/components/sesion"
 import { TablaDatos } from "@/components/tabla-datos"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -21,26 +22,31 @@ import { cn } from "@/lib/utils"
 
 const migas = [{ texto: "Gerencia", href: "/gerencia/" }, { texto: "Clientes" }]
 
-function Formulario({ c, cerrar, guardado }: { c: Cliente; cerrar: () => void; guardado: () => void }) {
+/** Sin `c` crea un cliente; con `c` lo corrige. */
+function Formulario({ c, cerrar, guardado }: { c?: Cliente; cerrar: () => void; guardado: (id: string) => void }) {
   const avisos = useAvisos()
   const manejar = useManejarError()
   const { confirmar, dialogo } = useConfirmar()
-  const [f, setF] = useState({ nombre: c.nombre, segmento: c.segmento, ciudad: c.ciudad ?? "", dias: String(c.dias_credito) })
+  const [f, setF] = useState({ nombre: c?.nombre ?? "", segmento: c?.segmento ?? "Particular", ciudad: c?.ciudad ?? "", dias: String(c?.dias_credito ?? 0), correo: "" })
+  const [ley, setLey] = useState(false)
   const [error, setError] = useState("")
   const [ocupado, setOcupado] = useState(false)
 
   async function guardar() {
     setOcupado(true)
     try {
-      await api("PUT", `/api/clientes/${c.id}`, { nombre: f.nombre, segmento: f.segmento, ciudad: f.ciudad || null, dias_credito: Number(f.dias) })
-      avisos.exito(`${c.id}: cliente actualizado.`)
-      guardado()
+      const cuerpo = { nombre: f.nombre, segmento: f.segmento, ciudad: f.ciudad || null, dias_credito: Number(f.dias) }
+      const { id } = c ? await api<{ id: string }>("PUT", `/api/clientes/${c.id}`, cuerpo)
+        : await api<{ id: string }>("POST", "/api/clientes", { ...cuerpo, correo: f.correo.trim() || null, acepta_ley_1581: ley })
+      avisos.exito(`${id}: cliente ${c ? "actualizado" : "creado"}.`)
+      guardado(id)
     } catch (e) { setError(manejar(e)) } finally { setOcupado(false) }
   }
   function enviar(e: React.FormEvent) {
     e.preventDefault()
     setError("")
-    if (f.segmento === c.segmento) { guardar(); return }
+    if (!c && !ley) { setError("Pregunte al cliente si autoriza el tratamiento de sus datos: sin eso no se puede registrar."); return }
+    if (!c || f.segmento === c.segmento) { guardar(); return }
     confirmar({
       titulo: `¿Cambiar el tipo a ${f.segmento}?`,
       descripcion: "Las próximas cotizaciones usarán el descuento de ese tipo. Los indicadores por tipo de cliente también cuentan sus compras anteriores en el tipo nuevo.",
@@ -50,7 +56,8 @@ function Formulario({ c, cerrar, guardado }: { c: Cliente; cerrar: () => void; g
   return (
     <Dialog open onOpenChange={(o) => { if (!o && !ocupado) cerrar() }}>
       <DialogContent>
-        <DialogHeader><DialogTitle>Editar {c.id}</DialogTitle><DialogDescription>El cambio queda en la auditoría con su usuario y la hora.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>{c ? `Editar ${c.id}` : "Nuevo cliente"}</DialogTitle>
+          <DialogDescription>{c ? "El cambio queda en la auditoría con su usuario y la hora." : "Búsquelo antes en la lista para no repetirlo. El código lo asigna el sistema."}</DialogDescription></DialogHeader>
         <form onSubmit={enviar} className="grid gap-4 sm:grid-cols-2">
           <div className="grid gap-1.5 sm:col-span-2"><Label htmlFor="nombre">Nombre o razón social</Label>
             <Input id="nombre" required minLength={2} maxLength={80} value={f.nombre} onChange={(e) => setF({ ...f, nombre: e.target.value })} /></div>
@@ -62,9 +69,15 @@ function Formulario({ c, cerrar, guardado }: { c: Cliente; cerrar: () => void; g
             <Input id="ciudad" maxLength={60} value={f.ciudad} onChange={(e) => setF({ ...f, ciudad: e.target.value })} /></div>
           <div className="grid gap-1.5 sm:col-span-2"><Label htmlFor="dias">Días de crédito (0 = paga de contado)</Label>
             <Input id="dias" type="number" required min={0} max={120} value={f.dias} onChange={(e) => setF({ ...f, dias: e.target.value })} /></div>
+          {!c && <>
+            <div className="grid gap-1.5 sm:col-span-2"><Label htmlFor="correo">Correo (opcional)</Label>
+              <Input id="correo" type="email" maxLength={120} autoComplete="off" value={f.correo} onChange={(e) => setF({ ...f, correo: e.target.value })} /></div>
+            <div className="flex items-start gap-2 sm:col-span-2"><Checkbox id="ley" checked={ley} onCheckedChange={(v) => setLey(v === true)} />
+              <Label htmlFor="ley" className="leading-snug font-normal">El cliente autorizó el tratamiento de sus datos (Ley 1581 de 2012).</Label></div>
+          </>}
           {error && <p role="alert" className="text-sm text-destructive sm:col-span-2">{error}</p>}
           <div className="flex justify-end gap-2 sm:col-span-2"><Button type="button" variant="ghost" onClick={cerrar} disabled={ocupado}>Cancelar</Button>
-            <Button type="submit" variant="acento" disabled={ocupado}>{ocupado ? "Guardando…" : "Guardar"}</Button></div>
+            <Button type="submit" variant="acento" disabled={ocupado}>{ocupado ? "Guardando…" : c ? "Guardar" : "Crear cliente"}</Button></div>
         </form>
         {dialogo}
       </DialogContent>
@@ -77,12 +90,13 @@ export default function Clientes() {
   const [texto, setTexto] = useState("")
   const [buscado, setBuscado] = useState("")
   const r = useRecurso(useCallback(() => api<Cliente[]>("GET", "/api/clientes?q=" + encodeURIComponent(buscado)), [buscado]))
-  const [editando, setEditando] = useState<Cliente | null>(null)
+  const [editando, setEditando] = useState<Cliente | "nuevo" | null>(null)
   const lista = ("datos" in r && r.datos) || null
   // El asesor puede buscar clientes (para registrar pedidos), pero esta pantalla es para corregirlos.
   if (r.estado === "sin_permiso" || usuario?.rol === "asesor") return <Pagina titulo="Clientes" migas={migas}><SinPermiso /></Pagina>
   return (
-    <Pagina titulo="Clientes" migas={migas} descripcion="Corrija el tipo, la ciudad y la forma de pago. Los clientes nuevos se crean al registrar su primera cotización.">
+    <Pagina titulo="Clientes" migas={migas} descripcion="Cree clientes o corrija su tipo, ciudad y forma de pago. También se crean solos con su primera cotización."
+      acciones={<Button variant="acento" onClick={() => setEditando("nuevo")}>Nuevo cliente</Button>}>
       <form onSubmit={(e) => { e.preventDefault(); setBuscado(texto.trim()) }}>
         <BarraHerramientas resultado={lista ? (lista.length === 100 ? "Primeros 100: afine la búsqueda" : `${lista.length} ${lista.length === 1 ? "cliente" : "clientes"}`) : undefined}>
           <input type="search" maxLength={80} value={texto} onChange={(e) => setTexto(e.target.value)} aria-label="Buscar cliente"
@@ -103,7 +117,11 @@ export default function Clientes() {
           { titulo: "Acción", sinEtiquetaMovil: true, anchoMovil: true, celda: (c) => <Button size="sm" variant="outline" onClick={() => setEditando(c)} aria-label={`Editar a ${c.nombre}`}>Editar</Button> },
         ]} />
       )}
-      {editando && <Formulario c={editando} cerrar={() => setEditando(null)} guardado={() => { setEditando(null); r.recargar() }} />}
+      {editando && <Formulario c={editando === "nuevo" ? undefined : editando} cerrar={() => setEditando(null)} guardado={(id) => {
+        setEditando(null)
+        // El nuevo se busca por su código: la lista se corta en 100 y podría no aparecer.
+        if (editando === "nuevo") { setTexto(id); setBuscado(id) } else r.recargar()
+      }} />}
     </Pagina>
   )
 }

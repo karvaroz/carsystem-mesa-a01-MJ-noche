@@ -1,6 +1,6 @@
 # Carsystem 360 · MVP (Bootcamp 2, nivel alto)
 
-Catálogo de repuestos con cotización automática, bandeja del asesor con borrador de IA, cierre que descuenta existencias, tablero de indicadores y ocho controles de seguridad. Objetivo: **reducir el tiempo de respuesta en la venta** (mediana actual 4 h).
+Catálogo de repuestos con cotización automática, descuento por volumen (1, 2 y 3 % desde $500.000, $1.000.000 y $2.000.000) y margen mínimo del 27 % del precio, bandeja del asesor con borrador de IA, cierre que descuenta existencias, tablero de indicadores, página *Marketing* para gerencia (campañas, segmentos de clientes, margen y punto de reorden) y ocho controles de seguridad. Objetivo: **reducir el tiempo de respuesta en la venta** (mediana actual 4 h).
 
 ## Arranque (un solo comando)
 | Sistema | Comando |
@@ -130,7 +130,8 @@ El costo estimado es de unos 80 USD al mes a precio de lista (diciembre de 2026)
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | Borrador y urgencia en la bandeja (sin clave, la bandeja funciona sin IA) |
 | `MAKE_WEBHOOK_URL` | Un escenario de Make con router por el campo `tipo` envía todos los correos (cotizaciones, avisos al personal, invitaciones, restablecer contraseña). Ver [docs/make-correos.md](docs/make-correos.md) |
 | `APP_URL` | URL pública para los enlaces de los correos (por defecto `http://127.0.0.1:8000`) |
-| `VIGENCIA_DIAS` (7), `MARGEN_MINIMO_PCT` (20), `ROAS_UMBRAL`, `SEGUIMIENTO_MINUTOS` (2) | Reglas de negocio |
+| `VIGENCIA_DIAS` (7), `ROAS_UMBRAL`, `SEGUIMIENTO_MINUTOS` (2) | Reglas de negocio. Sin `ROAS_UMBRAL`, el umbral es 1 ÷ margen mínimo (3,70) |
+| `MARGEN_MINIMO_PCT` (37) | Margen sobre el costo (37 % sobre el costo es 27,0 % del precio). **Solo es un respaldo:** manda la regla `margen_minimo` de la base (36,99 desde la migración v8), que gerencia no edita en la interfaz. Este valor se usa solo si no hay ninguna regla activa: `python -m app.db.cargar` crea entonces una con él |
 | `KPI_TOKEN` | Si se define, `/api/kpi` exige `?token=` |
 
 ## Estructura
@@ -164,6 +165,7 @@ python -m scripts.respaldo --probar     # respaldo + prueba de restauración (SE
 ## Estado
 - [x] Cotización automática, bandeja, tablero y agente de WhatsApp
 - [x] Infraestructura en AWS con Terraform y primer despliegue
+- [ ] Descuento por volumen, margen del 27 % y página *Marketing*: código listo ([ADR-010](docs/architecture/decisions/ADR-010-volumen-y-margen.md), [diseño](docs/design/DESIGN-MKT-01.md)). Antes de publicar falta: autorización de la dueña para fusionar y desplegar; respaldo, migración v8, `terraform apply` (ruta `/marketing`) y *Desplegar*, en ese orden ([guía](docs/despliegue.md#publicar-el-descuento-por-volumen-y-la-página-marketing)); leer la versión de la base de producción (hoy desconocida); y confirmar con el equipo si el costo promedio incluye IVA, porque de eso depende el 27 %. Sin verificar: el `ROAS_UMBRAL` de producción. Siguen sin aprobar la oferta de inauguración y Carsystem Puntos
 - [ ] Fotos de productos y solicitudes, con subida directa a S3 (fase 2): código listo ([ADR-008](docs/architecture/decisions/ADR-008-fotos-s3.md)); faltan las migraciones v6 y v7, `terraform apply` y el despliegue
 - [ ] Retiro del entorno de AWS después de la evaluación
 

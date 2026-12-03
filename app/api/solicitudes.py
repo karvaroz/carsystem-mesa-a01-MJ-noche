@@ -32,6 +32,20 @@ class Estricto(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+def validar_correo(v: str | None) -> str | None:
+    if v is None:
+        return None
+    if not CORREO.match(v):
+        raise ValueError("Correo inválido.")
+    return v.lower()
+
+
+def exigir_ley_1581(v: bool) -> bool:
+    if v is not True:
+        raise ValueError("Debe aceptar el tratamiento de datos (Ley 1581 de 2012).")
+    return v
+
+
 class Item(Estricto):
     sku: str = Field(pattern=SKU)
     cantidad: int = Field(ge=1, le=50)
@@ -77,18 +91,12 @@ class SolicitudIn(Estricto):
     @field_validator("correo")
     @classmethod
     def _correo(cls, v: str | None) -> str | None:
-        if v is None:
-            return None
-        if not CORREO.match(v):
-            raise ValueError("Correo inválido.")
-        return v.lower()
+        return validar_correo(v)
 
     @field_validator("acepta_ley_1581")
     @classmethod
     def _ley(cls, v: bool) -> bool:
-        if v is not True:
-            raise ValueError("Debe aceptar el tratamiento de datos (Ley 1581 de 2012).")
-        return v
+        return exigir_ley_1581(v)
 
 
 class SolicitudEquipoIn(SolicitudIn):
@@ -111,13 +119,9 @@ def _bloquear_altas(conn) -> None:
     conn.execute("SELECT pg_advisory_xact_lock(hashtext('carsystem:clientes'))")
 
 
-def _cliente(conn, datos: SolicitudIn) -> str:
-    t = ahora()
+def insertar_cliente(conn, nombre: str, segmento: str, correo: str | None, ciudad: str | None = None, dias_credito: int = 0) -> str:
+    """Única alta de clientes: asigna el código. Quien la llama ya comprobó el correo y la autorización de datos."""
     _bloquear_altas(conn)
-    c = conn.execute("SELECT cliente_id FROM clientes WHERE correo = ?", (datos.correo,)).fetchone()
-    if c:
-        conn.execute("UPDATE clientes SET autoriza_datos = true, autoriza_datos_en = ? WHERE cliente_id = ?", (t, c["cliente_id"]))
-        return c["cliente_id"]
     # Clientes nuevos desde C101; v3 admite C000–C999 (^C[0-9]{3}$).
     ultimo = conn.execute("SELECT MAX(substr(cliente_id, 2)::int) FROM clientes WHERE cliente_id ~ '^C[0-9]{3}$'"
                           " AND substr(cliente_id, 2)::int > 100").fetchone()[0]
@@ -126,12 +130,22 @@ def _cliente(conn, datos: SolicitudIn) -> str:
         raise HTTPException(503, "No hay más códigos de cliente disponibles; avise a un asesor.")
     nuevo = f"C{siguiente:03d}"
     conn.execute(
-        "INSERT INTO clientes (cliente_id, nombre, segmento, condicion_pago, correo, autoriza_datos, autoriza_datos_en)"
-        " VALUES (?, ?, ?, 'Contado', ?, true, ?)", (nuevo, datos.nombre, datos.tipo_cliente, datos.correo, t))
+        "INSERT INTO clientes (cliente_id, nombre, segmento, ciudad, dias_credito, condicion_pago, correo, autoriza_datos, autoriza_datos_en)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, true, ?)",
+        (nuevo, nombre, segmento, ciudad, dias_credito, "Crédito" if dias_credito else "Contado", correo, ahora()))
     return nuevo
 
 
-def _correo_de_otro(conn, correo: str | None) -> None:
+def _cliente(conn, datos: SolicitudIn) -> str:
+    _bloquear_altas(conn)
+    c = conn.execute("SELECT cliente_id FROM clientes WHERE correo = ?", (datos.correo,)).fetchone()
+    if c:
+        conn.execute("UPDATE clientes SET autoriza_datos = true, autoriza_datos_en = ? WHERE cliente_id = ?", (ahora(), c["cliente_id"]))
+        return c["cliente_id"]
+    return insertar_cliente(conn, datos.nombre, datos.tipo_cliente, datos.correo)
+
+
+def correo_de_otro(conn, correo: str | None) -> None:
     """El personal no registra a una persona con el correo de otra: el pedido quedaría a nombre equivocado."""
     if not correo:
         return
@@ -146,7 +160,7 @@ def _cliente_conocido(conn, datos: SolicitudEquipoIn, usuario_id: int) -> str:
     if c is None:
         raise HTTPException(422, "Ese cliente no existe. Búsquelo de nuevo.")
     nuevo = datos.correo if not c["correo"] else None  # un correo ya registrado no se reemplaza desde aquí
-    _correo_de_otro(conn, nuevo)
+    correo_de_otro(conn, nuevo)
     if nuevo:  # queda quién lo agregó, no la dirección (Ley 1581)
         auditar(conn, usuario_id, "agregar_correo_cliente", "clientes", datos.cliente_id)
     conn.execute("UPDATE clientes SET autoriza_datos = true, autoriza_datos_en = ?, correo = COALESCE(correo, ?) WHERE cliente_id = ?",
@@ -222,7 +236,7 @@ def _crear(conn, cfg, datos: SolicitudIn, idempotency_key: str | None, usuario_i
             cliente_id = _cliente_conocido(conn, datos, usuario_id)
         else:
             if usuario_id:
-                _correo_de_otro(conn, datos.correo)
+                correo_de_otro(conn, datos.correo)
             cliente_id = _cliente(conn, datos)
         c = conn.execute("SELECT segmento, correo FROM clientes WHERE cliente_id = ?", (cliente_id,)).fetchone()
         # El personal cotiza con el tipo registrado del cliente; en la web, con el que la persona declara.

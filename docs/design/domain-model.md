@@ -26,14 +26,14 @@ La coordinación comercial autoriza hoy los descuentos a talleres [H: 03-operaci
 | Compatibilidad | SKU ↔ (marca, línea, año desde/hasta, motor, nota), normalizada a mano desde el texto libre | gerencia | Derivada de `productos.compatibilidad` [S: normalización manual] |
 | Existencia | Saldo por SKU: mínimo, tiempo de reposición, costo promedio | sistema (por movimientos) | `inventario.csv`, saldo inicial = `stock_fisico` [H + K-5] |
 | MovimientoStock | Entrada, salida por venta o ajuste; el saldo se calcula, no se edita | sistema / gerencia (ajuste) | Propuesta §4.5 [H] |
-| Cliente | Ficha: segmento, condición de pago, autorización de datos | sistema (al crear la solicitud) | `clientes.csv` [H] |
+| Cliente | Ficha: segmento, condición de pago, autorización de datos | sistema (al crear la solicitud), gerencia | `clientes.csv` [H] |
 | Solicitud | Pedido de precio de un cliente por un canal, con su reloj | cliente (crea) · asesor (avanza) | Nueva |
 | SolicitudItem | Cada referencia pedida o añadida (venta cruzada) | cliente / asesor | Nueva (RD-16) |
 | Pedido | La decisión de compra del cliente en la web sobre una cotización con precio: entrega, contacto, total aceptado y hasta cuándo se apartan las unidades ([pedido-web.md](pedido-web.md)) | cliente (crea, con su enlace) | v9 |
 | Cierre | Resultado final: ganada (con venta) o perdida (con motivo) | asesor | Nueva |
 | Recordatorio | Mensaje de seguimiento, con versión A/B y resultado | sistema | Nueva (T-19) |
 | Campaña | Código de campaña, inversión y métricas | gerencia | `campanas.csv` [H] |
-| ReglaPrecio | Regla por segmento, oferta con vigencia, margen mínimo | gerencia | Las entrega E-Commerce (B-03) [DD-01…DD-04] |
+| ReglaPrecio | Regla por segmento, oferta con vigencia, descuento por volumen (v8) o margen mínimo | gerencia | Las entrega E-Commerce (B-03) [DD-01…DD-04] |
 | EntradaConocimiento | Pregunta y respuesta aprobada para Gemini | gerencia | Las entrega Contenidos (B-02) |
 | Usuario | Personal con rol y hash de contraseña | gerencia | Nueva |
 | Auditoría | Quién cambió qué y cuándo | sistema (solo inserta) | Nueva (SEC-06) |
@@ -70,7 +70,7 @@ stateDiagram-v2
 
 | ID | Regla | Fuente |
 |---|---|---|
-| BR-01 | El precio lo calcula solo la API: lista (`precio_cop`, IVA incluido) → regla de segmento → oferta vigente; nunca por debajo de `costo_promedio_cop × (1 + margen mínimo)` | R1-07, NEG-11/12/14 · valores [DD-01…DD-04] |
+| BR-01 | El precio lo calcula solo la API. Descuento de la línea = regla del segmento + el mayor entre la oferta vigente y el tramo de volumen del pedido. Precio unitario = `max(lista × (1 − descuento), piso)`, a la centena, con `piso = costo_promedio_cop × (1 + margen mínimo)` hacia arriba a la centena. El margen mínimo es 27 % del precio con IVA, es decir 36,99 % sobre el costo. El tramo se elige con la suma de *lista × cantidad* de las referencias elegibles (las que admiten al menos 1 % de descuento hasta su piso), una vez por cotización: 1 % desde $500.000, 2 % desde $1.000.000 y 3 % desde $2.000.000, editables por gerencia ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [DESIGN-MKT-01](DESIGN-MKT-01.md) §4) | R1-07, NEG-11/12/14 · valores [DD-01…DD-04]; tramos y margen: APR-MKT-01 |
 | BR-02 | La cotización vence después de N días | R1-07 · N [DD-02] |
 | BR-03 | Respuesta automática solo si **todas** las referencias tienen existencias ≥ cantidad y compatibilidad clara | R1-07, R1-08 |
 | BR-04 | Motivos de pérdida: Precio, Compró a competidor, Respuesta tardía, Sin seguimiento, Sin disponibilidad | RD-06 [H: cotizaciones.csv] |

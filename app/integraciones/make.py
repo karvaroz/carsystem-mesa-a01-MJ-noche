@@ -22,8 +22,7 @@ def enviar(cfg, tipo: str, datos: dict) -> bool:
     try:
         r = httpx.post(cfg.make_webhook_url, json={"tipo": tipo, **datos}, timeout=5.0)
         ok = 200 <= r.status_code < 300
-        if not ok:
-            log.warning("Make respondió %s para '%s'", r.status_code, tipo)
+        log.log(logging.INFO if ok else logging.WARNING, "Make respondió %s para '%s'", r.status_code, tipo)
         return ok
     except httpx.HTTPError as e:
         log.warning("Make no disponible para '%s': %s", tipo, type(e).__name__)
