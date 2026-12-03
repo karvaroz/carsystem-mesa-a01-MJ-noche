@@ -276,3 +276,25 @@ Events: `editar_area`, `crear_herramienta`, `editar_herramienta` with before and
 - `v_empleados` still computes seniority with the year 2026. Nothing uses it, and this page computes its own.
 - Deactivating someone does not reassign their open PQR or their stages. They show «Inactivo».
 - The audit says which section of a person changed, not the values, on purpose: it cannot be erased.
+- In *Proceso*, reopening a stage right after saving it, before the list reloads, would send the old `version` and get the «Otra persona cambió estos datos» message. Nothing is lost. Not reproduced locally; it needs a slow connection.
+- PQR writes do not take the global lock: someone deactivated at the same instant could still receive a new PQR, which would show «Inactivo».
+
+## Evidence (local, 2026-12-03)
+
+Environment: PostgreSQL 17 in a disposable container, Python packages from `requirements.txt`, Node 24. Nothing was checked in production.
+
+| Check | Result |
+|---|---|
+| Backend, full suite | 709 passed (24 new; 685 before) |
+| New tests before the code | Failed for the expected reason: 3 of the migration (no `activo` column, so the missing permissions were not seen failing separately), 19 of the API (no routes), 2 of PQR (no `responsable_activo`) |
+| `eslint`, `tsc`, `verificar-out`; `node --test`; `rutas.test.mjs` | Pass; 93 passed (13 new); 8 passed |
+| Upgrade from the release in production (`eb7ec82`, version 8) | `python -m app.db.cargar` reaches version 12, also when repeated. The 9 people keep every value and start active; the 8 holidays stay |
+
+**Browser** (Chromium, on that upgraded database, 1366 and 375 px): 108 checks pass, counting both sizes. They cover everything in Task 7, Step 2, plus the focus after moving and removing rows, and the pages moved from `/gerencia/listas/`. A first run reported failures that were mistakes in the script; after fixing it, everything was repeated on a clean database. A second script checked the person dialog with the keyboard only, PQR with an inactive responsible, codes with NUL and huge numbers (4xx, no 500), and `<script>` shown as text. Not checked: a screen reader, a real phone.
+
+**Different from the plan:**
+- The API returns booleans as 1 and 0, like the rest of the API. The pages accept both.
+- `POST /api/empleados` requires every field, even when null or empty.
+- In `editar_empleado`, «datos» does not include the name, area or state, which have their own keys.
+- A future start year answers «El año no puede ser futuro.» The plan had no text for it.
+- A tool or access already saved is changed by removing it and adding another.
