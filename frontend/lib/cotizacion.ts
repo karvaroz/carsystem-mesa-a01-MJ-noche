@@ -10,6 +10,10 @@ export const MAX_UNIDADES = 50 // por referencia
 /** Unidades válidas de una referencia: entero de 1 a 50. Lo que no es un número finito cuenta como 1. */
 export const limitar = (n: number) => (Number.isFinite(n) ? Math.max(1, Math.min(MAX_UNIDADES, Math.trunc(n))) : 1)
 
+/** Si la cantidad pedida pasó del máximo: lo que el cliente tecleó (null si no tecleó) o lo que sumaría a lo que ya hay en la cesta. */
+export const pasaDelTope = (tecleada: number | null, antes: number, n: number) =>
+  (tecleada != null && Number.isFinite(tecleada) && tecleada > MAX_UNIDADES) || antes + n > MAX_UNIDADES
+
 const CLAVE = "carsystem_cotizacion"
 const VACIA: ItemCesta[] = []
 let memoria: ItemCesta[] = VACIA

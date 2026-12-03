@@ -30,3 +30,17 @@ test("limitar redondea hacia abajo y trata lo que no es número como 1", () => {
   agregar(p("FR-101"), NaN); agregar(p("FR-102"), 2.9)
   assert.deepEqual(cesta().map((i) => i.cantidad), [1, 2])
 })
+
+const { pasaDelTope } = await import("../lib/cotizacion.ts")
+test("avisa del tope si se tecleó más de 50, aunque el campo ya se haya corregido", () => {
+  assert.equal(pasaDelTope(80, 0, 50), true)
+  assert.equal(pasaDelTope(51, 0, 50), true)
+  assert.equal(pasaDelTope(9, 48, 9), true)
+})
+test("no avisa del tope con exactamente 50 ni con valores válidos", () => {
+  assert.equal(pasaDelTope(50, 0, 50), false)
+  assert.equal(pasaDelTope(9, 41, 9), false)
+  assert.equal(pasaDelTope(null, 0, 3), false)
+  assert.equal(pasaDelTope(NaN, 0, 1), false)
+  assert.equal(pasaDelTope(Infinity, 0, 1), false)
+})

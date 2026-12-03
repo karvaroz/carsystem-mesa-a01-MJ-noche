@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react"
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { DriveStep } from "driver.js"
 
 import { useAvisos } from "@/components/avisos"
@@ -11,9 +11,9 @@ import { Portada } from "@/components/fotos"
 import { useGuia } from "@/components/guia"
 import { api, ApiError, pesos, type Producto } from "@/lib/api"
 import { agregar, recordarCampana } from "@/lib/cotizacion"
+import { busquedaConVehiculo, listaAnios, vehiculoValido, type Vehiculo, type Vehiculos } from "@/lib/vehiculo"
 import { cn } from "@/lib/utils"
 
-type Vehiculos = { marca: string; lineas: { linea: string; anio_desde: number | null; anio_hasta: number | null }[] }[]
 type Orden = "recomendados" | "menor" | "mayor" | "nombre"
 
 const PASOS: DriveStep[] = [
@@ -53,7 +53,10 @@ function CatalogoContenido() {
   const router = useRouter()
   const avisos = useAvisos()
   const mostrar = avisos.info
-  const campana = useSearchParams().get("c")
+  const params = useSearchParams()
+  const campana = params.get("c")
+  // La búsqueda de la dirección se lee una sola vez, al abrir: después la dirección la escribe esta página.
+  const direccionInicial = useRef(params)
   useEffect(() => { if (campana) recordarCampana(campana) }, [campana])
   const iniciarGuia = useGuia(PASOS, "carsystem_guia_catalogo")
 
@@ -72,36 +75,52 @@ function CatalogoContenido() {
   const [error, setError] = useState("")
 
   // Consulta sin cambios de estado síncronos: se puede llamar desde el efecto inicial.
-  const consultar = useCallback(async (v: { marca: string; linea: string; anio: string }) => {
+  // Solo cuenta la respuesta de la última búsqueda: una más lenta que llega tarde no pisa a la nueva.
+  const ultimaBusqueda = useRef(0)
+  const consultar = useCallback(async (v: Vehiculo) => {
+    const id = ++ultimaBusqueda.current
     try {
       const p = new URLSearchParams(Object.entries(v).filter(([, x]) => x))
       const lista = await api<Producto[]>("GET", "/api/catalogo?" + p)
+      if (id !== ultimaBusqueda.current) return
       setError("")
       setProductos(lista)
       setVehiculoAplicado(v)
+      // El vehículo queda en la dirección (sin agregar entradas al historial) para que «Volver» y recargar repitan la búsqueda.
+      const busqueda = busquedaConVehiculo(window.location.search, v)
+      if (busqueda !== window.location.search) window.history.replaceState(null, "", window.location.pathname + busqueda + window.location.hash)
     } catch (e) {
+      if (id !== ultimaBusqueda.current) return
       setError(e instanceof ApiError ? e.message : "No hay conexión con el servidor. Revise su conexión e intente de nuevo.")
       setProductos([])
     }
   }, [])
 
-  const buscar = useCallback((v: { marca: string; linea: string; anio: string }) => {
+  const buscar = useCallback((v: Vehiculo) => {
     setProductos(null)
     return consultar(v)
   }, [consultar])
 
   useEffect(() => {
-    api<Vehiculos>("GET", "/api/catalogo/vehiculos").then(setVehiculos).catch(() => setVehiculos([]))
-    api<Producto[]>("GET", "/api/catalogo")
-      .then((lista) => { setProductos(lista); setError("") })
-      .catch((e) => { setError(e instanceof ApiError ? e.message : "No hay conexión con el servidor. Revise su conexión e intente de nuevo."); setProductos([]) })
-  }, [])
+    const d = direccionInicial.current
+    const pedido = { marca: d.get("marca") ?? "", linea: d.get("linea") ?? "", anio: d.get("anio") ?? "" }
+    const lista = api<Vehiculos>("GET", "/api/catalogo/vehiculos").catch(() => [] as Vehiculos)
+    lista.then(setVehiculos)
+    if (!pedido.marca && !pedido.linea && !pedido.anio) { consultar(pedido); return }
+    // Con vehículo en la dirección se espera la lista para validarlo y se pide ya filtrado, sin pasar por el catálogo completo.
+    lista.then((vs) => {
+      if (ultimaBusqueda.current) return // el cliente ya buscó mientras tanto
+      const v = vehiculoValido(vs, pedido)
+      setMarca(v.marca)
+      setLinea(v.linea)
+      setAnio(v.anio)
+      consultar(v)
+    })
+  }, [consultar])
 
   const lineas = vehiculos.find((v) => v.marca === marca)?.lineas ?? []
   const rango = lineas.find((l) => l.linea === linea)
-  const anioHasta = rango?.anio_hasta ?? 2026
-  const anioDesde = rango?.anio_desde ?? 2000
-  const anios = Array.from({ length: anioHasta - anioDesde + 1 }, (_, i) => String(anioHasta - i))
+  const anios = listaAnios(rango)
 
   const conteo = useMemo(() => {
     const c: Record<string, number> = {}
