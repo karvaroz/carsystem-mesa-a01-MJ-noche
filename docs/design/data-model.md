@@ -12,6 +12,7 @@
 - Solo la API abre el archivo (R2-05). Todas las consultas son parametrizadas (SEC-03).
 - **Migración:** desde ADR-007 la base es el modelo carsystem v3 (`db/v3/`) más migraciones aditivas (`db/migraciones/`), aplicadas por `python -m app.db.cargar` con el dueño de las tablas. Este documento describe el modelo anterior; las tablas reales están en `db/v3/schema.sql`.
 - **v8 (ADR-010):** agrega `reglas_precio.subtotal_minimo_cop`, el tipo `volumen`, la restricción y el índice de la tabla `reglas_precio`. En una base con productos y versión anterior a 8 siembra, una sola vez, una regla `margen_minimo` de 36,99 si no existe ya (la anterior se conserva) y tres tramos (1 % desde 500.000, 2 % desde 1.000.000, 3 % desde 2.000.000) si la tabla no tiene ninguno. Con la base vacía no siembra. No toca secuencias.
+- **v11 (DESIGN-TABLAS-01, parte 2):** agrega la tabla `pqr`, su política y sus permisos. No siembra filas ni toca `hist_pqr`. Va después de la v9 y la v10, que traen otras dos ramas: una base que pase a la 11 sin ellas ya no las recibiría, porque `preparar_base` solo aplica las migraciones con número mayor que la versión de la base. La aplicación exige la versión 11.
 - **Retención:** los datos son ficticios [H: PDF p. 4]. Tras la calificación se retira la publicación y se revocan las claves (SEC-14). El plazo de retención para datos reales queda como **[DD-08]**.
 
 ## Tablas
@@ -37,6 +38,9 @@ Carga inicial: un movimiento `saldo_inicial` por SKU con `stock_fisico` (K-5) �
 | `solicitud_items` | `id`, `solicitud_id` FK, `sku` FK, `cantidad`, `precio_unitario` nulo, `es_venta_cruzada` (0/1) | `cantidad > 0` | (`solicitud_id`) | Como `solicitudes` |
 | `cierres` | `id`, `solicitud_id` FK UNIQUE, `resultado` (ganada/perdida), `motivo` nulo, `valor_cop` nulo, `usuario_id` FK, `creado_en` | perdida ⇒ `motivo` en la lista de BR-04; ganada ⇒ `valor_cop > 0` | UNIQUE (`solicitud_id`) — un cierre por solicitud | Escritura: asesor, gerencia. Lectura: asesor, gerencia |
 | `recordatorios` | `id`, `solicitud_id` FK, `numero` (1/2), `version_ab` (A/B), `programado_para`, `enviado_en` nulo, `recuperada` (0/1) | `numero` IN (1,2); UNIQUE (`solicitud_id`, `numero`) | (`programado_para`) — envío pendiente | Sistema; lectura: gerencia |
+| `pqr` (v11) | `pqr_id` PK (identidad), `cliente_id` FK, `solicitud_id` FK nulo (la venta), `hist_pqr_id` FK nulo (la histórica que continúa), `sku` FK nulo, `tipo`, `canal`, `descripcion`, `responsable` FK nulo a `empleados`, `estado`, `respuesta` nulo, `creado_en`, `creado_por` FK, `cerrada_en` y `cerrada_por` FK nulos, `actualizado_en`, `actualizado_por` FK nulo | `tipo` en (Petición, Queja, Reclamo, Garantía); `canal`: los 7 que admite `solicitudes` en la base (incluye Facebook); `descripcion` de 5 a 1000 caracteres; `respuesta` hasta 1000; `estado` en (`Abierta`, `Cerrada`). `pqr_cierre_completo`: `Cerrada` exige `respuesta`, `cerrada_en` y `cerrada_por`; `Abierta` exige nulos los dos últimos | UNIQUE (`hist_pqr_id`), `pqr_hist_unica` — una histórica se continúa una sola vez | Crear, leer, editar y cerrar: asesor, gerencia. Reabrir: gerencia. `carsystem_api` tiene SELECT, INSERT y UPDATE, sin DELETE; RLS con la política `api` |
+
+El código visible de una PQR es `PQR-` más `1000 + pqr_id`. No se guarda: lo calcula la API, y nunca coincide con los históricos (PQR-01 a PQR-99). `pqr` **no** tiene el trigger `fn_auditar`: copiaría textos con datos personales a `auditoria`, que no se puede borrar. La API registra un evento por acción, sin descripción, respuesta ni nombres. Conservación: sin plazo definido ([TD-01] de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §13); no se borra nada automáticamente.
 
 ### Negocio, IA y analítica
 
@@ -55,7 +59,7 @@ Carga inicial: un movimiento `saldo_inicial` por SKU con `stock_fisico` (K-5) �
 
 ### Histórico (solo lectura, para líneas base)
 
-`hist_cotizaciones`, `hist_ventas`, `hist_interacciones`, `hist_pqr`, `hist_publicaciones`: copia directa de los CSV, columnas idénticas, cargadas con `encoding="utf-8-sig"`. **Acceso:** solo lectura del sistema para `/api/kpi` y de gerencia. Los datos personales de `hist_*` (nombres de contacto, teléfonos) **no se cargan** [S].
+`hist_cotizaciones`, `hist_ventas`, `hist_interacciones`, `hist_pqr`, `hist_publicaciones`: copia directa de los CSV, columnas idénticas, cargadas con `encoding="utf-8-sig"`. **Acceso:** solo lectura del sistema para `/api/kpi` y de gerencia; `hist_pqr` también la lee el asesor, en la página PQR. `carsystem_api` solo tiene SELECT en `hist_pqr`. Los datos personales de `hist_*` (nombres de contacto, teléfonos) **no se cargan** [S].
 
 ## Comprobación de carga (aceptación de T-04)
 

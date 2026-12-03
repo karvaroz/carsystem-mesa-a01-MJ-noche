@@ -89,7 +89,7 @@ Los enlaces de los correos usan `APP_URL`. Payloads de cada `tipo`: [docs/make-c
 
 ## Agente de WhatsApp (2026-12-01)
 
-`POST /api/solicitudes` devuelve además `codigo` (COT-XXXXX) y, con precio, `whatsapp_url`. Los endpoints `/api/agente/*`, `/api/vendedores` y la reasignación de vendedor están en [docs/make-agente.md](../make-agente.md); los cambios del 2026-12-03 están al final de este documento.
+`POST /api/solicitudes` devuelve además `codigo` (COT-XXXXX) y, con precio, `whatsapp_url`. Los endpoints `/api/agente/*`, `/api/vendedores` y la reasignación de vendedor están en [docs/make-agente.md](../make-agente.md); los cambios del 2026-12-03 están en «Vendedores y conversaciones de WhatsApp», más abajo.
 
 **2026-12-02 (agente sin herramientas):** `POST /api/agente/entrada` agrega `contexto_json` y `POST /api/agente/salida` acepta `intencion`, `acciones`, `resumen_conversacion` y `objeciones` (opcionales). Sin ellos responde como antes. Sin cambios de esquema.
 
@@ -173,3 +173,69 @@ Errores de `PATCH /api/solicitudes/{id}/vendedor`, en el orden en que se comprue
 | 409 | `estado_conversacion` no es `compra_confirmada` | «El cliente todavía no confirma la compra. El vendedor se asigna en ese momento.» |
 | 422 | El vendedor no existe | «Vendedor no encontrado.» |
 | 409 | El vendedor está inactivo | «Ese vendedor está inactivo. Elija otro.» |
+
+## PQR (2026-12-03)
+
+Parte 2 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7 (APR-TABLAS-01). Esquema v11: la aplicación exige la versión 11.
+
+| Método y ruta | Rol | Tablas | Entrada → Salida |
+|---|---|---|---|
+| `GET /api/pqr?estado&tipo&q` | asesor, gerencia | pqr, hist_pqr, clientes, productos, empleados, solicitudes, usuarios | `estado`: `abiertas` o `cerradas` (sin él, todas); `tipo`; `q` hasta 80 caracteres: busca en cliente, código, SKU, producto y descripción, sin distinguir mayúsculas, y `%` y `_` son caracteres normales. → hasta 100 filas, nuevas e históricas |
+| `GET /api/pqr/opciones?cliente_id` | asesor, gerencia | empleados, solicitudes, solicitud_items | → `{responsables: [{id, nombre}], ventas: [{id, codigo, fecha, productos}]}`. `ventas`: las solicitudes ganadas de ese cliente, hasta 50, de la más reciente a la más antigua; `productos` es texto («FR-101 × 2») |
+| `POST /api/pqr` | asesor, gerencia | pqr, clientes, auditoria | Ver abajo → 201 `{id, codigo}` |
+| `PATCH /api/pqr/{id}` | asesor, gerencia | pqr, auditoria | `{tipo, sku, descripcion, responsable}`, los cuatro obligatorios; `sku` y `responsable` admiten `null` → `{id, codigo}`. Solo si está abierta |
+| `POST /api/pqr/{id}/cerrar` | asesor, gerencia | pqr, auditoria | `{respuesta}`, de 5 a 1000 caracteres → `{id, codigo}` |
+| `POST /api/pqr/{id}/reabrir` | **gerencia** | pqr, auditoria | Sin cuerpo → `{id, codigo}`. Conserva la respuesta anterior |
+
+Sin sesión, 401; un asesor que reabre, 403. Las históricas solo se leen: ninguna ruta las cambia.
+
+**Cuerpo de `POST /api/pqr`**
+
+| Campo | Regla |
+|---|---|
+| `acepta_ley_1581` | Siempre `true`, con cliente conocido o nuevo |
+| `cliente_id` | Cliente conocido. Se renueva su autorización de datos, en la misma transacción que crea la PQR; su nombre, tipo y correo no cambian, y un `correo` enviado se ignora |
+| `nombre`, `tipo_cliente`, `correo` | Cliente nuevo, en lugar de `cliente_id`. `correo` es opcional. El cliente y la PQR se crean en una sola transacción |
+| `tipo` | `Petición`, `Queja`, `Reclamo` o `Garantía` |
+| `canal` | `WhatsApp`, `Teléfono`, `Mostrador`, `Instagram`, `Facebook`, `Correo` o `Web` |
+| `descripcion` | De 5 a 1000 caracteres |
+| `solicitud_id`, `sku`, `responsable` | Opcionales: una venta ganada de ese cliente, una referencia y el código de un empleado |
+| `hist_pqr_id` | Opcional: la PQR histórica abierta, del mismo cliente, que se continúa. Solo una vez |
+
+No acepta `Idempotency-Key`: si se pierde la conexión y se envía otra vez, se crea una segunda PQR.
+
+**Fila de `GET /api/pqr`**
+
+| Campo | Contenido |
+|---|---|
+| `id`, `codigo`, `historica` | `id` es nulo en una histórica. `codigo` es `PQR-` más 1000 + `id` (`PQR-1001`), o el histórico (`PQR-07`). `historica` es 0 o 1 |
+| `estado`, `tipo`, `canal`, `descripcion`, `respuesta` | `estado`: `Abierta` o `Cerrada` |
+| `cliente_id`, `cliente`, `sku`, `producto`, `responsable_id`, `responsable` | Códigos y nombres. Sin el correo del cliente |
+| `solicitud_id`, `venta` | La venta enlazada y su código COT, o nulos. Siempre nulos en una histórica |
+| `fecha` | `AAAA-MM-DD`, día de creación **en Bogotá**. Una PQR que continúa una histórica lleva la fecha de la histórica |
+| `dias_abierta` | Días calendario desde `fecha` hasta hoy, en Bogotá. Nulo si está cerrada o continuada |
+| `continua_en`, `continua_a` | En la histórica, el código de la nueva; en la nueva, el de la histórica. Una histórica con `continua_en` conserva `estado: "Abierta"`, pero cuenta como cerrada en el filtro |
+| `cerrada_en`, `cerrada_por` | Cuándo se cerró y el usuario que la cerró. Nulos en una abierta y en toda histórica: el expediente no guarda hora ni usuario |
+
+Orden: primero las abiertas, por `fecha`, de la más antigua a la más reciente; después las demás, de la cerrada más reciente a la más antigua. El día de cierre de una histórica es `fecha` más sus días de resolución, y solo se usa para ordenar.
+
+**Errores**
+
+| Código | Cuándo | Mensaje |
+|---|---|---|
+| 422 | Falta `cliente_id` y también el nombre o el tipo | «Elija un cliente o escriba el nombre y el tipo del cliente nuevo.» |
+| 422 | Falta la autorización de datos, con cliente conocido o nuevo | «Debe aceptar el tratamiento de datos (Ley 1581 de 2012).» |
+| 409 | El correo del cliente nuevo ya es de otro | El mismo de `POST /api/solicitudes/equipo` |
+| 422 | El cliente no existe | «Ese cliente no existe. Búsquelo de nuevo.» |
+| 422 | La referencia no existe | «Referencia {sku} no existe.» |
+| 422 | El responsable no existe | «Ese responsable no existe.» |
+| 422 | La venta no es una solicitud ganada de ese cliente | «Esa venta no es de este cliente.» |
+| 422 | La histórica no existe | «Esa PQR histórica no existe.» |
+| 422 | La histórica es de otro cliente | «La PQR histórica es de otro cliente.» |
+| 409 | La histórica está cerrada | «Esa PQR histórica ya está cerrada.» |
+| 409 | La histórica ya se continuó, también si dos personas lo hacen a la vez | «Esa PQR ya se continuó en {codigo}.» |
+| 404 | La PQR no existe | «PQR no encontrada.» |
+| 409 | Editar o cerrar una cerrada | «Esta PQR ya está cerrada.» |
+| 409 | Reabrir una abierta | «Esta PQR ya está abierta.» |
+
+**Auditoría.** Un evento por acción (`crear_pqr`, `editar_pqr`, `cerrar_pqr`, `reabrir_pqr`), con el código visible. Según la acción, guarda tipo, estado, referencia, responsable (su código) y la histórica que continúa; si cambió la descripción, solo `"corregida"`. Nunca guarda el texto de la descripción o de la respuesta, ni nombres. Guardar sin cambios no deja evento. Si se crea un cliente, queda además `crear_cliente`.

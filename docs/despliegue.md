@@ -92,7 +92,7 @@ Requisitos: AWS CLI con sesión iniciada (`aws login`), Terraform 1.17.x, `gh` o
    | `CLOUDFRONT_ID` | `id_distribucion` |
    | `ASG_NOMBRE` | `nombre_asg` |
 7. **Primer despliegue.** En GitHub: Actions → *Desplegar* → Run workflow, sobre `main`. Sube la imagen a ECR, escribe la etiqueta en `/carsystem/prod/app/imagen`, sincroniza `frontend/out/` con el bucket, invalida CloudFront e intenta un *instance refresh* (con 0 servidores no hay nada que reemplazar; si solo ese último paso queda en rojo, siga con el paso 8: la imagen y la interfaz ya se publicaron).
-8. **Encender los servidores.** En `terraform.tfvars` ponga `asg_min = 1` y `asg_deseado = 1` (o quite las dos líneas: son los valores por defecto), y ejecute `terraform plan -out plan.bin`, `terraform apply plan.bin` y `rm plan.bin`. La instancia lee SSM y levanta el contenedor `carsystem-api`; **hasta completar el paso 9 la API no arranca** (se niega a correr con una versión de esquema menor que la que exige, hoy la 8, `app/main.py`), el destino del ALB queda no saludable y, pasado el periodo de gracia (300 s), el Auto Scaling group reemplazaría la instancia. Por eso, **en cuanto termine el `apply`** (antes de que pasen los 300 s), suspenda esas acciones con el comando del paso 9.1.
+8. **Encender los servidores.** En `terraform.tfvars` ponga `asg_min = 1` y `asg_deseado = 1` (o quite las dos líneas: son los valores por defecto), y ejecute `terraform plan -out plan.bin`, `terraform apply plan.bin` y `rm plan.bin`. La instancia lee SSM y levanta el contenedor `carsystem-api`; **hasta completar el paso 9 la API no arranca** (se niega a correr con una versión de esquema menor que la que exige, hoy la 11, `app/main.py`), el destino del ALB queda no saludable y, pasado el periodo de gracia (300 s), el Auto Scaling group reemplazaría la instancia. Por eso, **en cuanto termine el `apply`** (antes de que pasen los 300 s), suspenda esas acciones con el comando del paso 9.1.
 9. **Base de datos.** **Atajo probado (2026-12-02):** con los procesos suspendidos (9.1), `bash infra/prod/migrar-base.sh [ruta/al/python]` abre el túnel, crea los roles con las claves que dejó `cargar-secretos.sh`, concede y retira `rds_superuser` y ejecuta `python -m app.db.cargar`. Corre todo en la máquina local con el Python del proyecto (`psycopg`): no use Docker para conectarse al túnel, porque en Docker Desktop `--network host` no ve los puertos de WSL. Después siga con 9.6. Los pasos de abajo detallan lo mismo a mano. Hace falta una instancia en marcha (paso 8) para el túnel. Nota de orden: el diseño (§8) la describe como un paso de Session Manager; aquí se hace después de encender el servidor porque el túnel necesita un destino.
    1. **Evite que el Auto Scaling group reemplace la instancia mientras trabaja** (cortaría el túnel y cambiaría el identificador). No ejecute `terraform apply` mientras esté suspendido (cómo trata el proveedor de AWS los procesos suspendidos: **sin verificar**):
       ```
@@ -222,8 +222,42 @@ El orden importa: con la imagen nueva y la base en una versión anterior a la 7,
 4. **Desplegar** la aplicación (Actions → *Desplegar*) y esperar a que quede en verde. Si falla, vea «Si *Desplegar* falla». La interfaz se publica antes que la API: hasta que termine el reemplazo, el catálogo se ve sin fotos. Si los servidores aún no tienen los cambios de gerencia (PR 17), tampoco funcionan durante ese rato *Cerradas*, la revisión del precio antes de enviar ni *Resultados*.
 5. **Probar:** suba una foto en *Precios y reglas* → *Fotos*, véala en el catálogo sin sesión y elimínela.
 
+## Publicar la página PQR
+Diseño: [DESIGN-TABLAS-01](design/DESIGN-TABLAS-01.md), parte 2. Los pasos los ejecuta la dueña, en este orden: ningún agente fusiona, migra producción, aplica Terraform ni despliega (GOV-AUTH-006). La aprobación APR-TABLAS-01 no los autoriza. Nada de esta sección se ha ejecutado en AWS.
+
+**La base tiene que estar en la versión 10 antes de empezar.** La migración de PQR es la **v11**. Las v9 y v10 son las de productos y pedido web: dos ramas que hoy traen, cada una, una v9 distinta; la segunda que se fusione pasa a ser la v10. Si una base llega a la 11 sin ellas, **ya no las recibe nunca**, porque solo se aplican las migraciones con número mayor que la versión de la base.
+
+### Antes de empezar
+1. **Código.** `main` incluye las tres migraciones y el CI está en verde. Con su copia local en ese `main`, `ls db/migraciones` muestra `v9.sql`, `v10.sql` y `v11.sql`, y `MIGRACIONES` en `app/db/conexion.py` va de 4 a 11 sin saltos. Si falta alguna, deténgase.
+2. **Conexión.** Túnel, `DATABASE_URL_ADMIN`, `DATABASE_URL` y la función `consulta`, como en los puntos 2 y 3 de «Antes de empezar» de «Publicar el descuento por volumen y la página Marketing».
+3. **Versión de producción.** Conviene leerla también antes de fusionar PQR:
+   ```sql
+   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';
+   ```
+   - **10:** siga.
+   - **Menor que 10:** deténgase y publique primero lo que falte, con su propia guía. `cargar` aplicaría todas las migraciones pendientes juntas, y la v8 cambia precios.
+   - **11:** la migración ya se aplicó. Haga las comprobaciones del paso 2 y siga con el paso 3.
+   - **Mayor que 11, o un error:** deténgase y pregunte. Puede ser otra base.
+
+### Pasos
+1. **Respaldo.** Anote el SHA que funciona («Despliegue de rutina») y ejecute `python -m scripts.respaldo`. No migre sin respaldo.
+2. **Migración v11,** en la misma terminal: `python -m app.db.cargar`. Solo agrega la tabla `pqr`, vacía, con sus permisos; la aplicación anterior sigue funcionando. Qué mensajes son normales y cuándo detenerse: paso 2 de la sección del descuento por volumen. Compruebe:
+   ```sql
+   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';            -- 11
+   SELECT has_table_privilege('carsystem_api', 'carsystem.pqr', 'INSERT'),
+          has_table_privilege('carsystem_api', 'carsystem.pqr', 'DELETE');      -- True | False
+   ```
+   Si algo no coincide, deténgase. Al terminar, `unset DATABASE_URL_ADMIN DATABASE_URL` y cierre el túnel.
+3. **Terraform** (en `infra/prod`): `terraform plan -out plan.bin`, léalo entero, `terraform apply plan.bin` y `rm plan.bin`. Publica la ruta `/pqr` en la función `carsystem-rutas`; sin este paso, la página responde «Página no encontrada». No aplique si el plan borra o reemplaza algo o toca RDS.
+4. **Desplegar** la aplicación y la interfaz, como en «Despliegue de rutina». La interfaz se publica antes que los servidores: hasta que termine el reemplazo, la página PQR muestra un error.
+5. **Comprobar.** `curl -s -o /dev/null -w '%{http_code}\n' https://<dominio>.cloudfront.net/api/pqr` responde 401 (sin sesión). Con un asesor y con gerencia, *PQR* abre y, con el estado «Todas», muestra las 10 históricas. No registre una PQR de prueba: no se puede borrar, solo cerrar.
+
+**Para revertir,** publique la versión anterior (niveles 2 y 3 de «Revertir», en la sección del descuento por volumen). Funciona con la base en la versión 11. La tabla `pqr` queda sin uso y **no se borra**: las PQR registradas no se ven hasta volver a la versión nueva. Un respaldo con PQR registradas solo se restaura con código que incluya la v11.
+
 ## Publicar la página Vendedores y las conversaciones de WhatsApp
-No cambia la base: la versión sigue en 8 y no hay migración. Si la base todavía no está en la versión 8, haga primero la sección siguiente.
+**Si `main` ya incluye la v11 (PQR), no use esta sección sola:** *Desplegar* publica todo `main`, y esa aplicación no arranca con una base menor que la 11. Siga «Publicar la página PQR» y haga al final la comprobación del paso 3 de aquí.
+
+Este cambio no toca la base: no trae migración y funciona con la versión 8. Si la base todavía no está en la versión 8, haga primero la sección siguiente.
 1. **Terraform** (en `infra/prod`): `terraform plan -out plan.bin`, léalo entero, `terraform apply plan.bin` y `rm plan.bin`. Publica la ruta `/gerencia/vendedores`; sin este paso, la página responde «Página no encontrada».
 2. **Desplegar,** como en «Despliegue de rutina». Mientras se reemplazan los servidores, la interfaz nueva trabaja con la API anterior: «Ver conversación» no aparece hasta que terminen.
 3. **Comprobar** con un usuario de gerencia: *Gerencia › Vendedores* muestra los vendedores, y la bandeja muestra «Ver conversación» en una solicitud abierta con mensajes. Con un asesor, la página dice que no está disponible para su rol.
@@ -234,6 +268,8 @@ Para revertir, publique la versión anterior: no hay datos que deshacer.
 Decisión: [ADR-010](architecture/decisions/ADR-010-volumen-y-margen.md). Diseño: [DESIGN-MKT-01](design/DESIGN-MKT-01.md). Los pasos los ejecuta el dueño, uno después de otro y el mismo día: ningún agente migra producción, aplica Terraform ni despliega (GOV-AUTH-006). La aprobación APR-MKT-01 no los autoriza.
 
 Los comandos y el SQL se ensayaron el 2026-12-02 en copias locales, con un dueño sin permisos de superusuario como el de RDS. Lo que depende de AWS o de GitHub no se ha ejecutado para esta versión.
+
+**Esta sección es para un `main` cuya última migración es la v8.** Si ya incluye la v11 (PQR), `cargar` aplica todas las que falten y deja la versión en 11, no en 8, y *Desplegar* exige la 11. En ese caso, deténgase y pregunte antes de migrar.
 
 ### Antes de empezar
 1. **Código.** El cambio está fusionado en `main` con el CI en verde, y su copia local está en ese `main` (`git switch main && git pull`). Fusionar no publica nada. Trabaje en la raíz del repositorio con el entorno de Python activo.
@@ -413,4 +449,5 @@ Abre http://127.0.0.1:8080. Con `DATABASE_URL` en `.env` el backend usa Supabase
 4. **Conexión de la API:** en `.env`, `DATABASE_URL=postgresql://carsystem_api.<ref>:<contraseña>@aws-0-us-west-2.pooler.supabase.com:5432/postgres?sslmode=require`.
 5. **Migración v5.** Esta versión de la aplicación exige la versión de esquema 5 (la API se niega a arrancar con una menor): ejecute `DATABASE_URL_ADMIN=… python -m app.db.cargar` otra vez, que aplica v4 y v5 de forma idempotente, antes de arrancar la aplicación contra Supabase.
 6. **Migraciones v6 (fotos, ADR-008) y v7 (campañas y preguntas de la IA).** El mismo comando aplica las que falten.
-7. **Migración v8 (descuento por volumen y margen, ADR-010).** La versión actual exige la 8. Lea antes «Publicar el descuento por volumen y la página Marketing»: cambia precios.
+7. **Migración v8 (descuento por volumen y margen, ADR-010).** Lea antes «Publicar el descuento por volumen y la página Marketing»: cambia precios.
+8. **Migración v11 (PQR).** La versión actual exige la 11. La base tiene que estar antes en la 10: lea «Publicar la página PQR».
