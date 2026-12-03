@@ -71,8 +71,8 @@ def datos_respuesta(conn, solicitud_id: int, borrador: str | None = None, cfg=No
 
 
 def limpiar(cfg) -> None:
-    """Borrados por plazo (pedido web): los datos de entrega a los 30 días del cierre y las direcciones del límite diario a las
-    24 horas. Cada uno falla por separado: se registra solo el tipo de error, sin valores de filas, y no detiene al otro."""
+    """Borrados por plazo (pedido web): los datos de entrega a los 30 días del cierre y las direcciones de todos los límites de
+    peticiones a las 25 horas. Cada uno falla por separado: se registra solo el tipo de error, sin valores de filas, y no detiene al otro."""
     try:
         conn = conectar(cfg)
     except Exception as e:
@@ -146,7 +146,7 @@ def ciclo(cfg, con_borrado: bool = True) -> dict:
     return {"recordatorios": enviados, "reintentos": reintentos, "omitido": False}
 
 
-INTERVALO_BORRADO_S = 600  # los plazos son de 24 horas y 30 días: no hace falta mirarlos cada 20 segundos
+INTERVALO_BORRADO_S = 600  # los plazos son de 25 horas y 30 días: no hace falta mirarlos cada 20 segundos
 
 
 async def bucle(cfg, intervalo_s: int = 20) -> None:

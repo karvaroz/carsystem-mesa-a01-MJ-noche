@@ -1,4 +1,5 @@
 """Pedido web (docs/design/pedido-web.md): tabla y vista de v9, unidades apartadas y pedido con enlace firmado."""
+import ast
 import dataclasses
 import json
 import logging
@@ -879,8 +880,10 @@ def test_a_las_24_horas_se_puede_pedir_otra_vez_y_el_ciclo_borra_las_direcciones
     envejecer(cfg, "24 hours 1 second")
     assert pedir(cliente, e).status_code == 201
     assert len(direcciones_guardadas(cfg)) == 5  # crear ya no borra: lo hace el ciclo
-    assert pedidos.borrar_eventos_vencidos(conectar(cfg)) == 4
-    assert direcciones_guardadas(cfg) == ["pedido24h:testclient"]  # ni las propias vencidas ni la de la otra conexión
+    assert pedidos.borrar_eventos_vencidos(conectar(cfg)) == 0  # el plazo de borrado es una hora más largo que la ventana
+    envejecer(cfg, "25 hours 1 second")
+    assert pedidos.borrar_eventos_vencidos(conectar(cfg)) == 5
+    assert direcciones_guardadas(cfg) == []  # ni las propias ni la de la otra conexión
 
 
 def test_dos_pedidos_a_la_vez_por_el_tercer_lugar(cliente, cfg):
@@ -1843,15 +1846,90 @@ def clave_limite(cfg, clave, edad):
         admin.execute("INSERT INTO carsystem.eventos_limite (clave, creado_en) VALUES (%s, now() - %s::interval)", (clave, edad))
 
 
-def test_borra_los_eventos_del_limite_diario_vencidos(cliente, cfg):
+PREFIJOS_LIMITE = ("login:", "olvide:", "restablecer:", "contrasena:", "sol:", "ped:", "pedido24h:")
+
+
+def claves_limite(cfg) -> list[str]:
+    return sorted(f[0] for f in conectar(cfg).execute("SELECT clave FROM eventos_limite").fetchall())
+
+
+def test_borra_los_eventos_vencidos_de_todos_los_limites(cliente, cfg):
     from app.reglas import pedidos
 
-    for clave, edad in [("pedido24h:vieja", "24 hours 1 minute"), ("pedido24h:nueva", "23 hours 59 minutes"),
-                        ("ped:otra", "3 days"), ("login:otra", "3 days"), ("pedido24h2:x", "3 days")]:
-        clave_limite(cfg, clave, edad)
+    for p in PREFIJOS_LIMITE:
+        for nombre, edad in [("vieja", "25 hours 1 minute"), ("dentro", "24 hours 59 minutes"), ("nueva", "0 seconds")]:
+            clave_limite(cfg, p + nombre, edad)
+    assert pedidos.borrar_eventos_vencidos(conectar(cfg)) == len(PREFIJOS_LIMITE)
+    assert claves_limite(cfg) == sorted(p + n for p in PREFIJOS_LIMITE for n in ("dentro", "nueva"))
+
+
+def test_ninguna_ventana_alcanza_el_plazo_de_borrado():
+    """Si un límite nuevo mira más atrás que el plazo, el borrado lo aflojaría: suba HORAS_EVENTOS. Cada ventana va escrita en la llamada."""
+    from app.reglas import pedidos
+
+    app = Path(pedidos.__file__).resolve().parents[1]
+    ventanas = {}
+    for f in app.rglob("*.py"):
+        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "permitir":
+                ventanas[f"{f.name}:{n.lineno}"] = ast.literal_eval(n.args[2])
+    assert len(ventanas) >= 6
+    assert max(ventanas.values()) < pedidos.HORAS_EVENTOS * 3600 and pedidos.HORAS_EVENTOS > 24  # 24: el límite diario (BR-20)
+
+
+@pytest.mark.parametrize("maximo, ventana_s", [(10, 60), (5, 600)])
+def test_el_borrado_no_afloja_los_limites(cliente, cfg, maximo, ventana_s):
+    from app.auth.seguridad import LimitadorPG
+    from app.reglas import pedidos
+
+    lim = LimitadorPG(cfg)
+    for _ in range(maximo - 1):
+        clave_limite(cfg, "login:x", f"{ventana_s - 30} seconds")  # casi fuera de la ventana, pero todavía cuentan
+    clave_limite(cfg, "login:x", "3 days")
     assert pedidos.borrar_eventos_vencidos(conectar(cfg)) == 1
-    assert sorted(f[0] for f in conectar(cfg).execute("SELECT clave FROM eventos_limite").fetchall()) == [
-        "login:otra", "ped:otra", "pedido24h2:x", "pedido24h:nueva"]
+    assert [lim.permitir("login:x", maximo, ventana_s) for _ in range(2)] == [True, False]
+
+
+def test_el_borrado_no_afloja_el_limite_diario(cliente, cfg):
+    from app.reglas import pedidos
+
+    a, b, c, d = cotizaciones(cliente, 4)
+    assert [pedir(cliente, x).status_code for x in (a, b, c)] == [201] * 3
+    envejecer(cfg, "23 hours 59 minutes")
+    pedidos.borrar_eventos_vencidos(conectar(cfg))
+    assert pedir(cliente, d).status_code == 429
+
+
+def test_un_fallo_al_borrar_eventos_no_detiene_los_recordatorios(cliente, cfg, enviados, monkeypatch, caplog):
+    from app.reglas import pedidos
+    from tests.test_multiproceso import crear_recordatorio_vencido
+
+    crear_recordatorio_vencido(cfg, cliente)
+
+    def falla(conn):
+        raise RuntimeError("login:203.0.113.9")
+
+    monkeypatch.setattr(pedidos, "borrar_eventos_vencidos", falla)
+    assert seguimiento.ciclo(cfg)["recordatorios"] == 1
+    assert "RuntimeError" in caplog.text and "203.0.113.9" not in caplog.text
+
+
+def test_el_borrado_se_rinde_si_una_peticion_tiene_la_fila(cliente, cfg):
+    """El ciclo no se queda esperando a una petición que borra sus propias filas viejas: así un interbloqueo es muy improbable."""
+    from app.db.conexion import transaccion
+    from app.reglas import pedidos
+
+    clave_limite(cfg, "login:x", "3 days")
+    clave_limite(cfg, "login:y", "3 days")
+    peticion, ciclo = conectar(cfg), conectar(cfg)
+    ciclo.execute("SET statement_timeout = '15s'")  # sin el límite de espera la prueba falla en vez de colgarse
+    with transaccion(peticion):
+        peticion.execute("DELETE FROM eventos_limite WHERE clave = 'login:x'")
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            pedidos.borrar_eventos_vencidos(ciclo)
+    assert claves_limite(cfg) == ["login:y"]
+    assert pedidos.borrar_eventos_vencidos(ciclo) == 1
+    assert ciclo.execute("SHOW lock_timeout").fetchone()[0] == "0"  # no queda puesto en la conexión
 
 
 def test_ciclo_borra_los_eventos_del_limite_vencidos(cliente, cfg):
