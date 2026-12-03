@@ -57,23 +57,6 @@ def test_transaccion_inmediata_serializa_escrituras(cfg):
     assert orden == ["a", "b"]
 
 
-@pytest.fixture
-def base_vacia():
-    import uuid
-
-    import psycopg
-    from psycopg import conninfo, sql
-
-    from tests.conftest import URL_PRUEBAS
-
-    nombre = "vacia_" + uuid.uuid4().hex[:10]
-    with psycopg.connect(URL_PRUEBAS, autocommit=True) as c:
-        c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(nombre)))
-    yield conninfo.make_conninfo(URL_PRUEBAS, dbname=nombre)
-    with psycopg.connect(URL_PRUEBAS, autocommit=True) as c:
-        c.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(nombre)))
-
-
 def test_respaldo_y_restauracion(cliente, cfg, tmp_path, base_vacia):
     from scripts import respaldo
     from tests.conftest import entrar, solicitud
@@ -219,7 +202,7 @@ def test_respaldo_anterior_a_v4_se_restaura(cliente, cfg, tmp_path, base_vacia):
     respaldo.restaurar(copia, cfg, base_vacia)
     destino = conectar(cfg, base_vacia)
     assert destino.execute("SELECT DISTINCT origen FROM solicitud_items").fetchall() == [{"origen": "web"}]
-    assert destino.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "7"
+    assert destino.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "8"
 
 
 RAIZ_REPO = Path(__file__).resolve().parents[1]

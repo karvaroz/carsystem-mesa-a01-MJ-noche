@@ -29,7 +29,8 @@ def en_bandeja(cliente, **cambios):
 ])
 def test_regla_invalida_explica_el_error_al_crear_y_al_editar(cliente, cuerpo, texto):
     h = entrar(cliente, "gerente1")
-    for r in (cliente.post("/api/reglas-precio", headers=h, json=cuerpo), cliente.put("/api/reglas-precio/1", headers=h, json=cuerpo)):
+    editable = next(r["id"] for r in cliente.get("/api/reglas-precio", headers=h).json() if r["tipo"] == "segmento")
+    for r in (cliente.post("/api/reglas-precio", headers=h, json=cuerpo), cliente.put(f"/api/reglas-precio/{editable}", headers=h, json=cuerpo)):
         assert r.status_code == 422 and texto in r.json()["error"]["mensaje"]
 
 
@@ -43,7 +44,7 @@ def test_oferta_antigua_sin_fecha_final_se_puede_desactivar(cliente, cfg):
 
 
 def test_margen_minimo_visible_solo_para_gerencia(cliente):
-    assert cliente.get("/api/margen-minimo", headers=entrar(cliente, "gerente1")).json() == {"porcentaje": 20}
+    assert cliente.get("/api/margen-minimo", headers=entrar(cliente, "gerente1")).json() == {"porcentaje": 36.99}
     assert cliente.get("/api/margen-minimo", headers=entrar(cliente, "asesor1")).status_code == 403
 
 
