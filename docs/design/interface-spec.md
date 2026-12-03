@@ -34,6 +34,8 @@
 | Productos | `/gerencia/productos` | gerencia | `GET /api/productos`, `GET /api/productos/{sku}`, `POST` y `PUT /api/productos`, `GET /api/proveedores`, `GET /api/margen-minimo`, `GET /api/catalogo/vehiculos`, `/api/imagenes` | Tabla de carga · «Ningún producto coincide» · error con reintento; el asesor ve «sin permiso» · lista y aviso «FR-103 creado. Registre las unidades en Existencias…» | Ver «Página Productos» abajo |
 | Campañas | `/gerencia/campanas` | gerencia | `/api/campanas` | … · — · … · código y enlace para copiar | Fecha final ≥ inicial; inversión ≥ 0 |
 | Vendedores | `/gerencia/vendedores/` | gerencia | `GET /api/vendedores`, `PATCH /api/vendedores/{id}` | … · «No hay vendedores cargados» · error con reintento; sin permiso para el asesor · «{nombre} ya no recibe compras.» o «{nombre} vuelve a recibir compras.» | Desactivar pide confirmación y dice que las compras nuevas irán a los demás activos; si es el único activo, avisa que el agente no podrá confirmar compras por WhatsApp. Activar no pide confirmación. No se crean ni se borran vendedores |
+| Proveedores y festivos › Festivos | `/gerencia/listas/` | gerencia | `GET, POST /api/festivos`, `PUT, DELETE /api/festivos/{fecha}` | … · «No hay festivos próximos» · error con reintento; sin permiso para el asesor · «Festivo agregado.», «Festivo actualizado.» o «Festivo eliminado.» | Primera pestaña. Próximos, del más cercano al más lejano, con «Editar» y «Eliminar»; los de hoy y los pasados, del más reciente al más antiguo, plegados en «Festivos anteriores ({n})» y sin botones. Si el año siguiente no tiene ninguno: «Faltan los festivos de {año}. Sin ellos, el agente prometerá llamadas en esos días.» Eliminar pide confirmación: «El {día} volverá a ser un día de atención normal.» El error queda en el formulario y no se pierde lo escrito; cerrar con cambios pide confirmación |
+| Proveedores y festivos › Proveedores | `/gerencia/listas/#proveedores` | gerencia | `GET /api/proveedores/referencias`, `POST /api/proveedores`, `PUT /api/proveedores/{id}` | … · «Aún no hay proveedores» · error con reintento; sin permiso para el asesor · «Proveedor agregado.» o «Proveedor actualizado.» | Segunda pestaña. Nombre y referencias que surte cada uno («Sin referencias» si no hay), con «Cambiar nombre». No se borran; el de un producto se cambia en *Productos*, con enlace. El error queda en el formulario y no se pierde lo escrito; cerrar con cambios pide confirmación |
 | Preguntas de la IA | `/gerencia/conocimiento` | gerencia | `/api/conocimiento` | … · «Aún no hay preguntas» · … · «Pregunta actualizada» | Sin precios ni descuentos |
 | Usuarios | `/gerencia/usuarios` | gerencia | `/api/usuarios` | … | Contraseña con la política de [DD-07] |
 | Auditoría | `/gerencia/auditoria` | gerencia | `GET /api/auditoria` | … | — |
@@ -52,6 +54,7 @@ Solo lo ve gerencia. Los enlaces van en grupos con título y un separador entre 
 |---|---|
 | Resultados | Resultados, Indicadores, Marketing |
 | Ventas | Productos, Precios y reglas, Clientes, Cartera RFM, Campañas, Vendedores |
+| Empresa | Proveedores y festivos |
 | Sistema | Preguntas de la IA, Usuarios, Auditoría |
 
 ## Página Marketing (`/marketing/`, DESIGN-MKT-01 §5)
@@ -82,7 +85,7 @@ Está en el menú *Gerencia* como «Productos». Usa los componentes de *Cliente
 - No se pueden reordenar las fotos: la primera que se sube es la portada; para cambiarla hay que eliminar y volver a subir.
 - Si dos personas editan el mismo producto a la vez, queda el último guardado; la pantalla no avisa del choque.
 - Un producto con el precio exactamente en el mínimo puede cotizarse hasta 100 pesos por encima de su precio de lista, porque el piso de la cotización se redondea hacia arriba a la centena.
-- Los proveedores no se editan ni se borran desde la aplicación.
+- Los proveedores no se borran desde la aplicación. Su nombre se corrige en *Proveedores y festivos* y cambia en todos los productos que lo usan.
 - Los límites de la búsqueda por vehículo (líneas que empiezan igual, como CX-3 y CX-30, y años del selector), del borrador de la IA, de la nota de polaridad y del punto de reorden están en [DESIGN-PROD-01, sección 14](DESIGN-PROD-01.md#límites-conocidos).
 
 ## Accesibilidad y diseño adaptable (UX-A11Y-001)

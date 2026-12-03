@@ -223,3 +223,20 @@ def test_horas_habiles_descuenta_festivos():
 - Holidays are typed one by one. Nothing loads the official calendar.
 - A holiday closes the whole day: there are no half days.
 - Changing a supplier's name changes it for every product that uses it. The audit keeps the previous name.
+- If someone has a product form open while another person renames its supplier, saving that form sends the old name and creates that supplier again. Found by reading the code; the product form identifies suppliers by name.
+- With no opening in the next 30 days, the agent cannot confirm a purchase. Only a month of consecutive holidays would cause it.
+
+## Evidence (local, 2026-12-03)
+
+Environment: PostgreSQL 17 in a disposable container, Python packages from `requirements.txt`, Node 24. Nothing was checked in production.
+
+| Check | Result |
+|---|---|
+| Backend, full suite | 684 passed (19 new; 665 before) |
+| New tests before the code | Failed for the expected reason: 2 of 2 in Task 1 (no permission), 13 of 13 in Task 2 (no `festivos` argument), 10 in Task 3 (no routes) |
+| `eslint`, `tsc`, `verificar-out`; `node --test`; `rutas.test.mjs` | Pass; 76 passed (3 new); 8 passed |
+| Upgrade from the release in production (`eb7ec82`, version 8) | `python -m app.db.cargar` reaches version 11; the 8 holidays stay |
+
+**Browser** (Chromium, on that upgraded database, 1366 and 375 px): 22 checks pass at each size. They cover adding, editing and deleting a holiday; past and repeated dates refused; past ones without buttons; the notice for next year; a failed save and the question before discarding; adding and renaming a supplier, and the product showing the new name; the audit page; the address of each tab; an adviser refused; no horizontal scroll and no unexpected console errors.
+
+**Different from the plan:** `confirmar_compra` takes `festivos` as optional and reads them itself when missing, because `app/api/agente.py` calls it. It never ignores them.
