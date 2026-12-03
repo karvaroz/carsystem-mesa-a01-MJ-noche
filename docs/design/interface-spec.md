@@ -67,6 +67,7 @@ Está en el menú *Gerencia* como «Productos». Usa los componentes de *Cliente
 - Si dos personas editan el mismo producto a la vez, queda el último guardado; la pantalla no avisa del choque.
 - Un producto con el precio exactamente en el mínimo puede cotizarse hasta 100 pesos por encima de su precio de lista, porque el piso de la cotización se redondea hacia arriba a la centena.
 - Los proveedores no se editan ni se borran desde la aplicación.
+- Los límites de la búsqueda por vehículo (líneas que empiezan igual, como CX-3 y CX-30, y años del selector), del borrador de la IA, de la nota de polaridad y del punto de reorden están en [DESIGN-PROD-01, sección 14](DESIGN-PROD-01.md#límites-conocidos).
 
 ## Accesibilidad y diseño adaptable (UX-A11Y-001)
 

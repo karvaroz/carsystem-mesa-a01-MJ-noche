@@ -259,7 +259,8 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
    **Versión.** Es desconocida hasta que la lea.
    - **7:** siga. Con código que incluye la v9, el paso 2 deja la versión en **9**, no en 8 (véanse las notas «con la v9» más abajo).
    - **Menor que 7:** el paso 2 aplica también las migraciones que falten (v6 y v7 llevan las fotos y las campañas). Siga además «Activar las fotos en un entorno ya desplegado».
-   - **8:** la migración ya se aplicó. No la repita: haga las comprobaciones del paso 2 y siga con el paso 3.
+   - **8, con código que no incluye la v9:** la migración ya se aplicó. No la repita: haga las comprobaciones del paso 2 y siga con el paso 3.
+   - **8, con código que incluye la v9:** la v8 ya se aplicó, pero **no siga con el paso 3 ni lance *Desplegar***: la aplicación nueva no arranca con una base menor que la 9. Siga «Publicar la página Productos» desde su «Antes de empezar»; su Terraform y su *Desplegar* publican también *Marketing*. Si *Marketing* aún no estaba publicada, haga al final además la lista «Cómo comprobarlo, con *Desplegar* en verde» del paso 4 de esta sección.
    - **9, con código que incluye la v9:** es la versión correcta tras migrar con la v9 (no es «otra base»). Haga las comprobaciones de este paso 2 y las de «Publicar la página Productos».
    - **Mayor que 8 con código que no incluye la v9, mayor que 9, o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
 
@@ -381,12 +382,14 @@ Decisión: [ADR-011](architecture/decisions/ADR-011-alta-de-productos.md). Dise�
 Los comandos y el SQL se ensayaron el 2026-12-03 en una base local desechable (PostgreSQL 17, con el usuario `postgres`, que a diferencia del dueño de RDS es superusuario). Lo que depende de AWS, de GitHub, de S3 real, de un teléfono o de un lector de pantalla **no se ha probado** para esta versión: las pruebas automáticas simulan S3.
 
 ### Antes de fusionar: la versión de producción
-**Léala antes de fusionar** (con el SQL del paso 3 de «Antes de empezar», abajo, y el túnel de la sección anterior). *Desplegar* publica solo `main`: una vez fusionado este cambio, la v8 ya no se puede publicar sola, porque `python -m app.db.cargar` aplica la v8 y la v9 juntas y deja la versión en 9.
+**Léala antes de fusionar,** con el SQL del punto 3 de «Antes de empezar», abajo. Ese SQL necesita el túnel, la variable `DATABASE_URL_ADMIN` y la función `consulta`: se preparan en la sección anterior, «Publicar el descuento por volumen y la página Marketing» → «Antes de empezar», punto 2 (túnel y variables) y punto 3 (`consulta`). *Desplegar* publica solo `main`: una vez fusionado este cambio, la v8 ya no se puede publicar sola, porque `python -m app.db.cargar` aplica la v8 y la v9 juntas y deja la versión en 9.
 - **8:** no hay nada especial; siga esta sección.
 - **9:** puede que ya esté aplicada, o que el 9 sea de otra rama: vea «Antes de empezar», punto 3.
 - **Menor que 8** (por ejemplo, 6 o 7): elija **antes de fusionar**:
   - **(a) Publicar primero la v8,** con un `main` que todavía no tenga este cambio, siguiendo «Publicar el descuento por volumen y la página Marketing» hasta el final. Después fusione esto y siga esta sección desde la versión 8. Es lo más sencillo, porque cada publicación se comprueba por separado.
   - **(b) Publicar las dos juntas,** con este cambio ya en `main`: siga «Si la producción está por debajo de la versión 8», más abajo. Una sola migración, un solo Terraform y un solo *Desplegar*.
+
+  **Si ya fusionó** este cambio y la producción está por debajo de la 8, la opción (a) ya no está disponible: siga la (b).
 - **Mayor que 9, o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
 
 ### Antes de fusionar: el número de la migración
@@ -410,10 +413,14 @@ Si **esta** rama es la segunda, los números de esta guía también cambian: «v
    - **Mayor que 9, o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
 
 ### Si la producción está por debajo de la versión 8 (v8 y v9 juntas)
-Solo si eligió la opción (b) de «Antes de fusionar». Con este cambio en `main`, `python -m app.db.cargar` aplica en una sola transacción todo lo que falte (v6 y v7 si la versión es menor que 7, la v8 y la v9) y deja la versión en **9**. La sección del descuento por volumen sola no sirve en este caso: espera la versión 8 y dice «Deténgase si la versión no es 8». Haga esto, en este orden y el mismo día:
+Siga este camino si eligió la opción (b) de «Antes de fusionar», o si este cambio ya está fusionado en `main` y la producción está por debajo de la 8. Con este cambio en `main`, `python -m app.db.cargar` aplica en una sola transacción todo lo que falte (v6 y v7 si la versión es menor que 7, la v8 y la v9) y deja la versión en **9**. La sección del descuento por volumen sola no sirve en este caso: espera la versión 8 y dice «Deténgase si la versión no es 8». Haga esto, en este orden y el mismo día:
 1. **Antes de tocar nada,** las comprobaciones previas de «Publicar el descuento por volumen y la página Marketing», «Antes de empezar»: la **versión**, la regla de **margen** (si es mayor que 36,99, ninguna o dudosa, deténgase y pregunte: la v8 bajaría el precio mínimo) y, si la versión es menor que 7, también «Activar las fotos en un entorno ya desplegado». En esta ruta, la migración de las fotos (su paso 2) y su Terraform (su paso 3) se hacen **una sola vez**, con los pasos de abajo.
 2. **Respaldo,** igual que el paso 1 de esa sección, y anote el SHA que funciona.
 3. **Migración, una sola vez:** `python -m app.db.cargar`. Es normal que dure un poco más. **Si sale bien** verá `La base ya tenía v3; se aplicó solo lo que faltaba.`, los conteos con `OK` y el código de salida 0. Desde este momento rige el margen del 27 %, aunque la aplicación anterior siga activa (vea «Qué cambia desde este paso» en el paso 2 de esa sección).
+   **Deténgase** si:
+   - sale `Base v3 creada y migrada.`: estaba conectado a una base vacía, no a producción;
+   - sale un `ERR` en cualquier tabla: pregunte. Con la v9 tampoco es normal en `clientes`;
+   - sale `Traceback`. Las migraciones van en una sola transacción: lea la versión con el SQL del paso 2 de esta sección. Si sigue en la que anotó, no se aplicó nada. Si el mensaje dice `lock timeout`, una tabla estaba ocupada: espere un minuto y repita el comando. Con otro mensaje, pregunte.
 4. **Comprobaciones, las dos:**
    - La versión debe ser **9** (no 8).
    - El SQL del paso 2 de la sección del descuento por volumen: 36,99 y tres tramos activos, y `precio_minimo('EL-401')`.
@@ -475,7 +482,7 @@ El orden es este: respaldo, migración v9, Terraform y *Desplegar*. **La aplicac
    - `/gerencia/productos/` carga con un usuario de gerencia, muestra los productos con su categoría, precio y número de fotos, y aparece como «Productos» en el menú *Gerencia*; con un asesor, «sin permiso».
    - **Una foto real.** Las pruebas automáticas simulan S3, así que falta una subida de verdad. En *Productos*, abra **Editar** en una referencia de las que dicen «Sin fotos», suba una foto en la sección *Fotos* y, sin iniciar sesión, compruebe que se ve en el catálogo. Si fue solo una prueba, elimínela en la misma sección (gerencia puede borrar fotos). No cree un producto de prueba: la aplicación no permite ocultarlo ni borrarlo.
    - **Cómo saber si las fotos están configuradas.** El bucket de fotos lo define `IMAGENES_BUCKET`, que pone Terraform en los servidores al activar las fotos («Activar las fotos en un entorno ya desplegado»). Si ya subió fotos desde *Precios y reglas* → *Fotos*, está configurado. Si no lo está, la API responde 503 con el mensaje «Las fotos no están configuradas en este servidor.»: al **Editar** sale en la sección *Fotos*, y al **crear** un producto con fotos el producto queda creado sin ellas, el formulario pasa a «Editar» y muestra ese mensaje. Es el comportamiento de ADR-008 (sin bucket, la aplicación funciona sin fotos): corrija la configuración de Terraform y vuelva a subirlas desde **Editar**. Otro mensaje, «El servicio de fotos no está disponible. Intente más tarde.», indica que S3 no respondió.
-   - **Primer producto real.** Cree el primero que vaya a vender, con una foto. Debe verse en *Productos*, en el catálogo y en *Existencias* con 0 unidades, y salir «no disponible» hasta registrar la entrada en *Existencias*. En *Auditoría* aparece «Creó un producto» con su usuario.
+   - **Primer producto real.** Cree el primero que vaya a vender, con una foto. Debe verse en *Productos*, en el catálogo y en *Existencias* con 0 unidades. En el catálogo y en la ficha del repuesto dice «Bajo pedido» hasta registrar la entrada en *Existencias*; después, «Disponible». En *Auditoría* aparece «Creó un producto» con su usuario.
    - **Make.** Abra el escenario de correos que está **activo** en Make (no solo la guía) y compruebe que el contenido HTML usa `escapeHTML()` con `items[].producto`, además de `nombre` y `mensaje`. El nombre de un producto lo escribe ahora gerencia y puede llevar `<` o `&`. Está en el punto 6 del paso 12 de [make-paso-a-paso.md](make-paso-a-paso.md). Si no lo usa, agréguelo antes de crear productos con esos caracteres.
 
 ### Revertir
