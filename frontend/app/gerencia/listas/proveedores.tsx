@@ -3,14 +3,13 @@
 import Link from "next/link"
 import { useState } from "react"
 
+import { DialogoFormulario, type Recurso } from "@/components/dialogo-formulario"
 import { CargandoTabla, EstadoError, EstadoVacio } from "@/components/estados"
 import { TablaDatos } from "@/components/tabla-datos"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { api } from "@/lib/api"
-
-import { DialogoFormulario, type Recurso } from "./festivos"
 
 export type Proveedor = { id: number; nombre: string; /** Los SKU que surte */ referencias: string[] }
 

@@ -26,6 +26,8 @@ const ACCIONES: Record<string, string> = {
   crear_producto: "Creó un producto", cambiar_producto: "Cambió un producto",
   crear_festivo: "Agregó un festivo", editar_festivo: "Cambió un festivo", eliminar_festivo: "Eliminó un festivo",
   crear_proveedor: "Agregó un proveedor", editar_proveedor: "Cambió el nombre de un proveedor",
+  crear_empleado: "Agregó una persona al equipo", editar_empleado: "Cambió los datos de una persona del equipo", editar_area: "Cambió un área",
+  crear_herramienta: "Agregó una herramienta", editar_herramienta: "Cambió una herramienta", editar_etapa: "Cambió una etapa del proceso",
   subir_foto: "Agregó una foto", eliminar_foto: "Eliminó una foto",
   correo_manual: "Escribió al cliente por su cuenta", baja_seguimiento: "Cliente se dio de baja",
   compra_whatsapp: "Compra confirmada por WhatsApp", reasignar_vendedor: "Reasignó el vendedor", cambiar_vendedor: "Cambió un vendedor",
@@ -37,6 +39,7 @@ const OBJETOS: Record<string, string> = {
   solicitudes: "Solicitud", productos: "Producto", existencias: "Existencias de", reglas_precio: "Regla de precio", usuarios: "Usuario n.º",
   sesiones: "Usuario n.º", cierres: "Cierre", conteos_inventario: "Conteo", vendedores: "Vendedor", imagenes: "Foto n.º",
   clientes: "Cliente", campanas: "Campaña", conocimiento: "Pregunta n.º", proveedores: "Proveedor n.º", compatibilidades: "Vehículos de", festivos: "Festivo",
+  empleados: "Persona", areas: "Área", herramientas: "Herramienta n.º", etapas_proceso: "Etapa",
 }
 const CAMPOS: Record<string, string> = {
   precio_cop: "Precio", valor_cotizado: "Valor cotizado", valor_cop: "Valor", estado: "Estado", motivo: "Motivo", rol: "Rol", activo: "Activo", usuario: "Usuario",
@@ -50,6 +53,7 @@ const CAMPOS: Record<string, string> = {
   responsable: "Responsable", descripcion: "Descripción", continua_a: "Continúa",
   garantia_meses: "Garantía (meses)", compatibilidad_texto: "Compatibilidad", referencia_fabricante: "Ref. del fabricante",
   proveedor: "Proveedor", vehiculos_quitados: "Vehículos quitados", vehiculos_agregados: "Vehículos agregados",
+  area: "Área", responsabilidad: "Responsabilidad", es_personal: "Personal", riesgo: "Riesgo", participa_cliente: "Participa el cliente", secciones: "Qué cambió",
 }
 const VALORES: Record<string, string> = { en_bandeja: "en bandeja", precio_enviado: "con precio", margen_minimo: "margen mínimo" }
 const POR_PAGINA = 50

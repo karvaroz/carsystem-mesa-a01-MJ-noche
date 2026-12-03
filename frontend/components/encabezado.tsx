@@ -37,6 +37,8 @@ const GERENCIA = [
     { href: "/gerencia/vendedores/", texto: "Vendedores" },
   ] },
   { grupo: "Empresa", enlaces: [
+    { href: "/gerencia/equipo/", texto: "Equipo" },
+    { href: "/gerencia/proceso/", texto: "Proceso" },
     { href: "/gerencia/listas/", texto: "Proveedores y festivos" },
   ] },
   { grupo: "Sistema", enlaces: [
