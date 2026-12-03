@@ -770,3 +770,83 @@ def test_dos_entradas_iguales_a_la_vez_una_es_duplicado(api, cfg_agente):
         assert not segunda.done()  # espera a la primera
         otra.execute("COMMIT")
         assert segunda.result(20) == {"modo": "duplicado"}
+
+
+# ---------- Agente sin herramientas con tramos de volumen y vigencia ----------
+
+DISCO = [{"sku": "FR-102", "cantidad": 1}]
+
+
+def cambiar_lista(cfg_agente, precio):
+    conectar(cfg_agente, cfg_agente.database_url_admin).execute("UPDATE productos SET precio_cop = ? WHERE sku = 'FR-102'", (precio,))
+
+
+def vencer(cfg_agente, codigo):
+    conectar(cfg_agente, cfg_agente.database_url_admin).execute(
+        "UPDATE solicitudes SET vigencia_hasta = now() - interval '1 hour' WHERE codigo = ?", (codigo,))
+
+
+def test_un_si_a_una_cotizacion_vencida_muestra_el_total_actualizado_y_pide_confirmar_otra_vez(api, cfg_agente):
+    cot = cotizacion(api, items=DISCO)
+    mensaje(api, cot["codigo"])
+    assert "Total: $188.100" in turno(api, cot["codigo"], "quiere_comprar")["texto_final"]
+    cambiar_lista(cfg_agente, 210_000)
+    vencer(cfg_agente, cot["codigo"])
+    r = turno(api, cot["codigo"], "confirma_compra", "¡Compra hecha!")
+    assert r["texto_final"].startswith("Tu cotización venció; este es el total actualizado.\n\nEste es el resumen de tu compra:")
+    assert "Total: $199.500" in r["texto_final"] and r["texto_final"].endswith("¿Confirmas la compra? Responde sí o no.")
+    assert r["avisar_vendedor"] is False and "asesor" not in r["texto_final"]
+    r = turno(api, cot["codigo"], "confirma_compra")
+    assert r["avisar_vendedor"] is True and "$199.500" in r["correo"]["html"]
+
+
+def test_quiere_comprar_con_la_cotizacion_vencida_tambien_avisa_que_el_total_cambio(api, cfg_agente):
+    cot = cotizacion(api, items=DISCO)
+    mensaje(api, cot["codigo"])
+    cambiar_lista(cfg_agente, 210_000)
+    vencer(cfg_agente, cot["codigo"])
+    texto = turno(api, cot["codigo"], "quiere_comprar")["texto_final"]
+    assert texto.startswith("Tu cotización venció;") and "Total: $199.500" in texto
+
+
+def test_quiere_comprar_con_la_cotizacion_vigente_muestra_los_precios_conservados(api, cfg_agente):
+    cot = cotizacion(api, items=DISCO)
+    mensaje(api, cot["codigo"])
+    cambiar_lista(cfg_agente, 210_000)
+    texto = turno(api, cot["codigo"], "quiere_comprar")["texto_final"]
+    assert texto.startswith("Este es el resumen de tu compra:") and "Total: $188.100" in texto
+    r = turno(api, cot["codigo"], "confirma_compra")
+    assert r["avisar_vendedor"] is True and "$188.100" in r["correo"]["html"]
+
+
+@pytest.mark.parametrize("campos", [
+    {"respuesta": "Te queda en $1.000."}, {"respuesta": "Tienes 50 % de descuento."},
+    {"respuesta": "Te queda en $1.000.", "intencion": "consulta"}, {"respuesta": "¿Qué cambio?", "intencion": "modificar", "acciones": "[]"}])
+def test_una_cotizacion_sin_precios_responde_que_un_asesor_la_revisa(api, campos):
+    cot = cotizacion(api, items=[{"sku": "FR-101", "cantidad": 1}])  # pastillas de Mazda en un Logan: la revisa un asesor
+    assert mensaje(api, cot["codigo"])["modo"] == "respuesta_fija"  # queda vinculada y sin precios
+    r = api.post("/api/agente/salida", headers=H, data={"mensaje_id": "wamid.sp", "codigo": cot["codigo"]} | campos)
+    assert r.status_code == 200
+    texto = r.json()["texto_final"]
+    assert f"Un asesor está revisando tu cotización {cot['codigo']}" in texto
+    assert "$" not in texto and "%" not in texto and "None" not in texto and "quieres comprarla" not in texto
+
+
+def test_el_contexto_conserva_oficial_el_descuento_del_pedido_aunque_traiga_alternativas(api, cfg_agente):
+    cot = cotizacion(api, items=TRES)
+    ctx = json.loads(mensaje(api, cot["codigo"])["contexto_json"])
+    assert ctx["items"][0]["regla"] == "Descuento 6 %" and ctx["alternativas"]
+    # Se lee de la base: la salida volvería a calcular la lista y taparía un error del contexto.
+    pct = conectar(cfg_agente).execute("SELECT pct_oficiales FROM conversaciones_whatsapp WHERE solicitud_id = ?", (cot["id"],)).fetchone()[0]
+    assert json.loads(pct) == [6]
+    assert turno(api, cot["codigo"], "consulta", "Tienes 6 % de descuento.")["texto_final"] == "Tienes 6 % de descuento."
+
+
+def test_modificar_por_intencion_actualiza_el_tramo_que_ve_el_cliente(api):
+    cot = cotizacion(api, items=DISCO)
+    mensaje(api, cot["codigo"])
+    cantidad = lambda n: f'[{{"tipo":"cambiar_cantidad","sku":"FR-102","cantidad":{n}}}]'  # noqa: E731
+    sube = turno(api, cot["codigo"], "modificar", "Con 3 tienes 6 % de descuento.", cantidad(3))["texto_final"]
+    assert sube.startswith("Con 3 tienes 6 % de descuento.\n\nAsí queda tu cotización:") and sube.endswith("Total: $558.300")
+    baja = turno(api, cot["codigo"], "modificar", "Conservas el 6 % de descuento.", cantidad(1))["texto_final"]
+    assert "6 %" not in baja and baja.endswith("Total: $188.100")

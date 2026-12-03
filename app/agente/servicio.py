@@ -20,6 +20,7 @@ MAX_MENSAJE = 1000
 MAX_MENSAJES_DIA = 40
 TEXTO_SIN_CODIGO = ("¡Hola! Para atenderte por aquí, primero arma tu cotización en {catalogo} y toca «Seguir por WhatsApp». "
                     "Así te damos precios y existencias reales.")
+TEXTO_EN_REVISION = "Un asesor está revisando tu cotización {codigo} y te responde pronto."
 
 
 class Rechazo(Exception):
@@ -364,7 +365,7 @@ def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, t
             return _respuesta_fija(f"Tu cotización {s['codigo']} ya fue atendida por {s['vendedor'] or 'nuestro equipo'}. "
                                    f"Para una nueva compra, arma otra cotización en {catalogo}")
         if s["estado"] != "precio_enviado":
-            return _respuesta_fija(f"Un asesor está revisando tu cotización {s['codigo']} y te responde pronto.")
+            return _respuesta_fija(TEXTO_EN_REVISION.format(codigo=s["codigo"]))
         if len(texto) > MAX_MENSAJE:
             return _respuesta_fija("Tu mensaje es muy largo. ¿Me lo resumes en pocas líneas?")
         inicio_dia = datetime.now(horario.BOGOTA).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
@@ -396,7 +397,14 @@ def _lineas_oficiales(vista: dict) -> str:
     return "\n".join(lineas) + f"\nTotal: {correo_vendedor.pesos(vista['total'])}"
 
 
+def _sin_precios(vista: dict) -> bool:
+    """Todavía la revisa un asesor: no hay montos que mostrar."""
+    return vista["total"] is None or any(i["subtotal"] is None for i in vista["items"])
+
+
 def _resumen_oficial(vista: dict) -> str:
+    if _sin_precios(vista):
+        return TEXTO_EN_REVISION.format(codigo=vista["codigo"])
     return ("Te confirmo los valores oficiales de tu cotización:\n" + _lineas_oficiales(vista)
             + "\n¿Te ayudo con algo más o quieres comprarla?")
 
@@ -421,18 +429,21 @@ def _ejecutar_intencion(conn, cfg, s, mensaje_id: str, intencion: str, acciones:
             c = confirmar_compra(conn, cfg, codigo, resumen, objeciones)
             if c["ok"]:
                 return False, f"¡Listo! *{c['vendedor']['nombre']}* te va a llamar {c['plazo'].rstrip('.')}."
-            return False, ("En este momento no pude asignarte un asesor. Tu cotización sigue guardada: escríbeme "
-                           "«quiero comprar» en un rato para confirmarla.")
+            if not _vencida(s):  # si venció, sigue abajo: resumen con el total nuevo y otra confirmación
+                return False, ("En este momento no pude asignarte un asesor. Tu cotización sigue guardada: escríbeme "
+                               "«quiero comprar» en un rato para confirmarla.")
         if intencion in ("quiere_comprar", "confirma_compra"):  # un «sí» sin resumen previo vuelve a mostrar el resumen
             vista = preparar_compra(conn, cfg, codigo)["resumen"]
-            return False, ("Este es el resumen de tu compra:\n" + _lineas_oficiales(vista)
+            aviso = "Tu cotización venció; este es el total actualizado.\n\n" if _vencida(s) else ""  # s: antes de preparar
+            return False, (aviso + "Este es el resumen de tu compra:\n" + _lineas_oficiales(vista)
                            + "\n\n¿Confirmas la compra? Responde sí o no.")
         if confirmando:  # el «sí» solo vale justo después del resumen
             _conversacion(conn, s["id"], estado="abierta")
         if intencion != "modificar":
             return True, ""
         if acciones == []:  # la IA pregunta qué quiere; si además afirma un cambio, el cliente ve que no se hizo
-            return True, "Tu cotización sigue así:\n" + _lineas_oficiales(ver_cotizacion(conn, cfg, codigo))
+            vista = ver_cotizacion(conn, cfg, codigo)
+            return True, _resumen_oficial(vista) if _sin_precios(vista) else "Tu cotización sigue así:\n" + _lineas_oficiales(vista)
         if acciones is None:
             return False, "No pude hacer ese cambio. ¿Me dices el producto y la cantidad que quieres?"
         r = modificar_carrito(conn, cfg, codigo, acciones)

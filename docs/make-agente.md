@@ -29,7 +29,7 @@ Fije el **código de la cotización en la URL desde la salida de `entrada`**, nu
 | herramienta `buscar_alternativas` | `GET /api/agente/alternativas/{codigo}?categoria=&texto=` | — | hasta 5 `{sku, producto, categoria, existencias, precio}`, compatibles y con existencias |
 | herramienta `modificar_carrito` | `POST /api/agente/carrito/{codigo}` | JSON `{"acciones":[{"tipo":"agregar\|quitar\|cambiar_cantidad","sku":"FI-601","cantidad":3}]}`. Cualquier otro campo (por ejemplo, un precio) → 422. | `{ok, cambios[], rechazos[], cotizacion}` |
 | herramienta `preparar_compra` | `POST /api/agente/compra/{codigo}/preparar` | — | `{resumen: {items, total, vigencia_hasta, vehiculo}, pregunta: "¿Confirmas la compra?"}` |
-| herramienta `confirmar_compra` | `POST /api/agente/compra/{codigo}/confirmar` | JSON `{"resumen_conversacion":"…","objeciones":"…"}` | `{ok: true, vendedor: {nombre}, llamar_antes_de, plazo}`, o `{ok: false, error}` si no se pasó por preparar |
+| herramienta `confirmar_compra` | `POST /api/agente/compra/{codigo}/confirmar` | JSON `{"resumen_conversacion":"…","objeciones":"…"}` | `{ok: true, vendedor: {nombre}, llamar_antes_de, plazo}`, o `{ok: false, error}` si no se pasó por preparar, si la cotización venció (hay que preparar otra vez) o si no hay vendedores |
 | 5 · salida | `POST /api/agente/salida` | **formulario** `mensaje_id` (el de entrada), `codigo`, `respuesta` y, del agente sin herramientas, `intencion`, `acciones` (texto con la lista JSON), `resumen_conversacion`, `objeciones` | `{texto_final, avisar_vendedor, vendedor: {nombre, correo}, correo: {asunto, html}}` |
 
 Las violaciones de reglas de negocio (por ejemplo, la cotización ya confirmada o no vinculada) responden **409** con un mensaje que el agente puede repetir.
@@ -42,8 +42,8 @@ Las violaciones de reglas de negocio (por ejemplo, la cotización ya confirmada 
 | `intencion` | Qué hace `salida` | `texto_final` |
 |---|---|---|
 | `modificar` | Aplica `acciones` con las mismas reglas de `modificar_carrito` | Texto de la IA + «Así queda tu cotización». Si algo se rechaza, o `acciones` viene vacía o es inválida, se descarta el texto de la IA y se explica. Con `[]` (la IA pregunta algo): texto de la IA + «Tu cotización sigue así» |
-| `quiere_comprar` | Prepara la compra (`confirmando`) | Solo texto de la API: resumen oficial + «¿Confirmas la compra? Responde sí o no.» |
-| `confirma_compra` | Si está en `confirmando` y el cliente escribió **después** del resumen: asigna vendedor y `avisar_vendedor: true`. Si no: igual que `quiere_comprar`, nunca compra | Solo texto de la API |
+| `quiere_comprar` | Prepara la compra (`confirmando`) | Solo texto de la API: resumen oficial + «¿Confirmas la compra? Responde sí o no.» Si la cotización había vencido, empieza con «Tu cotización venció; este es el total actualizado.» |
+| `confirma_compra` | Si está en `confirmando` y el cliente escribió **después** del resumen: asigna vendedor y `avisar_vendedor: true`. Si no, o si la cotización venció: igual que `quiere_comprar`, nunca compra | Solo texto de la API. Sin vendedores activos, lo explica |
 | `consulta`, `no_confirma`, `pide_humano`, `fuera_de_tema`, vacía o cualquier otra | Anula una confirmación pendiente: el «sí» solo vale justo después del resumen | Texto de la IA |
 
 El `mensaje_id` de `salida` debe ser el mismo de `entrada`: con él se comprueba que el «sí» llegó después del resumen y que ese resumen, el último mensaje del agente a ese número, es de la misma cotización. Si no, se muestra el resumen otra vez. `acciones` solo se lee con `modificar`. Los rechazos de negocio llegan al cliente en `texto_final`, no como 409; el 409 queda para una cotización que no existe o no está vinculada.
@@ -53,7 +53,7 @@ El `mensaje_id` de `salida` debe ser el mismo de `entrada`: con él se comprueba
 - **Textos fijos (no gastan IA):** cuando no hay código o el código no existe; cuando el código ya está vinculado a otro número; cuando la cotización sigue en revisión (bandeja) o ya está cerrada («ya fue atendida por …»); con mensajes de más de 1.000 caracteres; y desde el mensaje 40 del día del mismo número.
 - **Duplicados:** el mismo `mensaje_id` de Meta → `modo: duplicado`. La misma salida repetida (incluso a la vez) devuelve el mismo texto, no repite el cambio del carrito y no vuelve a avisar al vendedor.
 - **Precios:** salen del mismo motor de la web (descuento de segmento, ofertas y piso de margen). Cada cambio recalcula el total y renueva la vigencia. Cambiar el carrito anula una confirmación pendiente.
-- **Revisión de montos:** si `respuesta` trae un monto o porcentaje que la API no entregó en esa conversación, `texto_final` se reemplaza por el resumen oficial y el mensaje queda con `requiere_revision = 1` (evidencia para la nota de IA).
+- **Revisión de montos:** si `respuesta` trae un monto o porcentaje que la API no entregó en esa conversación, `texto_final` se reemplaza por el resumen oficial (o, si la cotización aún no tiene precios, por el aviso de que un asesor la revisa) y el mensaje queda con `requiere_revision = 1` (evidencia para la nota de IA).
 - **Vendedor:** se asigna en orden de llegada (`ultima_asignacion`, `FOR UPDATE SKIP LOCKED`) entre los activos. `avisar_vendedor` sale `true` una sola vez.
 - **Datos personales:** el contexto para la IA lleva solo el nombre de pila. El número y el correo del cliente van solo en el correo al vendedor, que arma la API.
 
