@@ -131,6 +131,20 @@ resource "aws_cloudfront_response_headers_policy" "seguridad" {
       override     = true
     }
   }
+
+  # SR-30: los mismos que pone la API (app/main.py, PERMISOS).
+  custom_headers_config {
+    items {
+      header   = "Permissions-Policy"
+      value    = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+      override = true
+    }
+    items {
+      header   = "Cross-Origin-Opener-Policy"
+      value    = "same-origin"
+      override = true
+    }
+  }
 }
 
 # Reenvía todo lo que la API necesita: cookies de sesión, cadena de consulta y la

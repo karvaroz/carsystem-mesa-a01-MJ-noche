@@ -43,6 +43,8 @@ logging.getLogger("uvicorn.access").addFilter(_ocultar_token)
 # {fotos} es el origen del bucket de fotos: el navegador las sube (connect-src) y las muestra (img-src) directo de S3.
 CSP_APP: str = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:{fotos}; "
                 "font-src 'self'; connect-src 'self'{fotos}; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+# La interfaz no usa cámara, micrófono, ubicación ni pagos: las fotos se eligen con <input type="file"> (SR-30).
+PERMISOS: str = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
 
 CODIGOS = {400: "SOLICITUD_INVALIDA", 401: "NO_AUTENTICADO", 403: "SIN_PERMISO", 404: "NO_ENCONTRADO",
            409: "CONFLICTO", 413: "CUERPO_DEMASIADO_GRANDE", 422: "VALIDACION", 429: "DEMASIADAS_PETICIONES", 503: "NO_DISPONIBLE"}
@@ -74,8 +76,10 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
         if tarea:
             tarea.cancel()
 
+    # Con HTTPS (AWS) la documentación se apaga: en producción solo sirve de mapa a un atacante (SR-30).
     app = FastAPI(title="Carsystem 360 · MVP", version="1.0.0", lifespan=ciclo_de_vida,
-                  docs_url="/api/docs", redoc_url=None, openapi_url="/openapi.json")
+                  docs_url=None if cfg.https else "/api/docs", redoc_url=None,
+                  openapi_url=None if cfg.https else "/openapi.json")
     app.state.cfg = cfg
     app.state.limitador = LimitadorPG(cfg)
     csp_app = CSP_APP.format(fotos=f" {fotos_s3.origen(cfg)}" if cfg.imagenes_bucket else "")
@@ -91,6 +95,8 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
         respuesta.headers["X-Content-Type-Options"] = "nosniff"
         respuesta.headers["Referrer-Policy"] = "same-origin"
         respuesta.headers["X-Frame-Options"] = "DENY"
+        respuesta.headers["Permissions-Policy"] = PERMISOS
+        respuesta.headers["Cross-Origin-Opener-Policy"] = "same-origin"
         if cfg.https:
             respuesta.headers["Strict-Transport-Security"] = "max-age=31536000"
         return respuesta

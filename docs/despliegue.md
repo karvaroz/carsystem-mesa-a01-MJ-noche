@@ -13,7 +13,7 @@ CloudFront es la única entrada pública: sirve la interfaz exportada desde un b
 Nota: el bucle de recordatorios usa bloqueos de sesión de PostgreSQL (`pg_try_advisory_lock`), así que **no** debe haber un agrupador de conexiones en modo transacción delante de la base; la conexión directa a RDS es correcta.
 
 ## Cómo entra el personal
-Abra `https://<dominio>.cloudfront.net/login/` con el usuario y la contraseña que gerencia creó para usted (se crean con `scripts.crear_usuario`, ver el paso 10 del runbook). No hay usuarios ni contraseñas por defecto (SR-15). La documentación interactiva de la API (`/api/docs`) solo está disponible en la ejecución local: detrás de CloudFront no funciona (la política de encabezados de CloudFront reemplaza la CSP que necesita esa página y `/openapi.json` queda fuera de `/api/*`).
+Abra `https://<dominio>.cloudfront.net/login/` con el usuario y la contraseña que gerencia creó para usted (se crean con `scripts.crear_usuario`, ver el paso 10 del runbook). No hay usuarios ni contraseñas por defecto (SR-15). La documentación interactiva de la API (`/api/docs`) solo está disponible en la ejecución local: con `HTTPS=1` la API no publica `/api/docs` ni `/openapi.json` (SR-30), porque en producción solo serviría de mapa a un atacante.
 
 ## Controles activos
 | Control | Cómo |
