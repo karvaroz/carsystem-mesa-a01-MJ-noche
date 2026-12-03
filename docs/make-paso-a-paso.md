@@ -344,6 +344,7 @@ La API envía todos los correos a **un solo webhook** con un campo `tipo`; los t
 | El agente no llena `intencion` o `acciones` | Response format en *Text* | Cámbialo a *Data structure* (paso 6.9) |
 | El mensaje sale en Make pero no llega al celular | El número no está registrado, o pasaron más de 24 h desde el último mensaje del cliente | Registrar el número; que el cliente escriba primero |
 | Llega el resumen pero nunca el correo | El cliente no respondió «sí» justo después del resumen, o la ruta B1 tiene mal el filtro booleano | Usar **Boolean operators → Equal to → true** |
+| Con dos cotizaciones en el mismo celular, el agente responde sobre la otra | Un mensaje sin código usa siempre la cotización más reciente vinculada a ese número | Escribe el código en el mensaje, también al confirmar: `Sí, COT-XXXXX` |
 | Gmail: «invalid_grant» | Venció la autorización de la app de Google en modo de prueba | Publicar la app de Google y reautorizar la conexión |
 
 ---
