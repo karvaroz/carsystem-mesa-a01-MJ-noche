@@ -441,3 +441,35 @@ docker rm -f carsystem-vendedores-pruebas
 ```
 
 Opening a PR, merging, `terraform apply` and publishing are separate decisions for the owner. When publishing, Terraform goes **before** the frontend, or the new page answers 404.
+
+## Evidence (local, 2026-12-03)
+
+Environment: PostgreSQL 17 in a disposable container, Python packages from `requirements.txt`, Node 24. Nothing was checked in production.
+
+| Check | Result |
+|---|---|
+| Backend before the change (`612d616`) | 486 passed |
+| Backend after the review fixes, full suite | 499 passed (13 new) |
+| New backend tests before the code | Failed for the expected reason: 5 of 6 in Task 1 (the sixth pins existing behaviour) and 3 of 3 in Task 2 |
+| `eslint`, `tsc`, `verificar-out` | Pass |
+| `node --test tests/*.test.mjs` | 38 passed (3 new) |
+| `rutas.test.mjs` | 8 passed |
+
+**Browser** (Chromium, local API, synthetic data, 1366 and 375 px):
+
+| Criterion | Result |
+|---|---|
+| CA-01 | Passes: each deactivation shows its own warning, also for the last active seller; both were reactivated. The turn rule is covered by `test_gerencia_desactiva_vendedor_y_todo_va_al_otro` |
+| CA-02 | Passes: only the confirmed purchase offers the change, and the card shows the new seller. With no other active seller, it says so and links to Vendedores |
+| CA-03 | Passes: the conversation opens at the newest message (also after a failed load and «Reintentar»), shows `<script>` as text and hides the number. An adviser sees neither button, and the sellers page refuses them |
+| Menu | Passes: the last link is reached with mouse and keyboard |
+| Layout | Passes: no horizontal page scroll |
+| Console | Only the expected 401 of `/api/auth/yo` before login and the 403 for the adviser |
+
+- The labels «Último turno» and «Sin turnos aún» came after the browser check and were not viewed on screen.
+- **Found, not caused by this change:** closing any inbox dialog, old or new, leaves keyboard focus on the page body. Proposed as a separate task.
+- **Known limit:** the agent skips a seller whose row is locked. A purchase confirmed at the instant a change to the only active seller is being saved would be told that nobody is available. It was already possible before; it was read in the code, not reproduced.
+
+## Independent review (K024, K025)
+
+Reviewer: a separate agent session, not the author, read only. Reviewed `b127e71`, with a separate security pass. **Outcome: approve**, no blocking comments. Non-blocking, all fixed: the audit could record the wrong previous seller with two changes at once (reproduced), «Sin asignaciones» could mislead, three test gaps, and this section was missing.
