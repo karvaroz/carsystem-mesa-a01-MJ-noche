@@ -212,6 +212,24 @@ test("cualquier cambio en los datos descarta una aceptación y conserva lo escri
   assert.equal(b.aceptar(c, antes, false).aceptado, "")
   assert.deepEqual(b.cuerpoCierre(c).usar_apartadas_sin_confirmar, { "FR-101": 2 })
 })
+test("con una lista cortada en 100, una solicitud que no aparece conserva los últimos datos y se puede intentar", () => {
+  const lista = (n) => Array.from({ length: n }, (_, i) => s(i + 100)), ultima = s(7, { pedido: pedido(), items: [item(8, 12, 6, 0)] })
+  for (const datos of [{ pendientes: lista(100), abiertas: [] }, { pendientes: [], abiertas: lista(100) }]) {
+    assert.equal(b.enDialogo(datos, 7, ultima), ultima)
+    for (const d of ["pedido", "cierre"]) assert.equal(b.impedimento(b.enDialogo(datos, 7, ultima), d), "")
+    assert.match(b.avisoFuera(datos, 7), /primeras 100.*últimos datos/)
+    assert.equal(b.avisoFuera(datos, 100), "", "aparece en la lista")
+    const c = b.aceptar(avisada(), ultima, true)
+    assert.equal(b.conDatos(c, b.enDialogo(datos, 7, ultima)), c, "los datos no cambiaron: la aceptación sigue")
+  }
+  const completas = { pendientes: lista(99), abiertas: lista(99) }
+  assert.equal(b.enDialogo(completas, 7, ultima), undefined)
+  assert.match(b.impedimento(b.enDialogo(completas, 7, ultima), "cierre"), /ya no aparece/)
+  assert.equal(b.avisoFuera(completas, 7), "")
+  const nueva = s(7, { valor_cotizado: 5 })
+  assert.equal(b.enDialogo({ pendientes: lista(100), abiertas: [nueva] }, 7, ultima), nueva, "si aparece, valen los datos nuevos")
+  assert.equal(b.enDialogo({ pendientes: lista(100), abiertas: [] }, 8, ultima), undefined, "los últimos datos son de otra solicitud")
+})
 test("un diálogo no actúa sobre una solicitud que ya no está o ya se confirmó", () => {
   assert.match(b.impedimento(undefined, "cierre"), /ya no aparece en la bandeja/)
   assert.match(b.impedimento(undefined, "pedido"), /ya no aparece en la bandeja/)

@@ -255,6 +255,7 @@ No empiece si falta alguna:
 - [ ] **Archivos de `respaldos/`:** quién los borra y en qué plazo. Desde esta versión traen teléfonos y direcciones en texto legible, y nada los borra solo.
 - [ ] **Riesgos residuales** TH-15, TH-16, TH-19 y TH-20 ([modelo de amenazas](security/threat-model.md)): aceptados, con nombre y fecha.
 - [ ] **Procedimiento de crédito (SR-34):** el personal lo conoce. Antes de confirmar un pedido web de un cliente con crédito, o de cerrarlo como venta, llama a un contacto que ya estaba en los registros de la empresa, **nunca al teléfono del pedido**, o exige pago de contado.
+- [ ] **Festivos:** mientras el trabajo de festivos no esté incluido, una reserva sin confirmar puede vencer en un festivo, por ejemplo el 2026-12-08 (PD-03). El pedido sigue en la bandeja y se puede confirmar si hay unidades.
 - [ ] **Aviso al personal:** no cerrar pedidos web, ni registrar PQR, ni crear o editar productos, desde que empieza *Desplegar* hasta que quede en verde y recarguen la página. El servidor anterior no comprueba que el total sea el que aceptó el cliente.
 
 ### Pasos
@@ -426,9 +427,10 @@ La versión anterior funciona con la base migrada: no deshaga las migraciones ni
    - **Con crédito (`dias_credito` mayor que 0):** no necesita el teléfono del pedido. Hable con un contacto que ya esté en los registros de la empresa.
    - **Sin crédito:** si la solicitud tiene correo, la bandeja anterior lo muestra; escríbale. Si no tiene, o es urgente, lea los datos de **ese** pedido, uno a la vez, y llámelo:
      ```sql
-     SELECT telefono, entrega, municipio, direccion, notas FROM carsystem.pedidos WHERE solicitud_id = <número>;
+     SELECT telefono, entrega, municipio, direccion, notas FROM carsystem.pedidos WHERE solicitud_id = <número>
+       AND EXISTS (SELECT 1 FROM carsystem.solicitudes s WHERE s.solicitud_id = pedidos.solicitud_id AND s.estado = 'precio_enviado');
      ```
-     Son datos personales: no los guarde en un archivo, no los pegue en un chat ni haga capturas, y limpie la pantalla al terminar (`clear`). El teléfono no está verificado.
+     Son datos personales: no los guarde en un archivo, no los pegue en un chat ni haga capturas, y limpie la pantalla al terminar (`clear`). Solo salen los de una solicitud abierta: si no sale ninguna fila, ya está cerrada o el número no es. **Anote cada consulta** (número de la solicitud, fecha y motivo), **nunca los datos**: la base no registra quién los leyó. El teléfono no está verificado.
    - Después, cierre la solicitud en la bandeja anterior como venta o como perdida. Esa versión no respeta la reserva: antes de prometer la entrega, revise que haya unidades. Tampoco compara los totales: si el que muestra la bandeja no es el que aceptó el cliente (`SELECT total_cop FROM carsystem.pedidos WHERE solicitud_id = <número>;`), no la cierre como venta; acuerde el total, ciérrela como perdida y registre una nueva.
 5. **Borre los datos de entrega a mano,** porque la versión anterior no lo hace. Use la misma preparación de la conexión. Ejecútelo el mismo día y después **una vez por semana**, hasta publicar de nuevo esta versión o hasta que dé 0 y no queden pedidos con datos. Borra lo mismo que el sistema (teléfono, municipio, dirección y notas de las solicitudes cerradas hace más de 30 días) y deja un evento por pedido. No se puede deshacer:
    ```sql

@@ -115,6 +115,17 @@ type Datos = { pendientes: SolicitudBandeja[]; abiertas: SolicitudBandeja[] }
 /** La solicitud como llegó en la última carga: un diálogo no guarda una copia. */
 export const porId = ({ pendientes, abiertas }: Datos, id: number) => [...abiertas, ...pendientes].find((s) => s.id === id)
 
+const algunaCortada = ({ pendientes, abiertas }: Datos) => pendientes.length >= MAXIMO || abiertas.length >= MAXIMO
+
+/** La solicitud de un diálogo abierto. Si no aparece y hay una lista cortada puede seguir abierta fuera de las 100: valen los últimos
+ *  datos que se vieron y decide la API. Con las listas completas, ya no está. */
+export const enDialogo = (datos: Datos, id: number, ultima: SolicitudBandeja | null) =>
+  porId(datos, id) ?? (ultima?.id === id && algunaCortada(datos) ? ultima : undefined)
+
+export const avisoFuera = (datos: Datos, id: number) =>
+  algunaCortada(datos) && !porId(datos, id)
+    ? `Esta solicitud no está entre las primeras ${MAXIMO}: puede seguir abierta o puede que otra persona la haya cerrado. Se muestran los últimos datos; el sistema los revisa al enviar.` : ""
+
 /** Por qué el diálogo ya no puede actuar; vacío si puede. */
 export const impedimento = (s: SolicitudBandeja | undefined, dialogo: "pedido" | "cierre") =>
   !s ? "Esta solicitud ya no aparece en la bandeja: puede que otra persona la haya cerrado. Cierre esta ventana y búsquela en «Cerradas»."

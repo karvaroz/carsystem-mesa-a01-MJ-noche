@@ -26,8 +26,8 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { mailto, api, ApiError, fecha, pesos, type PedidoBandeja, type SolicitudBandeja } from "@/lib/api"
 import {
-  aceptar, alcance, avisoCorte, buscar, cambiarVenta, cierreNuevo, compraConfirmada, conDatos, condicionPago, cuenta, cuerpoCierre, detallePorCerrar,
-  detalleSinResponder, enlaceTelefono, impedimento, nombreProducto, porId, puedeCambiarVendedor, recordatorioCredito, resumen, textoConfirmar, textoEntrega, textoReserva,
+  aceptar, alcance, avisoCorte, avisoFuera, buscar, cambiarVenta, cierreNuevo, compraConfirmada, conDatos, condicionPago, cuenta, cuerpoCierre, detallePorCerrar,
+  detalleSinResponder, enDialogo, enlaceTelefono, impedimento, nombreProducto, porId, puedeCambiarVendedor, recordatorioCredito, resumen, textoConfirmar, textoEntrega, textoReserva,
   textoReservado, trasRechazo, type Cierre,
 } from "@/lib/bandeja"
 import { cn } from "@/lib/utils"
@@ -107,6 +107,7 @@ export default function Bandeja() {
   const [envio, setEnvio] = useState<{ s: SolicitudBandeja; precio: VistaPrecio } | null>(null)
   const [cierre, setCierre] = useState<Cierre | null>(null)
   const [pedido, setPedido] = useState<{ id: number; error: string } | null>(null)
+  const [ultima, setUltima] = useState<SolicitudBandeja | null>(null) // lo último que se vio de la solicitud del diálogo abierto
   const [conversacion, setConversacion] = useState<SolicitudBandeja | null>(null)
   const [cambioVendedor, setCambioVendedor] = useState<SolicitudBandeja | null>(null)
   const esGerencia = usuario?.rol === "gerencia"
@@ -125,11 +126,15 @@ export default function Bandeja() {
     const destino = origen.current?.isConnected ? origen.current : document.querySelector("#pestanas-bandeja [role=tab][aria-selected=true]")
     if (destino instanceof HTMLElement) destino.focus()
   }
-  const abrirCierre = (s: SolicitudBandeja, resultado: Cierre["resultado"]) => { recordarFoco(); setCierre(cierreNuevo(s.id, resultado)) }
+  const abrirCierre = (s: SolicitudBandeja, resultado: Cierre["resultado"]) => { recordarFoco(); setUltima(s); setCierre(cierreNuevo(s.id, resultado)) }
 
   // Los dos diálogos leen la solicitud de la última carga, no una copia de cuando se abrieron.
-  const sPedido = pedido ? porId(datos, pedido.id) : undefined
-  const sCierre = cierre ? porId(datos, cierre.id) : undefined
+  const abierta = pedido?.id ?? cierre?.id
+  const hallada = abierta === undefined ? undefined : porId(datos, abierta)
+  if (hallada && hallada !== ultima) setUltima(hallada)
+  const fuera = abierta === undefined ? "" : avisoFuera(datos, abierta)
+  const sPedido = pedido ? enDialogo(datos, pedido.id, ultima) : undefined
+  const sCierre = cierre ? enDialogo(datos, cierre.id, ultima) : undefined
   const noPedido = pedido ? impedimento(sPedido, "pedido") : ""
   const noCierre = cierre ? impedimento(sCierre, "cierre") : ""
   if (cierre && sCierre) {
@@ -148,7 +153,7 @@ export default function Bandeja() {
 
   /** Para los diálogos del pedido y del cierre: el error se queda en el diálogo, con el mensaje de la API tal como llega. La lista se
    *  vuelve a pedir siempre: un rechazo suele indicar que lo que se ve ya cambió. */
-  async function enDialogo(id: number, f: () => Promise<void>, rechazo: (mensaje: string, campos: Record<string, string>) => void) {
+  async function enviarDialogo(id: number, f: () => Promise<void>, rechazo: (mensaje: string, campos: Record<string, string>) => void) {
     setOcupado(id)
     try {
       await f()
@@ -169,7 +174,7 @@ export default function Bandeja() {
     if (!pedido) return
     const { id } = pedido
     setPedido({ id, error: "" })
-    await enDialogo(id, async () => {
+    await enviarDialogo(id, async () => {
       await api("POST", `/api/solicitudes/${id}/pedido/confirmar`)
       avisos.exito(`#${id}: pedido confirmado. Cuando lo entregue, ciérrelo en «Por cerrar».`)
     }, (error) => setPedido({ id, error }))
@@ -203,7 +208,7 @@ export default function Bandeja() {
     if (!cierre) return
     const { id } = cierre
     setCierre({ ...cierre, error: "" })
-    await enDialogo(id, async () => {
+    await enviarDialogo(id, async () => {
       const res = await api<RespuestaCierre>("POST", `/api/solicitudes/${id}/cierre`, cuerpoCierre(cierre))
       const reorden = res.reorden.length ? ` Reordenar: ${res.reorden.map((x) => `${x.sku} (quedan ${x.existencias}, mínimo ${x.stock_minimo})`).join(", ")}.` : ""
       avisos.exito(`#${id} cerrada como ${res.resultado}${res.valor_cop ? ` por ${pesos(res.valor_cop)}` : ""}.${reorden}`)
@@ -347,7 +352,7 @@ export default function Bandeja() {
                       </>
                     ) : (
                       <>
-                        {porConfirmar && <Button variant="acento" onClick={() => { recordarFoco(); setPedido({ id: s.id, error: "" }) }}>Confirmar pedido</Button>}
+                        {porConfirmar && <Button variant="acento" onClick={() => { recordarFoco(); setUltima(s); setPedido({ id: s.id, error: "" }) }}>Confirmar pedido</Button>}
                         <Button variant={porConfirmar ? "outline" : "acento"} onClick={() => abrirCierre(s, "ganada")}>Cerrar solicitud</Button>
                         {!!s.envio_pendiente && <Button variant="outline" disabled={ocupado === s.id} title="El sistema no volverá a enviarle esta cotización"
                           onClick={() => accion(s.id, async () => { await api("POST", `/api/solicitudes/${s.id}/correo-manual`); avisos.exito(`#${s.id}: queda como respondida.`) })}>Ya le escribí</Button>}
@@ -408,6 +413,7 @@ export default function Bandeja() {
               {noPedido && <Alerta><p>{noPedido}</p></Alerta>}
               {sPedido?.pedido && !noPedido && (
                 <div className="grid gap-3">
+                  <Recordatorio texto={fuera} />
                   <Recordatorio texto={recordatorioCredito(sPedido)} />
                   <div className="grid gap-1 rounded-lg bg-muted/60 p-3 text-sm">
                     {sPedido.items.map((i) => <p key={i.sku}>{i.cantidad} × {i.sku} {nombreProducto(i)}</p>)}
@@ -435,6 +441,7 @@ export default function Bandeja() {
               {cierre && noCierre && <>{cierre.error && <Alerta><p>{cierre.error}</p></Alerta>}<Alerta><p>{noCierre}</p></Alerta></>}
               {cierre && sCierre && (
                 <div className="grid gap-4">
+                  <Recordatorio texto={fuera} />
                   {sCierre.estado === "precio_enviado" && (
                     <div className="grid gap-1.5"><Label htmlFor="resultado">Resultado</Label>
                       <NativeSelect id="resultado" className="w-full" value={cierre.resultado} disabled={ocupado !== null} onChange={(e) => setCierre(cambiarVenta(cierre, { resultado: e.target.value as Cierre["resultado"] }))}>

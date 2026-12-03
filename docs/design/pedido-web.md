@@ -340,7 +340,7 @@ El pedido aparece primero en «Requieren acción» mientras su reserva siga acti
 **Cómo quedó:**
 - **Aceptar el aviso de BR-19** es una casilla. Vale para un solo envío: se descarta si la venta cambia, si cambian los datos de la solicitud, si la API la rechaza o si se cierra el diálogo. Manda las unidades del aviso; la página no acepta por su cuenta.
 - **Crédito:** el recordatorio de SR-34 sale junto al teléfono del pedido y en los dos diálogos.
-- **Diálogos de confirmar y cerrar:** leen la solicitud de la última carga, y la lista se vuelve a pedir después de cada rechazo. Conservan lo escrito. Si la solicitud ya no aparece, lo dicen y no dejan seguir.
+- **Diálogos de confirmar y cerrar:** leen la solicitud de la última carga, y la lista se vuelve a pedir después de cada rechazo. Conservan lo escrito. Si la solicitud ya no aparece y las listas están completas, lo dicen y no dejan seguir. Si una lista está cortada en 100 y la solicitud no aparece, dicen que puede estar fuera de las primeras 100, muestran los últimos datos y dejan enviar: decide la API.
 - **Nombres (BR-21):** si el producto cambió de nombre, la tarjeta y los dos diálogos dicen «Nombre aceptado (hoy se llama «Nombre de hoy»)». En *Cerradas* sale solo el nombre aceptado.
 - **Unidades apartadas:** cada repuesto separa las confirmadas («no se pueden usar») de las que están sin confirmar.
 - **Indicadores:** una solicitud que está en las dos listas cuenta una sola vez: en «Requieren acción», no en «Por cerrar», ni en el número ni en el detalle. Si la lista de la que sale está cortada, el número lleva «+».
