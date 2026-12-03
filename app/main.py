@@ -19,6 +19,7 @@ from app.auth.seguridad import LimitadorPG
 from app.config import Config, cargar_config
 from app.db.conexion import VERSION, conectar, version_esquema
 from app.integraciones import fotos_s3, seguimiento
+from app.limite_cuerpo import LimiteCuerpo
 from app.reglas import precio
 
 FRONTEND = Path(os.environ.get("CARSYSTEM_FRONTEND", Path(__file__).resolve().parent.parent / "frontend" / "out"))
@@ -44,7 +45,7 @@ CSP_APP: str = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-sr
                 "font-src 'self'; connect-src 'self'{fotos}; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 
 CODIGOS = {400: "SOLICITUD_INVALIDA", 401: "NO_AUTENTICADO", 403: "SIN_PERMISO", 404: "NO_ENCONTRADO",
-           409: "CONFLICTO", 422: "VALIDACION", 429: "DEMASIADAS_PETICIONES", 503: "NO_DISPONIBLE"}
+           409: "CONFLICTO", 413: "CUERPO_DEMASIADO_GRANDE", 422: "VALIDACION", 429: "DEMASIADAS_PETICIONES", 503: "NO_DISPONIBLE"}
 
 
 def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> FastAPI:
@@ -78,6 +79,7 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
     app.state.cfg = cfg
     app.state.limitador = LimitadorPG(cfg)
     csp_app = CSP_APP.format(fotos=f" {fotos_s3.origen(cfg)}" if cfg.imagenes_bucket else "")
+    app.add_middleware(LimiteCuerpo)  # antes de encabezados(): el primero que se agrega queda más adentro
 
     @app.middleware("http")
     async def encabezados(request: Request, call_next):

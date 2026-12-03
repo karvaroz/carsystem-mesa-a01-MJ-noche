@@ -12,7 +12,8 @@
 | Autorización | Se verifica **en la API**, por endpoint (columna Rol). La interfaz solo oculta botones |
 | Validación | Pydantic estricto: tipos, longitudes máximas, listas cerradas, correo válido. Campos desconocidos → 422 |
 | Errores | `{"error": {"codigo": "VALIDACION", "mensaje": "texto para el usuario", "campos": {...}}}`. Sin trazas ni SQL en la respuesta |
-| Códigos | 200, 201, 400, 401 (sin sesión), 403 (rol), 404, 409 (estado o existencias en conflicto), 422 (validación), 429 (límite), 503 (dependencia caída) |
+| Códigos | 200, 201, 400, 401 (sin sesión), 403 (rol), 404, 409 (estado o existencias en conflicto), 413 (cuerpo demasiado grande), 422 (validación), 429 (límite), 503 (dependencia caída) |
+| Tamaño del cuerpo | Máximo 65.536 bytes (64 KiB) en todas las rutas, contados al recibirlos, con o sin `Content-Length`. Si una ruta lee más, responde 413 `{"error": {"codigo": "CUERPO_DEMASIADO_GRANDE", "mensaje": "La solicitud es demasiado grande."}}`. `POST /api/agente/entrada` y `/salida` conservan su tope de 20.000 bytes, con el mismo código. El texto válido más largo (`/api/agente/compra/{codigo}/confirmar`, 2 × 4.000 caracteres) ocupa unos 32 KB en UTF-8: envíe los caracteres en UTF-8, no como `\uXXXX`. Las fotos van directo a S3 |
 | Límites | `POST /solicitudes` y `POST /auth/login` limitados por IP (valor [DD-09]); 5 intentos fallidos bloquean el usuario un tiempo [DD-07] |
 | Idempotencia | `POST /solicitudes` acepta `Idempotency-Key`; la misma clave devuelve la misma solicitud |
 | Paginación | `?limite=50&desde=<id>` en listas (bandeja, auditoría) |
@@ -43,7 +44,7 @@
 | `GET /api/kpi/solicitudes` | powerbi | solicitudes, cierres | → filas sin nombre ni correo: `{id, canal, segmento, campana, first_message_at, price_sent_at, estado}` | R1-10, H4 |
 | `GET /api/clientes?q` | asesor, gerencia | clientes | → hasta 100 `{id, nombre, segmento, ciudad, condicion_pago, dias_credito, tiene_correo}`; nunca el correo (SR-18) | SEC-05 |
 | `POST /api/clientes` | **gerencia** | clientes, auditoria | `{nombre, segmento, ciudad, dias_credito, correo?, acepta_ley_1581}` → 201 `{id}`; el código lo asigna la API. Correo de otro cliente: 409; sin autorización de datos: 422. La auditoría no guarda nombre ni correo. Aprobado por el dueño el 2026-12-02 | NEG-11 |
-| `PUT /api/clientes/{id}` | gerencia | clientes | `{nombre, segmento, ciudad, dias_credito}` (0 = contado) | NEG-11 |
+| `PUT /api/clientes/{id}` | gerencia | clientes, auditoria | `{nombre, segmento, ciudad, dias_credito, correo?}` (0 = contado). Sin `correo` se conserva el registrado; `null` lo quita y detiene los correos automáticos; al volver a tener uno, los recordatorios se cuentan desde ese momento; el de otro cliente: 409. La auditoría guarda «agregado», «corregido» o «quitado», no la dirección. Cambio del correo aprobado por el dueño el 2026-12-03 | NEG-11 |
 | `GET, POST /api/campanas` · `PUT /api/campanas/{id}` | gerencia | campanas | `{nombre, canal, tipo, fecha_inicio, fecha_fin, objetivo, inversion_cop}`; el código lo asigna la API. Las del expediente no se editan (409) | NEG-01, NEG-02 |
 | `GET, POST /api/conocimiento` · `PUT /api/conocimiento/{id}` | gerencia | conocimiento | `{pregunta, respuesta, activo}`; sin precios (422) y con 40 activas como máximo (409) | NEG-05 |
 | `GET /api/kpi/publico` | público | Igual que `/api/kpi` | → `{generado_en, indicadores (KPI-01…04), segmentos, campanas}`: solo agregados, con inversión y ventas por campaña, **sin datos personales**. Se recalcula como máximo una vez por minuto. Aprobado por el dueño el 2026-12-02 (proyecto educativo) | R2-11 |
