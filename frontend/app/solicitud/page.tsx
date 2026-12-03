@@ -18,6 +18,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
 import { api, ApiError, fecha, ORIGENES, pesos, type ItemSolicitud, type Producto } from "@/lib/api"
 import { campanaRecordada, agregar, cambiarCantidad, MAX_ITEMS, quitar, recordarCampana, useCesta, vaciar } from "@/lib/cotizacion"
+import { recordarCotizacion } from "@/lib/whatsapp"
 
 type Respuesta = { id: number; estado: string; mensaje: string; correo_enviado?: boolean; whatsapp_url?: string | null; precio_total?: number; vigencia_hasta?: string; items?: ItemSolicitud[] }
 const PASOS: DriveStep[] = [
@@ -87,6 +88,7 @@ function Formulario() {
         mensaje: f.mensaje || null, acepta_ley_1581: ley, autoriza_seguimiento: seguimiento,
       }, { "Idempotency-Key": clave })
       vaciar()
+      recordarCotizacion(r.whatsapp_url)
       setRespuesta(r)
       window.scrollTo({ top: 0 })
     } catch (ex) {

@@ -9,7 +9,7 @@ Implementa la parte de API de `automatizacion_ia_make.md`. Lo que se configura f
 | Variable | Uso |
 |---|---|
 | `AGENTE_KEY` | Secreto que Make envía en el encabezado `X-Agente-Key`. Sin ella todo `/api/agente/*` responde **503** (apagado); con una clave incorrecta, **401**. |
-| `WHATSAPP_NUMERO` | Número del agente (solo dígitos). La API arma `whatsapp_url` = `https://wa.me/<número>?text=Hola, quiero continuar con mi cotización COT-XXXXX`. |
+| `WHATSAPP_NUMERO` | Número del agente (solo dígitos). La API arma `whatsapp_url` = `https://wa.me/<número>?text=Hola, quiero continuar con mi cotización COT-XXXXX`. También muestra el botón flotante de la web (`GET /api/contacto`): sin código en el mensaje, un número que no tiene cotizaciones vinculadas recibe el texto fijo con el enlace al catálogo, que no gasta IA; si tiene una, sigue con la última. |
 | `VENDEDOR_n_NOMBRE`, `VENDEDOR_n_CORREO` | Se cargan al arrancar **solo si la tabla `vendedores` está vacía**. Después, gerencia los activa o desactiva con la API (`/api/vendedores`). |
 
 ## URL base
@@ -60,7 +60,7 @@ El `mensaje_id` de `salida` debe ser el mismo de `entrada`: con él se comprueba
 ## Gerencia
 - `GET /api/vendedores` y `PATCH /api/vendedores/{id}` con `{activo}`: un vendedor inactivo deja de recibir compras.
 - `PATCH /api/solicitudes/{id}/vendedor` con `{vendedor_id}`: reasigna una compra. Queda en la auditoría.
-- En la bandeja, la API trae `codigo`, `estado_conversacion` y `vendedor` de cada solicitud. Al 3 de diciembre de 2026 la página todavía no los muestra.
+- En la bandeja, cada solicitud trae `codigo`, `estado_conversacion` y `vendedor`. La página muestra el código, el vendedor y, con `compra_confirmada`, la insignia «Compra confirmada por WhatsApp»; esas compras van primero en «Por cerrar».
 
 ## Instrucciones del agente
 - Sin herramientas (el de la guía): [docs/prompts/agente_v2.md](prompts/agente_v2.md).
