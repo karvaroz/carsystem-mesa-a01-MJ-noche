@@ -23,7 +23,10 @@ CREATE TABLE IF NOT EXISTS pedidos (
   -- Un CHECK pasa si su expresión es NULL: cada término es booleano no nulo (IS [NOT] NULL), así que faltar falla.
   CONSTRAINT pedidos_telefono_requerido CHECK (datos_borrados_en IS NOT NULL OR telefono IS NOT NULL),
   CONSTRAINT pedidos_domicilio_requerido CHECK (datos_borrados_en IS NOT NULL OR entrega <> 'domicilio'
-    OR (municipio IS NOT NULL AND direccion IS NOT NULL)),
+    OR (municipio IS NOT NULL AND COALESCE(btrim(direccion), '') <> '')),
+  -- Un pedido marcado como borrado no conserva ningún dato personal.
+  CONSTRAINT pedidos_borrado_sin_datos CHECK (datos_borrados_en IS NULL
+    OR (telefono IS NULL AND municipio IS NULL AND direccion IS NULL AND notas IS NULL)),
   CONSTRAINT pedidos_confirmacion_completa CHECK ((confirmado_en IS NULL) = (confirmado_por IS NULL))
 );
 

@@ -48,12 +48,80 @@ def test_cerrar_la_solicitud_libera_la_reserva(cliente, cfg):
     assert disponible(conn) == (12, 0, 12)
 
 
-def test_domicilio_exige_municipio_y_direccion(cliente, cfg):
+BASE = {"entrega": "recoger", "telefono": "3001112233", "total_cop": 128000}
+
+
+def insertar(conn, sid, **campos):
+    """INSERT de un pedido con BASE y los cambios dados; un valor None se manda como NULL."""
+    f = {**BASE, **campos}
+    columnas = ", ".join(f)
+    marcas = ", ".join("?" for _ in f)
+    conn.execute(f"INSERT INTO pedidos (solicitud_id, autoriza_datos_en, reservado_hasta, {columnas})"
+                 f" VALUES (?, now(), now(), {marcas})", (sid, *f.values()))
+
+
+@pytest.mark.parametrize("campos", [
+    {"direccion": "Calle 10 # 20-30"}, {"municipio": "Bello"}, {}])
+def test_domicilio_exige_municipio_y_direccion(cliente, cfg, campos):
+    conn = conectar(cfg)
+    sid = cotizar(cliente)["id"]
+    with pytest.raises(psycopg.errors.CheckViolation) as exc:
+        insertar(conn, sid, entrega="domicilio", **campos)
+    assert exc.value.diag.constraint_name == "pedidos_domicilio_requerido"
+
+
+@pytest.mark.parametrize("direccion", ["", "   "])
+def test_domicilio_no_acepta_direccion_en_blanco(cliente, cfg, direccion):
+    conn = conectar(cfg)
+    sid = cotizar(cliente)["id"]
+    with pytest.raises(psycopg.errors.CheckViolation) as exc:
+        insertar(conn, sid, entrega="domicilio", municipio="Bello", direccion=direccion)
+    assert exc.value.diag.constraint_name == "pedidos_domicilio_requerido"
+
+
+def test_domicilio_completo_y_domicilio_borrado_se_aceptan(cliente, cfg):
+    conn = conectar(cfg)
+    insertar(conn, cotizar(cliente)["id"], entrega="domicilio", municipio="Bello", direccion="Calle 10 # 20-30")
+    sid = cotizar(cliente, correo="otro@example.com")["id"]
+    conn.execute("INSERT INTO pedidos (solicitud_id, entrega, total_cop, autoriza_datos_en, reservado_hasta, datos_borrados_en)"
+                 " VALUES (?, 'domicilio', 128000, now(), now(), now())", (sid,))
+
+
+@pytest.mark.parametrize("campos", [
+    {"telefono": "2001112233"}, {"telefono": "300111223"}, {"telefono": "3001112233a"}, {"telefono": "6011122"},
+    {"municipio": "Rionegro"}, {"entrega": "envio"},
+    {"direccion": "x" * 161}, {"notas": "x" * 301}, {"total_cop": 0}, {"total_cop": -5}])
+def test_valores_invalidos_se_rechazan(cliente, cfg, campos):
     conn = conectar(cfg)
     sid = cotizar(cliente)["id"]
     with pytest.raises(psycopg.errors.CheckViolation):
-        conn.execute("INSERT INTO pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta)"
-                     " VALUES (?, 'domicilio', '3001112233', 128000, now(), now())", (sid,))
+        insertar(conn, sid, **campos)
+
+
+@pytest.mark.parametrize("campos", [{"telefono": "6041112233"}, {"direccion": "x" * 160}, {"notas": "x" * 300}])
+def test_valores_en_el_limite_se_aceptan(cliente, cfg, campos):
+    conn = conectar(cfg)
+    insertar(conn, cotizar(cliente)["id"], **campos)
+
+
+def test_pedidos_tiene_rls_activa(cfg):
+    conn = conectar(cfg, cfg.database_url_admin)
+    assert conn.execute("SELECT relrowsecurity FROM pg_class WHERE oid = 'carsystem.pedidos'::regclass").fetchone()[0] == 1
+    assert conn.execute("SELECT 1 FROM pg_policies WHERE tablename = 'pedidos' AND policyname = 'api'").fetchone()
+
+
+def test_marcar_borrado_exige_limpiar_los_cuatro_datos(cliente, cfg):
+    conn = conectar(cfg)
+    sid = cotizar(cliente)["id"]
+    insertar(conn, sid, entrega="domicilio", municipio="Bello", direccion="Calle 10 # 20-30", notas="Timbre roto")
+    for limpiar in ("telefono", "municipio", "direccion", "notas"):
+        otros = {"telefono": "NULL", "municipio": "NULL", "direccion": "NULL", "notas": "NULL"} | {limpiar: limpiar}
+        with pytest.raises(psycopg.errors.CheckViolation) as exc:
+            conn.execute("UPDATE pedidos SET datos_borrados_en = now(), " + ", ".join(
+                f"{c} = {v}" for c, v in otros.items()) + " WHERE solicitud_id = ?", (sid,))
+        assert exc.value.diag.constraint_name == "pedidos_borrado_sin_datos"
+    conn.execute("UPDATE pedidos SET datos_borrados_en = now(), telefono = NULL, municipio = NULL, direccion = NULL,"
+                 " notas = NULL WHERE solicitud_id = ?", (sid,))
 
 
 def test_confirmado_en_y_por_van_juntos(cliente, cfg):
