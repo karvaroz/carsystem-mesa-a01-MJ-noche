@@ -232,11 +232,31 @@ Environment: PostgreSQL 17 in a disposable container, Python packages from `requ
 
 | Check | Result |
 |---|---|
-| Backend, full suite | 684 passed (19 new; 665 before) |
+| Backend, full suite | 685 passed on `61ac727` (20 new; 665 before) |
 | New tests before the code | Failed for the expected reason: 2 of 2 in Task 1 (no permission), 13 of 13 in Task 2 (no `festivos` argument), 10 in Task 3 (no routes) |
-| `eslint`, `tsc`, `verificar-out`; `node --test`; `rutas.test.mjs` | Pass; 76 passed (3 new); 8 passed |
+| `eslint`, `tsc`, `verificar-out`; `node --test`; `rutas.test.mjs` | Pass; 80 passed after the merge with `main` (3 new here); 8 passed |
 | Upgrade from the release in production (`eb7ec82`, version 8) | `python -m app.db.cargar` reaches version 11; the 8 holidays stay |
 
 **Browser** (Chromium, on that upgraded database, 1366 and 375 px): 22 checks pass at each size. They cover adding, editing and deleting a holiday; past and repeated dates refused; past ones without buttons; the notice for next year; a failed save and the question before discarding; adding and renaming a supplier, and the product showing the new name; the audit page; the address of each tab; an adviser refused; no horizontal scroll and no unexpected console errors.
 
 **Different from the plan:** `confirmar_compra` takes `festivos` as optional and reads them itself when missing, because `app/api/agente.py` calls it. It never ignores them.
+
+## Review (2026-12-03)
+
+Reviewer: an independent agent session, not an author, read only. Approval APR-TABLAS-01, TASK-TAB-03.
+
+| Commits | General pass | Security pass |
+|---|---|---|
+| `origin/main...169337a` | Approve, four non-blocking findings | No findings |
+| `169337a..61ac727`: merge of the login fixes from `main`, and the answers to the four findings | Approve, if the full suite passes on that commit (it does, see above) | No findings |
+
+| Finding | Answer |
+|---|---|
+| A stale product form brings the old supplier back | Behaviour kept. The limit is now in `interface-spec.md` too |
+| With 31 closed days in a row, `/confirmar` failed after saving the purchase | Fixed: the call date is computed inside the transaction. The new test failed before the change |
+| `pedido-web.md` said the call date ignores holidays | Corrected |
+| The test of two registrations at once did not force them to overlap | It holds the lock until both wait. It fails if the lock is removed from the route |
+
+Left as is: no test crosses the supplier page with the product form. Both take the same lock.
+
+**Order of the migrations.** The owner decided that this goes into `main` before web orders («Festivos first»), so this migration is v11 and `feat/pedido-web` takes v12. The documents say so since the commit that adds this section, which changes only documents.
