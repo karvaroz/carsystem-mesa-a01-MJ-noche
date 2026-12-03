@@ -37,9 +37,10 @@ test("sin rango en la línea, el año se valida contra los años que ofrece el s
   assert.deepEqual(vehiculoValido(vehiculos, v("Chevrolet", "Spark", "1999")), v("Chevrolet", "Spark"))
   assert.deepEqual(vehiculoValido(vehiculos, v("", "", "2027")), vacio)
 })
-test("sin lista de vehículos no hay con qué validar y todo se ignora", () => {
+test("sin lista de vehículos solo se acepta un año suelto del rango fijo del selector", () => {
   assert.deepEqual(vehiculoValido([], v("Mazda", "3", "2016")), vacio)
-  assert.deepEqual(vehiculoValido([], v("", "", "2016")), vacio)
+  assert.deepEqual(vehiculoValido([], v("", "", "2016")), v("", "", "2016"))
+  assert.deepEqual(vehiculoValido([], v("", "", "1800")), vacio)
 })
 test("el resultado siempre aparece entre las opciones del selector", () => {
   const r = vehiculoValido(vehiculos, v("Mazda", "2", "2016"))
@@ -62,6 +63,12 @@ test("con vehículo en la dirección se espera la lista", () => {
 })
 test("si la lista no cargó se pide el catálogo completo y la dirección se deja como está", () => {
   assert.deepEqual(resolverVehiculo("fallo", v("Mazda", "3", "2016")), { vehiculo: vacio, limpiar: false })
+})
+test("si la lista no cargó, un año solo se sigue buscando (el selector tiene un rango fijo)", () => {
+  assert.deepEqual(resolverVehiculo("fallo", v("", "", "2016")), { vehiculo: v("", "", "2016"), limpiar: false })
+  assert.deepEqual(resolverVehiculo("fallo", v("Mazda", "", "2016")), { vehiculo: vacio, limpiar: false })
+  assert.deepEqual(resolverVehiculo("fallo", v("", "", "1800")), { vehiculo: vacio, limpiar: false })
+  assert.deepEqual(resolverVehiculo([], v("", "", "2016")), { vehiculo: v("", "", "2016"), limpiar: false })
 })
 test("con la lista, lo válido se usa y lo inválido se limpia de la dirección", () => {
   assert.deepEqual(resolverVehiculo(vehiculos, v("Mazda", "3", "2016")), { vehiculo: v("Mazda", "3", "2016"), limpiar: false })

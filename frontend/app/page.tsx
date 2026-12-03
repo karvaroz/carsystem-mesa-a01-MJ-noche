@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { Suspense, useEffect, useMemo, useState } from "react"
+import { Suspense, useEffect, useMemo, useRef, useState } from "react"
 import type { DriveStep } from "driver.js"
 
 import { useAvisos } from "@/components/avisos"
@@ -63,6 +63,10 @@ function CatalogoContenido() {
   const pm = params.get("marca") ?? ""
   const pl = params.get("linea") ?? ""
   const pa = params.get("anio") ?? ""
+  // Búsqueda enviada por el cliente cuyo resultado falta por anunciar (null = ninguna). Solo se anuncia si su respuesta llega y sigue vigente.
+  const porAnunciar = useRef<string | null>(null)
+  const anunciar = useRef(mostrar)
+  useEffect(() => { anunciar.current = mostrar }, [mostrar])
   const [vehiculos, setVehiculos] = useState<ListaVehiculos>("cargando")
   const [intentoLista, setIntentoLista] = useState(0)
   const [reconsulta, setReconsulta] = useState(0)
@@ -118,9 +122,15 @@ function CatalogoContenido() {
     let vigente = true
     const p = new URLSearchParams(Object.entries(v).filter(([, x]) => x))
     api<Producto[]>("GET", "/api/catalogo?" + p)
-      .then((lista) => { if (!vigente) return; setError(""); setProductos(lista); setVehiculoAplicado(v) })
+      .then((lista) => {
+        if (!vigente) return
+        setError(""); setProductos(lista); setVehiculoAplicado(v)
+        if (porAnunciar.current === [vm, vl, va].join("|")) anunciar.current("Resultados actualizados")
+        porAnunciar.current = null
+      })
       .catch((e) => {
         if (!vigente) return
+        porAnunciar.current = null
         setError(e instanceof ApiError ? e.message : "No hay conexión con el servidor. Revise su conexión e intente de nuevo.")
         setProductos([])
         setVehiculoAplicado(v)
@@ -130,6 +140,7 @@ function CatalogoContenido() {
 
   // Buscar solo escribe el vehículo en la dirección (sin entrada nueva en el historial). Si no cambia el vehículo pedido, vuelve a consultar.
   function buscar(d: Vehiculo) {
+    porAnunciar.current = [d.marca, d.linea, d.anio].join("|")
     const busqueda = busquedaConVehiculo(window.location.search, d)
     if (busqueda !== window.location.search) window.history.replaceState(null, "", window.location.pathname + busqueda + window.location.hash)
     if (pedido && mismoVehiculo(pedido, d)) reintentar()
@@ -212,7 +223,7 @@ function CatalogoContenido() {
           <h1 className="mb-2 text-2xl leading-tight font-bold tracking-tight sm:text-[30px]">Encuentre el repuesto<br />correcto para su vehículo.</h1>
           <p className="mb-5 text-sm text-[#c4d3df]">Busque por vehículo o referencia. Le ayudamos a confirmar la compatibilidad.</p>
 
-          <form id="buscador-vehiculo" onSubmit={(e) => { e.preventDefault(); buscar({ marca, linea, anio }); mostrar("Resultados actualizados") }}
+          <form id="buscador-vehiculo" onSubmit={(e) => { e.preventDefault(); buscar({ marca, linea, anio }) }}
             className="grid max-w-[1000px] grid-cols-1 gap-1 rounded-2xl bg-white p-2 text-ink min-[430px]:grid-cols-2 min-[430px]:gap-2 lg:grid-cols-[1fr_1fr_1fr_1.35fr_auto] lg:p-3">
             <div className="flex flex-col gap-0.5 border-b border-[#edf0f3] px-3 py-1.5 lg:border-r lg:border-b-0">
               <label htmlFor="marca" className={etiqueta}>Marca</label>

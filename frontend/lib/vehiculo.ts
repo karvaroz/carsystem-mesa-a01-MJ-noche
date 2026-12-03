@@ -17,7 +17,6 @@ export function listaAnios(rango?: Rango | null): string[] {
 /** Del vehículo pedido en la dirección conserva solo lo que coincide con la lista de la API.
  *  Un valor inválido descarta también los que dependen de él, para que los selectores coincidan con los resultados. */
 export function vehiculoValido(vehiculos: Vehiculos, pedido: Vehiculo): Vehiculo {
-  if (!vehiculos.length) return { marca: "", linea: "", anio: "" } // sin lista (no cargó) no hay con qué validar
   const marca = pedido.marca ? vehiculos.find((v) => v.marca === pedido.marca) : undefined
   if (pedido.marca && !marca) return { marca: "", linea: "", anio: "" }
   const linea = marca && pedido.linea ? marca.lineas.find((l) => l.linea === pedido.linea) : undefined
@@ -48,7 +47,8 @@ export function resolverVehiculo(lista: ListaVehiculos, pedido: Vehiculo): { veh
   const vacio = { marca: "", linea: "", anio: "" }
   if (!pedido.marca && !pedido.linea && !pedido.anio) return { vehiculo: vacio, limpiar: false }
   if (lista === "cargando") return { vehiculo: null, limpiar: false }
-  if (lista === "fallo") return { vehiculo: vacio, limpiar: false }
+  // Sin lista no hay con qué validar marcas ni líneas; un año suelto sí, porque el selector ofrece un rango fijo.
+  if (lista === "fallo") return { vehiculo: pedido.marca || pedido.linea ? vacio : vehiculoValido([], pedido), limpiar: false }
   const vehiculo = vehiculoValido(lista, pedido)
   return { vehiculo, limpiar: !mismoVehiculo(vehiculo, pedido) }
 }
