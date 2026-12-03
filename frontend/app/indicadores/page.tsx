@@ -1,6 +1,6 @@
 "use client"
 
-import { CargandoTarjetas, EstadoError } from "@/components/estados"
+import { CargandoTarjetas, EstadoError, SinPermiso } from "@/components/estados"
 import { num, TablaCampanas, TablaIndicadores, type Campana, type Indicador } from "@/components/indicadores"
 import { Kpi, Kpis } from "@/components/kpi"
 import { Pagina } from "@/components/pagina"
@@ -12,14 +12,16 @@ type Segmento = { segmento: string; linea_base: number | null; valor_actual: num
 type Datos = { generado_en: string; indicadores: Indicador[]; segmentos: Segmento[]; campanas: Campana[] }
 const cargar = () => api<Datos>("GET", "/api/kpi/publico")
 const CORTOS: Record<string, string> = { "KPI-01": "Tiempo hasta el precio", "KPI-02": "Respuestas automáticas", "KPI-03": "Tasa de cierre", "KPI-04": "Con origen registrado" }
+const migas = [{ texto: "Gerencia", href: "/gerencia/" }, { texto: "Indicadores" }]
 const titulo = "mb-3 text-lg font-bold text-navy"
 
-/** Página abierta: los mismos números del tablero de Power BI, sin datos personales. */
+/** Solo gerencia (lo verifica la API): los mismos números del tablero de Power BI, sin datos personales. */
 export default function Indicadores() {
   const r = useRecurso(cargar)
   const d = ("datos" in r && r.datos) || null
+  if (r.estado === "sin_permiso") return <Pagina titulo="Indicadores" migas={migas}><SinPermiso /></Pagina>
   return (
-    <Pagina titulo="Indicadores" descripcion={<>Cómo respondía Carsystem antes y cómo responde ahora.{d && ` Actualizado ${new Date(d.generado_en).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}`}</>}
+    <Pagina titulo="Indicadores" migas={migas} descripcion={<>Cómo respondía Carsystem antes y cómo responde ahora.{d && ` Actualizado ${new Date(d.generado_en).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}`}</>}
       acciones={<Button variant="outline" onClick={r.recargar}>Actualizar</Button>}>
       {r.estado === "cargando" && !d && <CargandoTarjetas />}
       {r.estado === "error" && <EstadoError mensaje={r.mensaje} reintentar={r.recargar} />}

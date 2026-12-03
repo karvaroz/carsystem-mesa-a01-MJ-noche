@@ -1,7 +1,7 @@
 """Indicadores para Power BI (R2-11, KPI-01…09). Solo lectura y sin datos personales (SR-07).
 
 Si KPI_TOKEN está configurado se exige ?token=… (DD-11); si no, el endpoint es abierto (uso local).
-/api/kpi/publico es abierto siempre: solo agregados, para la página /indicadores/ (aprobado por el dueño, 2026-12-02).
+/api/kpi/publico alimenta la página /indicadores/ y solo lo lee gerencia (decisión del dueño, 2026-12-03; antes era abierto).
 """
 import csv
 import hmac
@@ -11,11 +11,13 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from app.auth.seguridad import requiere_rol
 from app.db.conexion import filas
 from app.deps import obtener_cfg, obtener_conn
 from app.reglas import campanas
 
 router = APIRouter(prefix="/api/kpi", tags=["indicadores"])
+gerencia = requiere_rol("gerencia")
 BOGOTA = timezone(timedelta(hours=-5))
 # Horario de atención (PDF del expediente): lun–vie 7:30–18:00, sáb 7:30–13:00, domingo cerrado.
 HORARIO = {0: (7.5, 18), 1: (7.5, 18), 2: (7.5, 18), 3: (7.5, 18), 4: (7.5, 18), 5: (7.5, 13)}
@@ -137,8 +139,8 @@ def indicadores(token: str | None = Query(None, max_length=128), conn=Depends(ob
 
 
 @router.get("/publico")
-def publico(request: Request, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
-    """Resumen abierto a internet. Se calcula como máximo una vez por minuto, sin importar cuántas visitas haya."""
+def publico(request: Request, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg), u=Depends(gerencia)):
+    """Resumen para gerencia. Se calcula como máximo una vez por minuto, sin importar cuántas visitas haya."""
     guardado = getattr(request.app.state, "kpi_publico", None)
     if guardado and _reloj() - guardado[0] < SEGUNDOS_PUBLICO:
         return guardado[1]
@@ -146,7 +148,7 @@ def publico(request: Request, conn=Depends(obtener_conn), cfg=Depends(obtener_cf
     por_id = {i["id"]: i for i in d["indicadores"]}
     datos = {
         "generado_en": d["generado_en"],
-        # Lista cerrada de campos: un dato nuevo en calcular() no se publica solo.
+        # Lista cerrada de campos: un dato nuevo en calcular() no sale solo.
         "indicadores": [{c: por_id[k][c] for c in CAMPOS_PUBLICOS} for k in INDICADORES_PUBLICOS],
         "segmentos": [{"segmento": s, **v} for s, v in por_id["KPI-07"]["por_segmento"].items()],
         "campanas": [{c: x[c] for c in CAMPANA_PUBLICA} for x in por_id["KPI-08"]["por_campana"]],
