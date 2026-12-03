@@ -207,3 +207,38 @@ The row is locked with `FOR UPDATE` before checking its state. Undoing sets the 
 - The evidence codes of the interviews (such as COT-01) belong to the case file, which is not in the application.
 - The interviews show names to management ([TD-03] of the design). The owner can still decide otherwise.
 - `prompts` stays empty, as the design says. Its place in the interface is the file in use.
+
+## Evidence (local, 2026-12-03)
+
+Environment: PostgreSQL 17 in disposable containers, Python packages from `requirements.txt`, Node 24. Nothing was checked in production.
+
+| Check | Result |
+|---|---|
+| Backend, full suite | 720 passed on `f8bebb5` (11 new; 709 before) |
+| New tests before the code | Failed for the expected reason: 7 of 7 in Task 1 (no columns, permission or route), 4 of 4 in Task 2 (no route) |
+| `eslint`, `tsc`, `verificar-out`; `node --test`; `rutas.test.mjs` | Pass; 99 passed (6 new); 8 passed |
+| Upgrade from the release in production (`eb7ec82`, version 8) | `python -m app.db.cargar` reaches version 13. The 46 problems stay, all pending, with the 9 interviews and the 22 posts |
+
+**Browser** (Chromium, on that upgraded database, 1366 and 375 px): 94 checks pass, counting both sizes. They cover everything in Task 5, Step 2, plus the focus after a row leaves its filter. No server errors. Not checked: a screen reader, a real phone.
+
+**Different from the plan:** an empty note counts as too short, and that reason comes in `campos`; a post without a topic shows its code; the singular is «1 pendiente de 1».
+
+### CA-13: where each of the 17 tables is seen
+
+| Table | Where |
+|---|---|
+| `vendedores` | *Gerencia › Vendedores* |
+| `mensajes_whatsapp` | *Bandeja*, «Ver conversación» |
+| `hist_pqr` | *PQR*, marked «Histórica» (the new ones live in `pqr`) |
+| `empleados`, `responsabilidades`, `empleado_herramientas`, `accesos` | *Gerencia › Equipo*, Personas |
+| `areas` | *Gerencia › Equipo*, Áreas |
+| `herramientas` | *Gerencia › Equipo*, Herramientas |
+| `etapas_proceso`, `etapa_responsables` | *Gerencia › Proceso* |
+| `festivos` | *Gerencia › Proveedores y festivos* |
+| `proveedores` | *Gerencia › Proveedores y festivos*, and the product form |
+| `calidad_datos` | *Gerencia › Diagnóstico*, Problemas de datos |
+| `testimonios` | *Gerencia › Diagnóstico*, Entrevistas |
+| `hist_publicaciones` | *Marketing*, «Publicaciones de julio a septiembre» |
+| `prompts` | Empty, and nothing reads it. Its place is *Preguntas de la IA*, «Instrucciones de la IA», with the file in use |
+
+**Found, not part of this work:** on tablets from 768 to 834 px, *Marketing* measures 847 px and scrolls sideways, because of «Segmentos de clientes». It measures the same in `main`. Offered to the owner as a separate task.
