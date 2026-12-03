@@ -320,7 +320,7 @@ El ejemplo usa el descuento de 5 % para taller [H: `app/db/cargar.py`].
 
 **Cambios al construirla:** el municipio empieza sin elegir, para que nadie pida a Medellín por descuido. La pausa de 1 segundo evita que el segundo clic de un doble clic acepte un total que el cliente no leyó. «Saltar al contenido» mueve el foco sin cambiar la dirección, porque borraría el enlace.
 
-**WhatsApp:** «escríbanos» es un enlace solo si hay un número configurado; el mensaje lleva el código de la cotización, nunca el token ni los datos de entrega. Cuando la página muestra un pedido, la pestaña olvida el enlace de la última cotización, y el botón flotante de las demás páginas vuelve al saludo general.
+**WhatsApp:** «escríbanos» es un enlace solo si hay un número configurado; el mensaje lleva el código de la cotización, nunca el token ni los datos de entrega. Cuando la página muestra un pedido y la pestaña recuerda el enlace de esa misma cotización (código exacto), lo olvida, y el botón flotante de las demás páginas vuelve al saludo general. Si recuerda otra cotización, la conserva.
 
 **Mensajes:** «Escriba un teléfono de 10 dígitos» · «Elija el municipio» · «Escriba la dirección de entrega» · «Necesitamos su autorización para entregar el pedido».
 

@@ -3,7 +3,7 @@
 // El cliente confirma su cotización con un enlace privado, {APP_URL}/pedido/#<token> (docs/design/pedido-web.md §8).
 // El token es un secreto: se lee de la dirección y viaja solo en X-Cotizacion-Token. No se guarda ni se copia a otro enlace.
 import Link from "next/link"
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 
 import { CargandoTarjetas, EstadoError } from "@/components/estados"
 import { Insignia } from "@/components/insignia"
@@ -17,10 +17,10 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
 import { api, apiConEstado, ApiError, fecha, pesos, type VistaPedido } from "@/lib/api"
 import {
-  cambioDeTotal, cuerpo, estadoDePedido, MUNICIPIOS, notaDePedido, pantalla, partirEscribanos, primerError, revisar, saludoWhatsapp,
+  cambioDeTotal, cuerpo, esDeLaCotizacion, estadoDePedido, MUNICIPIOS, notaDePedido, pantalla, partirEscribanos, primerError, revisar, saludoWhatsapp,
   tokenDeDireccion, trasFallo, VACIO, type Formulario,
 } from "@/lib/pedido"
-import { enlaceWhatsapp, recordarCotizacion } from "@/lib/whatsapp"
+import { enlaceDeCotizacion, enlaceWhatsapp, recordarCotizacion } from "@/lib/whatsapp"
 
 const INVALIDO = "invalido" as const
 const PAUSA_MS = 1000 // tras un cambio, el botón tarda en volver: el segundo clic de un doble clic no acepta un total sin leer
@@ -28,22 +28,27 @@ const LIMITE_MS = 30_000 // sin respuesta en este tiempo se deja de esperar; el 
 const MIGAS = [{ texto: "Pedido" }]
 const TARJETA = "rounded-2xl border border-line bg-white p-5"
 
-async function pedir(token: string, datos?: ReturnType<typeof cuerpo>): Promise<{ status: number; datos: VistaPedido }> {
+/** salida: corta la espera antes del límite. Solo para el GET: dejar de esperar un envío no cancela el pedido. */
+async function pedir(token: string, datos?: ReturnType<typeof cuerpo>, salida?: AbortSignal): Promise<{ status: number; datos: VistaPedido }> {
   const corte = new AbortController()
-  const reloj = setTimeout(() => corte.abort(), LIMITE_MS)
+  const cortar = () => corte.abort()
+  const reloj = setTimeout(cortar, LIMITE_MS)
+  salida?.addEventListener("abort", cortar)
+  if (salida?.aborted) cortar()
   try {
     const r = await apiConEstado<VistaPedido>(datos ? "POST" : "GET", "/api/pedido", datos, { "X-Cotizacion-Token": token }, corte.signal)
     if (!Array.isArray(r.datos?.items)) throw new TypeError("La respuesta no es de la API") // p. ej. la página de ingreso de una red wifi
     return r
   } finally {
     clearTimeout(reloj)
+    salida?.removeEventListener("abort", cortar)
   }
 }
 
 /** El 404 se separa de los demás errores: no se arregla reintentando. */
-async function leer(token: string): Promise<VistaPedido | typeof INVALIDO> {
+async function leer(token: string, salida?: AbortSignal): Promise<VistaPedido | typeof INVALIDO> {
   try {
-    return (await pedir(token)).datos
+    return (await pedir(token, undefined, salida)).datos
   } catch (e) {
     if (e instanceof ApiError) {
       if (e.status === 404) return INVALIDO
@@ -101,7 +106,15 @@ function Detalle({ v, vigencia }: { v: VistaPedido; vigencia?: string }) {
 /** Se monta de nuevo con cada token (key): el formulario y el resultado anteriores se borran, y una respuesta que llegue tarde
  *  es de un componente que ya no existe. */
 function Contenido({ token, numero }: { token: string; numero: string | null }) {
-  const cargar = useCallback(() => leer(token), [token])
+  // Al cambiar de enlace o salir se corta la consulta: si quedara colgada, el navegador haría esperar unos 20 s a la del enlace
+  // nuevo, que tiene la misma dirección. El error de ese corte llega a un componente que ya no está. Va antes de useRecurso, que consulta.
+  const salida = useRef<AbortController | null>(null)
+  useEffect(() => {
+    const c = new AbortController()
+    salida.current = c
+    return () => c.abort()
+  }, [])
+  const cargar = useCallback(() => leer(token, salida.current?.signal), [token])
   const recurso = useRecurso(cargar)
   /** Lo último que respondió la API después de la carga: reemplaza a lo cargado. */
   const [nueva, setNueva] = useState<{ datos: VistaPedido | typeof INVALIDO; en: Date; yaExistia: boolean } | null>(null)
@@ -116,9 +129,9 @@ function Contenido({ token, numero }: { token: string; numero: string | null }) 
   useEffect(() => { if (foco) document.getElementById(foco.id)?.focus() }, [foco])
 
   const v = nueva?.datos ?? ("datos" in recurso ? recurso.datos : undefined)
-  const hayPedido = !!v && v !== INVALIDO && !!v.pedido
-  // El botón flotante de las demás páginas deja de ofrecer una cotización que ya se pidió.
-  useEffect(() => { if (hayPedido) recordarCotizacion(null) }, [hayPedido])
+  const pedida = v && v !== INVALIDO && v.pedido ? v.codigo : null
+  // El botón flotante de las demás páginas deja de ofrecer la cotización que ya se pidió; si recuerda otra, sigue igual.
+  useEffect(() => { if (esDeLaCotizacion(enlaceDeCotizacion(), pedida)) recordarCotizacion(null) }, [pedida])
 
   /** yaExistia: después de un envío, el pedido resultó ser uno anterior. */
   const mostrar = (datos: VistaPedido | typeof INVALIDO, yaExistia = false) => {
@@ -182,7 +195,7 @@ function Contenido({ token, numero }: { token: string; numero: string | null }) 
       setFase("enviando")
       setRevision("")
       try {
-        const datos = await leer(token)
+        const datos = await cargar()
         mostrar(datos)
         if (datos === INVALIDO || datos.pedido) return
         const cambio = cambioDeTotal(v.total, datos.total, pesos)
@@ -258,7 +271,7 @@ function Contenido({ token, numero }: { token: string; numero: string | null }) 
   /** 429 después de un envío sin respuesta: si aquel creó el pedido, se muestra; si no, el mensaje del límite. */
   async function comprobar(mensaje: string) {
     try {
-      const datos = await leer(token)
+      const datos = await cargar()
       if (datos === INVALIDO || datos.pedido) { mostrar(datos, true); return }
       setAviso(mensaje)
     } catch {
@@ -270,7 +283,7 @@ function Contenido({ token, numero }: { token: string; numero: string | null }) 
   /** 409: la cotización cambió. Se muestra como está ahora, se conserva lo escrito y hace falta otro clic. */
   async function recargarTras(mensaje: string) {
     try {
-      const datos = await leer(token)
+      const datos = await cargar()
       mostrar(datos, true)
       if (datos === INVALIDO || datos.pedido) return
       setAviso([mensaje, cambioDeTotal(total, datos.total, pesos)].filter(Boolean).join(" "))

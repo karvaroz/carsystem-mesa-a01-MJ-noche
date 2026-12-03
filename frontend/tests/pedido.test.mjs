@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 
 const { tokenDeHash, enlaceAPedido, pantalla, revisar, cuerpo, primerError, trasFallo, cambioDeTotal, estadoDePedido, MUNICIPIOS, VACIO,
-  tokenDeDireccion, notaDePedido, partirEscribanos, saludoWhatsapp } =
+  tokenDeDireccion, notaDePedido, partirEscribanos, saludoWhatsapp, esDeLaCotizacion } =
   await import("../lib/pedido.ts")
 
 const TOKEN = "pedido:12.0123456789abcdef0123456789abcdef"
@@ -146,7 +146,7 @@ test("un 429 después de un envío sin respuesta obliga a comprobar si el pedido
 })
 test("sin total anterior no hay cambio que avisar", () => assert.equal(cambioDeTotal(null, 100, String), ""))
 test("si el pedido ya existía, dice que valen los datos del primer envío y cómo cambiarlos", () => {
-  for (const estado of ["recibido", "confirmado"]) assert.match(notaDePedido(estado, true), /primer envío.*Para cambiarlos, llámenos o escríbanos/, estado)
+  for (const estado of ["recibido", "confirmado"]) assert.match(notaDePedido(estado, true), /primer envío\. Para cambiarlos, escríbanos o acérquese al mostrador con el código de su cotización\.$/, estado)
   for (const estado of ["entregado", "cancelado"]) { // ya no hay nada que cambiar
     assert.match(notaDePedido(estado, true), /primer envío/, estado)
     assert.doesNotMatch(notaDePedido(estado, true), /cambiar/, estado)
@@ -163,4 +163,17 @@ test("«escríbanos» se separa del resto del texto para enlazarlo, también en 
 test("el saludo de WhatsApp solo lleva el código", () => {
   assert.equal(saludoWhatsapp("COT-7K2QX"), "Hola, tengo una pregunta sobre mi pedido o cotización COT-7K2QX")
   assert.equal(saludoWhatsapp(null), "Hola, tengo una pregunta sobre mi pedido o cotización")
+})
+test("el enlace recordado es de la cotización pedida solo si el código es exactamente el mismo", () => {
+  const enlace = (codigo) => `https://wa.me/573000000000?text=${encodeURIComponent(`Hola, quiero continuar con mi cotización ${codigo}`)}`
+  assert.equal(esDeLaCotizacion(enlace("COT-7K2QX"), "COT-7K2QX"), true)
+  assert.equal(esDeLaCotizacion("Hola, mi cotización COT-7K2QX.", "COT-7K2QX"), true) // también un texto suelto
+  assert.equal(esDeLaCotizacion(enlace("COT-9ZZZZ"), "COT-7K2QX"), false)
+  assert.equal(esDeLaCotizacion(enlace("COT-10"), "COT-1"), false)
+  assert.equal(esDeLaCotizacion(enlace("COT-1"), "COT-10"), false)
+  assert.equal(esDeLaCotizacion(enlace("COT-1"), "COT-1"), true)
+})
+test("sin nada recordado, sin código o con un enlace dañado no hay coincidencia", () => {
+  for (const [enlace, codigo] of [[null, "COT-1"], ["", "COT-1"], ["https://wa.me/57?text=Hola", "COT-1"], ["https://wa.me/57?text=COT-1", null], ["https://wa.me/57?text=%", "COT-1"], ["Hola", null]])
+    assert.equal(esDeLaCotizacion(enlace, codigo), false, String(enlace))
 })

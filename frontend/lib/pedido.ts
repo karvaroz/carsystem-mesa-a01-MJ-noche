@@ -119,7 +119,7 @@ export function notaDePedido(estado: PedidoCliente["estado"], yaExistia: boolean
   const abierto = estado === "recibido" || estado === "confirmado"
   if (yaExistia) {
     return "Este pedido ya estaba registrado: valen los datos de entrega del primer envío."
-      + (abierto ? " Para cambiarlos, llámenos o escríbanos con el código de su cotización." : "")
+      + (abierto ? " Para cambiarlos, escríbanos o acérquese al mostrador con el código de su cotización." : "")
   }
   return estado === "recibido" ? "Guarde este enlace para ver cómo va. Si algún dato quedó mal, escríbanos o acérquese al mostrador con el código." : ""
 }
@@ -132,3 +132,10 @@ export function partirEscribanos(texto: string): [string, string, string] | null
 
 /** Solo el código: nunca el token ni los datos de entrega. */
 export const saludoWhatsapp = (codigo: string | null) => `Hola, tengo una pregunta sobre mi pedido o cotización${codigo ? ` ${codigo}` : ""}`
+
+/** Si el enlace de WhatsApp que recuerda la pestaña (o un texto) lleva exactamente este código: COT-1 no es COT-10. */
+export function esDeLaCotizacion(enlace: string | null, codigo: string | null): boolean {
+  if (!enlace || !codigo) return false
+  const texto = URL.canParse(enlace) ? new URL(enlace).searchParams.get("text") ?? "" : enlace
+  return texto.match(/\bCOT-[A-Z0-9]+/g)?.includes(codigo) ?? false
+}
