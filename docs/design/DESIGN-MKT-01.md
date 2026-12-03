@@ -1,7 +1,7 @@
 # DESIGN-MKT-01 · Página /marketing y reglas de precio de E-Commerce
 
 **Estado:** aprobado por la dueña; registro APR-MKT-01 firmado el 2026-12-02 (sección 13) · **Fecha:** 2026-12-02 · **Playbook:** K083 (diseño, modo brownfield-feature)
-**Código:** este repositorio, sobre `main` en el commit `b3a5bc2` (migración v7). El diseño no contiene código; lo que se construyó está en la rama `feat/marketing-precios` y su decisión en [ADR-009](../architecture/decisions/ADR-009-volumen-y-margen.md).
+**Código:** este repositorio, sobre `main` en el commit `b3a5bc2` (migración v7). El diseño no contiene código; lo que se construyó está en la rama `feat/marketing-precios` y su decisión en [ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md).
 **Origen:** entregable de Marketing, E-Commerce y Coordinación, versión 3.0 (2026-12-02).
 
 ## 1. Para qué
@@ -279,7 +279,7 @@ Las pruebas existentes deben seguir en verde. Si una fija el margen de 20 % como
 | TASK-MKT-01 | Migración v8, cálculo de precio, agente de WhatsApp y pruebas de precio | `feat/pantallas-gestion` en `main` |
 | TASK-MKT-02 | Tipo «Volumen» y margen del 27 % en *Precios y reglas* | 01 |
 | TASK-MKT-03 | `GET /api/marketing`, página, menú, ruta de CloudFront, y ROAS en *Resultados* e *Indicadores* | 01 |
-| TASK-MKT-04 | ADR-009 (reglas por volumen y margen del 27 %), contrato, modelo de datos, interfaz y README | 01 a 03 |
+| TASK-MKT-04 | ADR-010 (reglas por volumen y margen del 27 %), contrato, modelo de datos, interfaz y README | 01 a 03 |
 
 Cada tarea es un cambio separado, con revisión de una sesión distinta a la del autor.
 

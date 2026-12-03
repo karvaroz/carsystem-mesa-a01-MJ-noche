@@ -11,7 +11,7 @@
 - Campos de auditoría en las tablas que se editan: `creado_en`, `actualizado_en`, `actualizado_por` (FK a `usuarios`). El historial completo va en `auditoria`.
 - Solo la API abre el archivo (R2-05). Todas las consultas son parametrizadas (SEC-03).
 - **Migración:** desde ADR-007 la base es el modelo carsystem v3 (`db/v3/`) más migraciones aditivas (`db/migraciones/`), aplicadas por `python -m app.db.cargar` con el dueño de las tablas. Este documento describe el modelo anterior; las tablas reales están en `db/v3/schema.sql`.
-- **v8 (ADR-009):** agrega `reglas_precio.subtotal_minimo_cop`, el tipo `volumen`, la restricción y el índice de la tabla `reglas_precio`. En una base con productos y versión anterior a 8 siembra, una sola vez, una regla `margen_minimo` de 36,99 si no existe ya (la anterior se conserva) y tres tramos (1 % desde 500.000, 2 % desde 1.000.000, 3 % desde 2.000.000) si la tabla no tiene ninguno. Con la base vacía no siembra. No toca secuencias.
+- **v8 (ADR-010):** agrega `reglas_precio.subtotal_minimo_cop`, el tipo `volumen`, la restricción y el índice de la tabla `reglas_precio`. En una base con productos y versión anterior a 8 siembra, una sola vez, una regla `margen_minimo` de 36,99 si no existe ya (la anterior se conserva) y tres tramos (1 % desde 500.000, 2 % desde 1.000.000, 3 % desde 2.000.000) si la tabla no tiene ninguno. Con la base vacía no siembra. No toca secuencias.
 - **Retención:** los datos son ficticios [H: PDF p. 4]. Tras la calificación se retira la publicación y se revocan las claves (SEC-14). El plazo de retención para datos reales queda como **[DD-08]**.
 
 ## Tablas

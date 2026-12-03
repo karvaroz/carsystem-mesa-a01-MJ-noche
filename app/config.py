@@ -109,7 +109,7 @@ def cargar_config() -> Config:
         data_dir=Path(os.environ.get("CARSYSTEM_DATA", str(RAIZ / "data"))),
         secret_key=secret,
         gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
-        gemini_model=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip(),
+        gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),
         make_webhook_url=os.environ.get("MAKE_WEBHOOK_URL", "").strip(),
         vigencia_dias=_int("VIGENCIA_DIAS", 7),
         margen_minimo_pct=_int("MARGEN_MINIMO_PCT", 37),

@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { escenario } from "./escenario.mjs"
+import { escenario } from "../lib/escenario.mjs"
 
 const C = [{ inversion_cop: 650000, valor_ventas_cop: 59000 }, { inversion_cop: 850000, valor_ventas_cop: 1539000 }, { inversion_cop: 0, valor_ventas_cop: 2855000 }]
 test("menos 20 %, sin contar campañas sin inversión", () => {

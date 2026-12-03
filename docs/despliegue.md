@@ -223,7 +223,7 @@ El orden importa: con la imagen nueva y la base en una versión anterior a la 7,
 5. **Probar:** suba una foto en *Precios y reglas* → *Fotos*, véala en el catálogo sin sesión y elimínela.
 
 ## Publicar el descuento por volumen y la página Marketing
-Decisión: [ADR-009](architecture/decisions/ADR-009-volumen-y-margen.md). Diseño: [DESIGN-MKT-01](design/DESIGN-MKT-01.md). Los pasos los ejecuta el dueño, uno después de otro y el mismo día: ningún agente migra producción, aplica Terraform ni despliega (GOV-AUTH-006). La aprobación APR-MKT-01 no los autoriza.
+Decisión: [ADR-010](architecture/decisions/ADR-010-volumen-y-margen.md). Diseño: [DESIGN-MKT-01](design/DESIGN-MKT-01.md). Los pasos los ejecuta el dueño, uno después de otro y el mismo día: ningún agente migra producción, aplica Terraform ni despliega (GOV-AUTH-006). La aprobación APR-MKT-01 no los autoriza.
 
 **Antes de empezar, lea dos datos de producción.** Con el túnel del paso 9 del runbook y la URL del dueño (`DATABASE_URL_ADMIN`), en `psql`:
 ```sql

@@ -12,7 +12,8 @@
 
 | Pantalla | Ruta | Rol | Operaciones | Estados (carga · vacío · error · éxito) | Validación y mensajes |
 |---|---|---|---|---|---|
-| Catálogo | `/` | público | `GET /api/catalogo`, `GET /api/catalogo/{sku}` | "Buscando…" · "No encontramos esa combinación; pide ayuda a un asesor" · "No pudimos cargar el catálogo" · lista | Año numérico de 4 dígitos |
+| Catálogo | `/?marca=&linea=&anio=&c=` | público | `GET /api/catalogo`, `GET /api/catalogo/vehiculos` | "Buscando…" · "No encontramos esa combinación; pide ayuda a un asesor" · "No pudimos cargar el catálogo" · lista | Año numérico de 4 dígitos. La búsqueda por vehículo queda en la dirección (sin entradas nuevas en el historial) y se restaura al volver de la ficha o recargar; lo que no coincida con la lista de vehículos se ignora |
+| Ficha de repuesto | `/repuesto/?sku=&marca=&linea=&anio=&c=` | público | `GET /api/catalogo/{sku}` | Tarjetas de carga · «Referencia no encontrada» (SKU ausente o 404) · mensaje y «Reintentar» · «Agregado a su cotización» con enlace «Ver cotización» | Cantidad de 1 a 50 con botones de 44 px; avisa que 50 es el máximo si se tecleó más; «Su cotización ya tiene 5 referencias»; «Un asesor lo confirma» en compatibilidades por confirmar; bajo pedido avisa que un asesor responde |
 | Solicitud | `/solicitud?sku=&c=` | público | `POST /api/solicitudes` | Botón deshabilitado al enviar · — · mensajes por campo · confirmación | Nombre, correo y casilla Ley 1581 obligatorios; autorización de seguimiento como casilla aparte, sin marcar por defecto; texto de la política de datos visible |
 | Confirmación | `/solicitud/{id}/ok` | público | (respuesta de `POST`) | — · — · — · precio y vigencia, o "Un asesor te responde pronto" | Sin datos de otros clientes |
 | Baja | `/baja?token=` | público | `POST /api/seguimiento/baja` | — · — · "Enlace inválido o vencido" · "Listo, no te escribiremos más" | — |

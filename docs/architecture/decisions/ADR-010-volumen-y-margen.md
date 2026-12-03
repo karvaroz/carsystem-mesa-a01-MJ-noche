@@ -1,4 +1,4 @@
-# ADR-009 · Descuento por volumen en `reglas_precio` y margen mínimo del 27 % del precio
+# ADR-010 · Descuento por volumen en `reglas_precio` y margen mínimo del 27 % del precio
 
 **Estado:** Aprobado por la dueña; registro APR-MKT-01 firmado el 2026-12-02 (Karina Vargas Rios; alcance DESIGN-MKT-01 y TASK-MKT-01 a 04; vence el 2026-12-12). La aprobación no autoriza fusionar, migrar producción, aplicar Terraform ni desplegar · **Fecha:** 2026-12-02 · **Diseño:** [DESIGN-MKT-01](../../design/DESIGN-MKT-01.md) · **Cambia:** BR-01 del [modelo de dominio](../../design/domain-model.md) y la tabla `reglas_precio` del [modelo de datos](../../design/data-model.md)
 

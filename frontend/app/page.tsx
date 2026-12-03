@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react"
+import { Suspense, useEffect, useMemo, useRef, useState } from "react"
 import type { DriveStep } from "driver.js"
 
 import { useAvisos } from "@/components/avisos"
@@ -11,9 +11,9 @@ import { Portada } from "@/components/fotos"
 import { useGuia } from "@/components/guia"
 import { api, ApiError, pesos, type Producto } from "@/lib/api"
 import { agregar, recordarCampana } from "@/lib/cotizacion"
+import { busquedaConVehiculo, listaAnios, mismoVehiculo, resolverVehiculo, type ListaVehiculos, type Vehiculo, type Vehiculos } from "@/lib/vehiculo"
 import { cn } from "@/lib/utils"
 
-type Vehiculos = { marca: string; lineas: { linea: string; anio_desde: number | null; anio_hasta: number | null }[] }[]
 type Orden = "recomendados" | "menor" | "mayor" | "nombre"
 
 const PASOS: DriveStep[] = [
@@ -53,11 +53,28 @@ function CatalogoContenido() {
   const router = useRouter()
   const avisos = useAvisos()
   const mostrar = avisos.info
-  const campana = useSearchParams().get("c")
+  const params = useSearchParams()
+  const campana = params.get("c")
   useEffect(() => { if (campana) recordarCampana(campana) }, [campana])
   const iniciarGuia = useGuia(PASOS, "carsystem_guia_catalogo")
 
-  const [vehiculos, setVehiculos] = useState<Vehiculos>([])
+  // La dirección (?marca=&linea=&anio=) es la fuente del vehículo pedido: la búsqueda solo la escribe,
+  // y un efecto consulta lo que ella dice. Así «Volver», los enlaces del encabezado y la recarga repiten la búsqueda.
+  const pm = params.get("marca") ?? ""
+  const pl = params.get("linea") ?? ""
+  const pa = params.get("anio") ?? ""
+  // Búsqueda enviada por el cliente cuyo resultado falta por anunciar (null = ninguna). Solo se anuncia si su respuesta llega y sigue vigente.
+  const porAnunciar = useRef<string | null>(null)
+  const anunciar = useRef(mostrar)
+  useEffect(() => { anunciar.current = mostrar }, [mostrar])
+  const [vehiculos, setVehiculos] = useState<ListaVehiculos>("cargando")
+  const [intentoLista, setIntentoLista] = useState(0)
+  const [reconsulta, setReconsulta] = useState(0)
+  const { vehiculo: pedido, limpiar: limpiarDireccion } = resolverVehiculo(vehiculos, { marca: pm, linea: pl, anio: pa })
+  const vm = pedido?.marca
+  const vl = pedido?.linea
+  const va = pedido?.anio
+
   const [marca, setMarca] = useState("")
   const [linea, setLinea] = useState("")
   const [anio, setAnio] = useState("")
@@ -71,37 +88,74 @@ function CatalogoContenido() {
   const [orden, setOrden] = useState<Orden>("recomendados")
   const [error, setError] = useState("")
 
-  // Consulta sin cambios de estado síncronos: se puede llamar desde el efecto inicial.
-  const consultar = useCallback(async (v: { marca: string; linea: string; anio: string }) => {
-    try {
-      const p = new URLSearchParams(Object.entries(v).filter(([, x]) => x))
-      const lista = await api<Producto[]>("GET", "/api/catalogo?" + p)
-      setError("")
-      setProductos(lista)
-      setVehiculoAplicado(v)
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "No hay conexión con el servidor. Revise su conexión e intente de nuevo.")
-      setProductos([])
-    }
-  }, [])
-
-  const buscar = useCallback((v: { marca: string; linea: string; anio: string }) => {
+  // Si el vehículo pedido cambia (otra búsqueda, un enlace del encabezado, Atrás), los selectores y los resultados lo siguen.
+  const [visto, setVisto] = useState("")
+  const claveVista = pedido ? [vm, vl, va].join("|") : ""
+  if (pedido && claveVista !== visto) {
+    setVisto(claveVista)
+    setMarca(pedido.marca)
+    setLinea(pedido.linea)
+    setAnio(pedido.anio)
     setProductos(null)
-    return consultar(v)
-  }, [consultar])
+    setError("")
+  }
 
   useEffect(() => {
-    api<Vehiculos>("GET", "/api/catalogo/vehiculos").then(setVehiculos).catch(() => setVehiculos([]))
-    api<Producto[]>("GET", "/api/catalogo")
-      .then((lista) => { setProductos(lista); setError("") })
-      .catch((e) => { setError(e instanceof ApiError ? e.message : "No hay conexión con el servidor. Revise su conexión e intente de nuevo."); setProductos([]) })
-  }, [])
+    let vigente = true
+    api<Vehiculos>("GET", "/api/catalogo/vehiculos")
+      .then((l) => { if (vigente) setVehiculos(l) })
+      .catch(() => { if (vigente) setVehiculos("fallo") })
+    return () => { vigente = false }
+  }, [intentoLista])
 
-  const lineas = vehiculos.find((v) => v.marca === marca)?.lineas ?? []
+  // Los valores inválidos de la dirección se quitan, sin añadir una entrada al historial.
+  useEffect(() => {
+    if (!limpiarDireccion) return
+    const busqueda = busquedaConVehiculo(window.location.search, { marca: vm ?? "", linea: vl ?? "", anio: va ?? "" })
+    if (busqueda !== window.location.search) window.history.replaceState(null, "", window.location.pathname + busqueda + window.location.hash)
+  }, [limpiarDireccion, vm, vl, va])
+
+  // Una consulta por vehículo pedido. Al cambiar el vehículo o salir de la página, la respuesta anterior se descarta.
+  useEffect(() => {
+    if (vm === undefined || vl === undefined || va === undefined) return
+    const v = { marca: vm, linea: vl, anio: va }
+    let vigente = true
+    const p = new URLSearchParams(Object.entries(v).filter(([, x]) => x))
+    api<Producto[]>("GET", "/api/catalogo?" + p)
+      .then((lista) => {
+        if (!vigente) return
+        setError(""); setProductos(lista); setVehiculoAplicado(v)
+        if (porAnunciar.current === [vm, vl, va].join("|")) anunciar.current("Resultados actualizados")
+        porAnunciar.current = null
+      })
+      .catch((e) => {
+        if (!vigente) return
+        porAnunciar.current = null
+        setError(e instanceof ApiError ? e.message : "No hay conexión con el servidor. Revise su conexión e intente de nuevo.")
+        setProductos([])
+        setVehiculoAplicado(v)
+      })
+    return () => { vigente = false }
+  }, [vm, vl, va, reconsulta])
+
+  // Buscar solo escribe el vehículo en la dirección (sin entrada nueva en el historial). Si no cambia el vehículo pedido, vuelve a consultar.
+  function buscar(d: Vehiculo) {
+    porAnunciar.current = [d.marca, d.linea, d.anio].join("|")
+    const busqueda = busquedaConVehiculo(window.location.search, d)
+    if (busqueda !== window.location.search) window.history.replaceState(null, "", window.location.pathname + busqueda + window.location.hash)
+    if (pedido && mismoVehiculo(pedido, d)) reintentar()
+  }
+
+  function reintentar() {
+    setProductos(null)
+    if (vehiculos === "fallo") { setVehiculos("cargando"); setIntentoLista((k) => k + 1) }
+    setReconsulta((k) => k + 1)
+  }
+
+  const listaVehiculos = vehiculos === "cargando" || vehiculos === "fallo" ? [] : vehiculos
+  const lineas = listaVehiculos.find((v) => v.marca === marca)?.lineas ?? []
   const rango = lineas.find((l) => l.linea === linea)
-  const anioHasta = rango?.anio_hasta ?? 2026
-  const anioDesde = rango?.anio_desde ?? 2000
-  const anios = Array.from({ length: anioHasta - anioDesde + 1 }, (_, i) => String(anioHasta - i))
+  const anios = listaAnios(rango)
 
   const conteo = useMemo(() => {
     const c: Record<string, number> = {}
@@ -145,6 +199,12 @@ function CatalogoContenido() {
     router.push("/solicitud/?" + q)
   }
 
+  function enlaceFicha(sku: string) {
+    const q = new URLSearchParams([["sku", sku], ...Object.entries(vehiculoAplicado).filter(([, x]) => x)])
+    if (campana) q.set("c", campana)
+    return "/repuesto/?" + q
+  }
+
   const resumenVehiculo = [vehiculoAplicado.marca, vehiculoAplicado.linea, vehiculoAplicado.anio].filter(Boolean).join(" ")
 
   return (
@@ -163,13 +223,13 @@ function CatalogoContenido() {
           <h1 className="mb-2 text-2xl leading-tight font-bold tracking-tight sm:text-[30px]">Encuentre el repuesto<br />correcto para su vehículo.</h1>
           <p className="mb-5 text-sm text-[#c4d3df]">Busque por vehículo o referencia. Le ayudamos a confirmar la compatibilidad.</p>
 
-          <form id="buscador-vehiculo" onSubmit={(e) => { e.preventDefault(); buscar({ marca, linea, anio }).then(() => mostrar("Resultados actualizados")) }}
+          <form id="buscador-vehiculo" onSubmit={(e) => { e.preventDefault(); buscar({ marca, linea, anio }) }}
             className="grid max-w-[1000px] grid-cols-1 gap-1 rounded-2xl bg-white p-2 text-ink min-[430px]:grid-cols-2 min-[430px]:gap-2 lg:grid-cols-[1fr_1fr_1fr_1.35fr_auto] lg:p-3">
             <div className="flex flex-col gap-0.5 border-b border-[#edf0f3] px-3 py-1.5 lg:border-r lg:border-b-0">
               <label htmlFor="marca" className={etiqueta}>Marca</label>
               <select id="marca" className={control} value={marca} onChange={(e) => { setMarca(e.target.value); setLinea(""); setAnio("") }}>
                 <option value="">Seleccionar marca</option>
-                {vehiculos.map((v) => <option key={v.marca}>{v.marca}</option>)}
+                {listaVehiculos.map((v) => <option key={v.marca}>{v.marca}</option>)}
               </select>
             </div>
             <div className="flex flex-col gap-0.5 border-b border-[#edf0f3] px-3 py-1.5 lg:border-r lg:border-b-0">
@@ -258,7 +318,7 @@ function CatalogoContenido() {
           {error && (
             <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-white p-4 text-sm text-destructive">
               {error}
-              <button type="button" onClick={() => buscar(vehiculoAplicado)} className="rounded-lg border border-line px-3 py-2 font-semibold text-navy">Reintentar</button>
+              <button type="button" onClick={reintentar} className="rounded-lg border border-line px-3 py-2 font-semibold text-navy">Reintentar</button>
             </div>
           )}
           <div className="grid grid-cols-1 gap-3.5 min-[421px]:grid-cols-2 lg:grid-cols-3">
@@ -281,7 +341,9 @@ function CatalogoContenido() {
                 </div>
                 <div className="flex flex-1 flex-col p-4">
                   <p className="mb-1 text-[10px] font-extrabold tracking-[.7px] text-[#8a98a6] uppercase">{p.categoria}</p>
-                  <h3 className="mb-1.5 min-h-[38px] text-sm leading-snug font-bold">{p.producto}</h3>
+                  <h3 className="mb-1.5 min-h-[38px] text-sm leading-snug font-bold">
+                    <Link href={enlaceFicha(p.sku)} className="hover:text-navy hover:underline">{p.producto}</Link>
+                  </h3>
                   <p className="text-[11px] text-[#8593a1]">Ref. {p.sku}</p>
                   <p className="mt-2 text-[11px] text-[#6c7b8a]">Marca: {p.marca_repuesto}</p>
                   {p.notas.length > 0 && <p className="mt-1 text-[11px] text-[#6c7b8a]">{p.notas.join(" · ")}</p>}

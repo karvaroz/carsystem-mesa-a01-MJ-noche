@@ -53,7 +53,7 @@ jobs:
           python -m app.db.cargar
           python -m uvicorn app.main:app --port 8000 &
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:8000/api/salud && break; sleep 1; done
-          for ruta in / /solicitud/ /login/ /bandeja/ /cotizar/ /existencias/ /gerencia/usuarios/ /gerencia/clientes/ /gerencia/campanas/ /gerencia/conocimiento/ /indicadores/ /marketing/ /olvide/ /api/catalogo /api/kpi/publico; do
+          for ruta in / /solicitud/ /repuesto/ /login/ /bandeja/ /cotizar/ /existencias/ /gerencia/usuarios/ /gerencia/clientes/ /gerencia/campanas/ /gerencia/conocimiento/ /indicadores/ /marketing/ /olvide/ /api/catalogo /api/kpi/publico; do
             codigo=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8000$ruta")
             echo "$codigo $ruta"
             test "$codigo" = 200
@@ -78,12 +78,12 @@ jobs:
         run: npx eslint .
       - name: Tipos
         run: npx tsc --noEmit
+      - name: Cesta de cotización
+        run: node --test tests/*.test.mjs
       - name: frontend/out corresponde al código (el jurado arranca sin Node.js)
         run: npm run verificar-out
       - name: Compilación
         run: npm run build
-      - name: Escenario de inversión
-        run: node --test lib/escenario.test.mjs
       - name: Función de rutas de CloudFront
         run: node --test ../infra/modules/frontend/rutas.test.mjs
 
