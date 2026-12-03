@@ -59,6 +59,7 @@ La página conserva el orden de la API; no ordena por su cuenta:
 | Bloque del pedido | Entrega, dirección y municipio si es a domicilio, teléfono como enlace de llamada con «teléfono sin verificar» y, si el cliente tiene crédito, el recordatorio de SR-34 al lado, y notas. Lo que escribió el cliente sale como texto, nunca como HTML |
 | Reserva | «Unidades apartadas hasta …», «Reserva vencida: revise existencias» o, si está confirmado, «… hasta que cierre la solicitud» |
 | Pago | «Contado» o «Crédito a 30 días», en todas las solicitudes |
+| Nombre del repuesto | El que aceptó el cliente. Si hoy es otro: «Pastillas (hoy se llama «Pastillas cerámicas»)», en la tarjeta y en los diálogos de confirmar y cerrar. Siempre como texto (BR-21) |
 | Repuestos | «hay 12 (5 reservadas para otros: 2 confirmadas, que no se pueden usar, y 3 sin confirmar)» |
 | Botones | «Confirmar pedido» es el principal mientras esté por confirmar; «Cerrar solicitud» sigue disponible |
 | Indicadores | Una solicitud que está en las dos listas cuenta una vez: en *Requieren acción*, no en *Por cerrar*; el detalle cuenta las mismas que el número. Con la lista cortada en 100, el número lleva «+» |

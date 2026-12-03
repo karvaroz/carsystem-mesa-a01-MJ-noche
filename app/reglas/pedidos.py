@@ -1,4 +1,4 @@
-"""Pedido web: unidades apartadas, creación y confirmación del pedido (docs/design/pedido-web.md BR-11 a BR-16, BR-19 y BR-20).
+"""Pedido web: unidades apartadas, creación y confirmación del pedido (docs/design/pedido-web.md BR-11 a BR-16 y BR-19 a BR-21).
 
 Una reserva está activa mientras la solicitud siga en precio_enviado y el pedido esté confirmado o su reservado_hasta no haya
 pasado. reserva_activa es la única definición en Python; la vista disponible_actual (db/migraciones/v11.sql) dice lo mismo en SQL
@@ -156,13 +156,20 @@ def _estado_pedido(s) -> str:
     return "confirmado" if s["confirmado_en"] else "recibido"
 
 
+def nombre_aceptado(pedido: str, item: str, producto: str) -> str:
+    """El nombre guardado con el pedido; el de hoy si no hay pedido o el producto se agregó al cerrar (BR-21).
+    Los argumentos son alias fijos del código, nunca valores."""
+    return f"COALESCE({pedido}.nombres_productos ->> {item}.sku, {producto}.nombre)"
+
+
 def vista(conn, solicitud_id: int) -> dict:
     """Lo que muestra el enlace. Sin nombre, correo, teléfono, dirección ni cantidades en existencia. Solo lee."""
     s = _cotizacion(conn, solicitud_id)
     motivo = _motivo(s) or ("sin_unidades" if faltantes(conn, solicitud_id) else None)
     v = {"codigo": s["codigo"], "estado": s["estado"], "total": s["total"], "vigencia_hasta": s["vigencia_hasta"],
-         "items": filas(conn.execute("SELECT i.sku, p.nombre AS producto, i.cantidad, i.precio_unitario FROM solicitud_items i"
-                                     " JOIN productos p ON p.sku = i.sku WHERE i.solicitud_id = ? ORDER BY i.item_id",
+         "items": filas(conn.execute(f"SELECT i.sku, {nombre_aceptado('pe', 'i', 'p')} AS producto, i.cantidad, i.precio_unitario"
+                                     " FROM solicitud_items i JOIN productos p ON p.sku = i.sku"
+                                     " LEFT JOIN pedidos pe ON pe.solicitud_id = i.solicitud_id WHERE i.solicitud_id = ? ORDER BY i.item_id",
                                      (solicitud_id,)).fetchall()),
          "puede_pedir": motivo is None}
     if motivo:
@@ -208,9 +215,10 @@ def crear(conn, solicitud_id: int, datos, conexion: str) -> bool:
         _exigir_cupo_del_dia(conn, conexion)
         conn.execute(
             "INSERT INTO pedidos (solicitud_id, entrega, telefono, municipio, direccion, notas, total_cop, autoriza_datos_en,"
-            " reservado_hasta) VALUES (?, ?, ?, ?, ?, ?, ?, now(), ?)",
+            " reservado_hasta, nombres_productos) VALUES (?, ?, ?, ?, ?, ?, ?, now(), ?, (SELECT jsonb_object_agg(i.sku, p.nombre)"
+            " FROM solicitud_items i JOIN productos p ON p.sku = i.sku WHERE i.solicitud_id = ?))",
             (solicitud_id, datos.entrega, datos.telefono, datos.municipio, datos.direccion, datos.notas, s["total"],
-             horario.cierre_siguiente_dia(datetime.now(timezone.utc))))
+             horario.cierre_siguiente_dia(datetime.now(timezone.utc)), solicitud_id))
         _anotar_en_el_dia(conn, conexion)
         conn.execute("UPDATE recordatorios SET cancelado = true WHERE solicitud_id = ? AND enviado_en IS NULL", (solicitud_id,))
         auditar(conn, None, "pedido_web", "solicitudes", solicitud_id, None, {"entrega": datos.entrega})  # sin datos personales

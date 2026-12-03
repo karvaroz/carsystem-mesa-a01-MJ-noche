@@ -24,8 +24,8 @@ d:I[22016,["$2","$3","$4","$5","$6"],""]
 19:I[47257,["$2","$3","$4","$5","$6"],"ClientPageRoot"]
 1a:"/_next/static/chunks/44a7pio_l7gtv.js"
 1b:"/_next/static/chunks/25ir3o_p-rqwd.js"
-1c:"/_next/static/chunks/03r7ghunq430d.js"
-1d:"/_next/static/chunks/20wvi2ljdew-g.js"
+1c:"/_next/static/chunks/42gy4h3_c3pu8.js"
+1d:"/_next/static/chunks/1xvokixvq67n7.js"
 1e:I[39668,["$2","$3","$4","$5","$6","$1a","$1b","$1c","$1d"],"default"]
 21:I[97367,["$2","$3","$4","$5","$6"],"OutletBoundary"]
 22:"$Sreact.suspense"
@@ -36,7 +36,7 @@ d:I[22016,["$2","$3","$4","$5","$6"],""]
 e:["$","footer",null,{"className":"mx-auto flex w-full max-w-[1240px] flex-col justify-between gap-2 px-4 py-6 text-[11px] text-[#6d7d8d] sm:flex-row sm:px-7","children":[["$","span",null,{"children":"© Carsystem Repuestos · Valle de Aburrá"}],["$","span",null,{"children":"Atención: Lun–vie 7:30–18:00 · Sáb 7:30–13:00"}]]}]
 f:["$","$L18",null,{}]
 11:["$","$1","c",{"children":[null,["$","$Lb",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$Lc",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}]
-14:["$","$1","c",{"children":[["$","$L19",null,{"Component":"$1e","serverProvidedParams":{"searchParams":{},"params":{},"promises":["$@1f","$@20"]}}],[["$","link","0",{"rel":"stylesheet","href":"/_next/static/chunks/1qdzuc45h6w1p.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}],["$","script","script-0",{"src":"/_next/static/chunks/44a7pio_l7gtv.js","async":true,"nonce":"$undefined"}],["$","script","script-1",{"src":"/_next/static/chunks/25ir3o_p-rqwd.js","async":true,"nonce":"$undefined"}],["$","script","script-2",{"src":"/_next/static/chunks/03r7ghunq430d.js","async":true,"nonce":"$undefined"}],["$","script","script-3",{"src":"/_next/static/chunks/20wvi2ljdew-g.js","async":true,"nonce":"$undefined"}]],["$","$L21",null,{"children":["$","$22",null,{"name":"Next.MetadataOutlet","children":"$@23"}]}]]}]
+14:["$","$1","c",{"children":[["$","$L19",null,{"Component":"$1e","serverProvidedParams":{"searchParams":{},"params":{},"promises":["$@1f","$@20"]}}],[["$","link","0",{"rel":"stylesheet","href":"/_next/static/chunks/1qdzuc45h6w1p.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}],["$","script","script-0",{"src":"/_next/static/chunks/44a7pio_l7gtv.js","async":true,"nonce":"$undefined"}],["$","script","script-1",{"src":"/_next/static/chunks/25ir3o_p-rqwd.js","async":true,"nonce":"$undefined"}],["$","script","script-2",{"src":"/_next/static/chunks/42gy4h3_c3pu8.js","async":true,"nonce":"$undefined"}],["$","script","script-3",{"src":"/_next/static/chunks/1xvokixvq67n7.js","async":true,"nonce":"$undefined"}]],["$","$L21",null,{"children":["$","$22",null,{"name":"Next.MetadataOutlet","children":"$@23"}]}]]}]
 15:["$","$1","h",{"children":[null,["$","$L25",null,{"children":"$L26"}],["$","$L28",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$22",null,{"name":"Next.Metadata","children":"$L29"}]}],null]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}]
 17:["$","link","0",{"rel":"stylesheet","href":"/_next/static/chunks/3sxcq454zamt2.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]
 12:C

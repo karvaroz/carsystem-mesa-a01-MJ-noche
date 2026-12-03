@@ -17,9 +17,12 @@ const MAXIMO = 100 // el tope de la API por lista
 /** Filtra sin ordenar: el orden es el de la API. No busca en el teléfono, la dirección ni las notas. */
 export function buscar(lista: SolicitudBandeja[], texto: string): SolicitudBandeja[] {
   const q = texto.trim().toLowerCase()
-  return lista.filter((s) => !q || [s.cliente, s.correo, s.codigo, s.vendedor, s.vehiculo_marca, s.vehiculo_linea, ...s.items.map((i) => `${i.sku} ${i.producto}`), `#${s.id}`]
+  return lista.filter((s) => !q || [s.cliente, s.correo, s.codigo, s.vendedor, s.vehiculo_marca, s.vehiculo_linea, ...s.items.map((i) => `${i.sku} ${i.producto} ${i.producto_hoy ?? ""}`), `#${s.id}`]
     .join(" ").toLowerCase().includes(q))
 }
+
+/** El nombre que aceptó el cliente y, si cambió, el de hoy (BR-21). */
+export const nombreProducto = (i: ItemSolicitud) => i.producto + (i.producto_hoy ? ` (hoy se llama «${i.producto_hoy}»)` : "")
 
 export const cuenta = (lista: unknown[]) => (lista.length >= MAXIMO ? `${MAXIMO}+` : String(lista.length))
 

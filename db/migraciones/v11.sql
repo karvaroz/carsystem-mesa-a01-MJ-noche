@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS pedidos (
   direccion text CHECK (char_length(direccion) <= 160),
   notas text CHECK (char_length(notas) <= 300),
   total_cop integer NOT NULL CHECK (total_cop > 0),
+  -- SKU → nombre de cada producto al hacer el pedido (BR-21). No es un dato personal: no se borra con los de entrega.
+  nombres_productos jsonb NOT NULL CHECK (jsonb_typeof(nombres_productos) = 'object' AND nombres_productos <> '{}'),
   autoriza_datos_en timestamptz NOT NULL,
   creado_en timestamptz NOT NULL DEFAULT now(),
   reservado_hasta timestamptz NOT NULL,

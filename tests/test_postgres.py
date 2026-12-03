@@ -270,6 +270,9 @@ def efectos_de_v8_a_v11(conn) -> None:
         politica = conn.execute("SELECT policyname, roles::text, cmd, qual, with_check FROM pg_policies WHERE tablename = ?", (tabla,)).fetchall()
         assert [tuple(p.values()) for p in politica] == [("api", "{carsystem_api}", "ALL", "true", "true")], tabla
         assert conn.execute("SELECT 1 FROM pg_trigger WHERE tgrelid = ?::regclass AND NOT tgisinternal", (f"carsystem.{tabla}",)).fetchone() is None
+    nombres = conn.execute("SELECT data_type, is_nullable FROM information_schema.columns WHERE table_name = 'pedidos'"
+                           " AND column_name = 'nombres_productos'").fetchone()
+    assert nombres and tuple(nombres.values()) == ("jsonb", "NO")  # BR-21
     reglas_pqr = {f[0] for f in conn.execute("SELECT conname FROM pg_constraint WHERE conrelid = 'carsystem.pqr'::regclass").fetchall()}
     assert {"pqr_hist_unica", "pqr_cierre_completo"} <= reglas_pqr
     assert conn.execute("SELECT COUNT(*) FROM hist_pqr").fetchone()[0] == 10

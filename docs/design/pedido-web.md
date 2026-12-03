@@ -79,6 +79,7 @@ stateDiagram-v2
 | BR-18 | WhatsApp no prepara ni confirma una compra si algún producto no alcanza, contando lo que apartan otros pedidos (la misma cuenta de BR-15). Se le dice al cliente qué producto y cuántas unidades quedan, no se asigna vendedor y la conversación vuelve a `abierta`: hace falta otro resumen para comprar. Decisión del dueño del 2026-12-02, posterior a la aprobación de este diseño |
 | BR-19 | Al cerrar una venta, el personal puede usar unidades apartadas por **otros** pedidos **sin confirmar**, después de un aviso que dice cuántas usaría, de cuántas apartadas y de qué producto. La aceptación vale solo por las unidades de cada producto que decía el aviso: si al cerrar harían falta más, o de otro producto, no se vende nada y se avisa otra vez; si hacen falta esas o menos, la venta sigue. Las unidades de un pedido propio confirmado no necesitan aviso; las que se agreguen al cerrarlo, sí. La auditoría del cierre guarda los productos, las unidades usadas y las solicitudes afectadas. Esos pedidos no se cancelan: siguen en la bandeja y confirmarlos vuelve a revisar las unidades (BR-14). Solo vale para el cierre del personal: el catálogo, el precio automático, WhatsApp y los pedidos web nuevos siguen respetando lo apartado. Decisión del dueño del 2026-12-02, posterior a la aprobación de este diseño; modifica BR-15. El alcance de la aceptación es decisión del dueño del 2026-12-03 |
 | BR-20 | Desde una misma conexión se crean como máximo 3 pedidos web en 24 horas. Conexión: la IPv4 completa o la red /64 en IPv6. Solo cuentan los pedidos creados: repetir uno que ya existe o fallar no gasta el límite. Las direcciones de más de 25 horas las borra el ciclo de seguimiento (§5). Decisión del dueño del 2026-12-02, posterior a la aprobación de este diseño |
+| BR-21 | Un pedido web guarda el nombre de cada producto en el momento de hacerlo. El enlace del cliente y la bandeja muestran ese nombre aunque gerencia lo cambie después, con la solicitud abierta o cerrada; en una solicitud abierta, la bandeja agrega el de hoy si es otro. Lo que se agrega al cerrar no tiene nombre guardado: se usa el de hoy. Repetir el pedido conserva los primeros nombres. Cotizaciones, correos, WhatsApp y catálogo no cambian: usan el de hoy. Decisión del dueño del 2026-12-03, posterior a la aprobación de este diseño |
 
 **Cuál se puede confirmar cuando no alcanza para todos (BR-14):** el primero que confirme el personal. Ejemplo: hay 12 unidades, los pedidos A y B apartan 6 cada uno y el mostrador vende 6 (BR-19). Quedan 6 para dos pedidos.
 
@@ -122,6 +123,7 @@ Si se descontara lo que apartan todos, A y B se bloquearían entre sí aunque al
 | `direccion` | text nulo, máximo 160 |
 | `notas` | text nulo, máximo 300 |
 | `total_cop` | integer > 0: el total que aceptó el cliente |
+| `nombres_productos` | jsonb obligatorio, objeto no vacío `{sku: nombre}`: cada producto de la solicitud al hacer el pedido (BR-21). No es un dato personal: el borrado de los 30 días lo deja |
 | `autoriza_datos_en` | timestamptz, obligatorio |
 | `creado_en` | timestamptz, `now()` |
 | `reservado_hasta` | timestamptz, obligatorio |
@@ -339,6 +341,7 @@ El pedido aparece primero en «Requieren acción» mientras su reserva siga acti
 - **Aceptar el aviso de BR-19** es una casilla. Vale para un solo envío: se descarta si la venta cambia, si cambian los datos de la solicitud, si la API la rechaza o si se cierra el diálogo. Manda las unidades del aviso; la página no acepta por su cuenta.
 - **Crédito:** el recordatorio de SR-34 sale junto al teléfono del pedido y en los dos diálogos.
 - **Diálogos de confirmar y cerrar:** leen la solicitud de la última carga, y la lista se vuelve a pedir después de cada rechazo. Conservan lo escrito. Si la solicitud ya no aparece, lo dicen y no dejan seguir.
+- **Nombres (BR-21):** si el producto cambió de nombre, la tarjeta y los dos diálogos dicen «Nombre aceptado (hoy se llama «Nombre de hoy»)». En *Cerradas* sale solo el nombre aceptado.
 - **Unidades apartadas:** cada repuesto separa las confirmadas («no se pueden usar») de las que están sin confirmar.
 - **Indicadores:** una solicitud que está en las dos listas cuenta una sola vez: en «Requieren acción», no en «Por cerrar», ni en el número ni en el detalle. Si la lista de la que sale está cortada, el número lleva «+».
 - **Lista cortada:** con 100 filas dice que puede haber más y que la búsqueda solo revisa esas.
@@ -399,4 +402,6 @@ Aprobar el diseño **no** autoriza a programar ni a desplegar: después viene el
 - No se sabe si en producción están configurados Make, el número de WhatsApp y el agente. RP-02 depende de Make.
 - Las compras confirmadas por WhatsApp siguen **sin** apartar unidades, como hoy: BR-18 solo comprueba que haya al preparar y al confirmar. Incluirlas es otro cambio.
 - El pedido compara el total, no los productos; la confirmación y el cierre, también. Si el mismo cliente cambia por WhatsApp unos productos por otros con **exactamente** el mismo total mientras tiene abierta la página, el cambio no se detecta y se piden los productos nuevos. Siempre se usan los precios oficiales, y el asesor llama antes de entregar.
+- **El nombre que se guarda es el del momento del pedido,** no el que mostraba la página abierta. Si gerencia lo cambia entre las dos cosas, el total no cambia, el pedido se acepta y la página muestra enseguida el nombre guardado. Igual que con los productos, no se compara.
+- **Festivos:** mientras el trabajo de festivos no esté incluido, el cálculo de PD-03 no los descuenta y una reserva puede vencer en un festivo, por ejemplo el 2026-12-08. El pedido sigue en la bandeja y se puede confirmar si hay unidades.
 - Los requisitos de §2 los redactó el autor a partir de la petición del dueño; se aprueban junto con el diseño.

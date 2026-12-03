@@ -14,7 +14,8 @@ from app.ia import gemini
 from app.integraciones import make, seguimiento
 from app.reglas import campanas
 from app.reglas.fotos import fotos_de
-from app.reglas.pedidos import confirmado_propio, exigir_total_aceptado, exigir_unidades_de_venta, reserva_activa, sql_apartado_por_otros
+from app.reglas.pedidos import (confirmado_propio, exigir_total_aceptado, exigir_unidades_de_venta, nombre_aceptado, reserva_activa,
+                                sql_apartado_por_otros)
 from app.reglas.precio import TOTAL_MAXIMO, TotalFueraDeRango, cotizar
 
 router = APIRouter(prefix="/api", tags=["solicitudes"])
@@ -392,9 +393,12 @@ def bandeja(estado: Literal["pendientes", "abiertas", "cerradas"] = "pendientes"
         f" JOIN clientes c ON c.cliente_id = s.cliente_id WHERE {where} ORDER BY {orden} LIMIT 100", params).fetchall())
     items: dict[int, list] = {s["id"]: [] for s in sols}
     for i in filas(conn.execute(
-            "SELECT fila.solicitud_id, fila.sku, p.nombre AS producto, fila.cantidad, fila.precio_unitario, COALESCE(sa.saldo, 0) AS existencias,"
+            f"SELECT fila.solicitud_id, fila.sku, {nombre_aceptado('np', 'fila', 'p')} AS producto,"
+            # El de hoy solo si es otro (BR-21). Los nombres no son datos personales: también salen en las cerradas.
+            f" NULLIF(p.nombre, {nombre_aceptado('np', 'fila', 'p')}) AS producto_hoy, fila.cantidad, fila.precio_unitario, COALESCE(sa.saldo, 0) AS existencias,"
             " ap.total AS reservado_otros, ap.confirmado AS reservado_otros_confirmado"
             " FROM solicitud_items fila JOIN productos p ON p.sku = fila.sku LEFT JOIN saldo_actual sa ON sa.sku = fila.sku"
+            " LEFT JOIN pedidos np ON np.solicitud_id = fila.solicitud_id"
             f" CROSS JOIN LATERAL ({sql_apartado_por_otros('fila.sku', 'fila.solicitud_id')}) ap"
             " WHERE fila.solicitud_id = ANY(?::bigint[]) ORDER BY fila.item_id", (list(items),)).fetchall()):
         items[i.pop("solicitud_id")].append(i)

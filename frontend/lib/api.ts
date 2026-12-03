@@ -101,6 +101,8 @@ export type ItemSolicitud = {
   cantidad: number
   precio_unitario: number | null
   existencias?: number
+  /** Solo en la bandeja: con un pedido web, producto es el nombre que aceptó el cliente; este es el de hoy si cambió (BR-21) */
+  producto_hoy?: string | null
   /** Solo en la bandeja: unidades que apartan los pedidos web activos de otras solicitudes, y cuántas son de pedidos confirmados */
   reservado_otros?: number
   reservado_otros_confirmado?: number

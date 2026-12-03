@@ -27,7 +27,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { mailto, api, ApiError, fecha, pesos, type PedidoBandeja, type SolicitudBandeja } from "@/lib/api"
 import {
   aceptar, alcance, avisoCorte, buscar, cambiarVenta, cierreNuevo, compraConfirmada, conDatos, condicionPago, cuenta, cuerpoCierre, detallePorCerrar,
-  detalleSinResponder, enlaceTelefono, impedimento, porId, puedeCambiarVendedor, recordatorioCredito, resumen, textoConfirmar, textoEntrega, textoReserva,
+  detalleSinResponder, enlaceTelefono, impedimento, nombreProducto, porId, puedeCambiarVendedor, recordatorioCredito, resumen, textoConfirmar, textoEntrega, textoReserva,
   textoReservado, trasRechazo, type Cierre,
 } from "@/lib/bandeja"
 import { cn } from "@/lib/utils"
@@ -292,7 +292,7 @@ export default function Bandeja() {
                           const reservado = textoReservado(i)
                           return (
                             <li key={i.sku} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#edf0f3] px-3 py-2 text-sm">
-                              <span className="min-w-0"><b className="text-navy">{i.sku}</b> · {i.producto}</span>
+                              <span className="min-w-0 break-words"><b className="text-navy">{i.sku}</b> · {nombreProducto(i)}</span>
                               <span className="text-xs">
                                 Pide {i.cantidad} · hay <b className={alcanza === "falta" ? "text-[#b3261e]" : alcanza === "con_aviso" ? "text-[#8a5d00]" : "text-ok"}>{i.existencias}</b>
                                 {reservado && ` (${reservado})`}
@@ -410,7 +410,7 @@ export default function Bandeja() {
                 <div className="grid gap-3">
                   <Recordatorio texto={recordatorioCredito(sPedido)} />
                   <div className="grid gap-1 rounded-lg bg-muted/60 p-3 text-sm">
-                    {sPedido.items.map((i) => <p key={i.sku}>{i.cantidad} × {i.sku} {i.producto}</p>)}
+                    {sPedido.items.map((i) => <p key={i.sku}>{i.cantidad} × {i.sku} {nombreProducto(i)}</p>)}
                     <p>Total con IVA: <b className="text-navy">{pesos(sPedido.valor_cotizado)}</b></p>
                     <p>Entrega: <b className="text-navy">{textoEntrega(sPedido.pedido)}</b></p>
                   </div>
@@ -454,7 +454,7 @@ export default function Bandeja() {
                       <div className="grid gap-1 rounded-lg bg-muted/60 p-3 text-sm">
                         {sCierre.items.map((i) => (
                           <p key={i.sku} className="flex justify-between gap-3">
-                            <span>{i.cantidad} × {i.sku} {i.producto}{textoReservado(i) && <span className="block text-xs text-[#4e6072]">Hay {i.existencias} ({textoReservado(i)})</span>}</span>
+                            <span>{i.cantidad} × {i.sku} {nombreProducto(i)}{textoReservado(i) && <span className="block text-xs text-[#4e6072]">Hay {i.existencias} ({textoReservado(i)})</span>}</span>
                             <span className="text-[#6d7d8d]">quedarán {(i.existencias ?? 0) - i.cantidad}</span>
                           </p>
                         ))}

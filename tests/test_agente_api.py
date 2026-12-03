@@ -911,8 +911,8 @@ def test_agente_no_ofrece_lo_apartado(api, cfg_agente):
     con_filtro = cotizacion(api)  # las cotizaciones se arman antes: con el pedido ya apartado, FI-601 iría a la bandeja
     con_disco = cotizacion(api, correo="disco@example.com", items=[{"sku": "FR-102", "cantidad": 1}])
     conn = conectar(cfg_agente)
-    conn.execute("INSERT INTO pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta)"
-                 " VALUES (?, 'recoger', '3001112233', 100000, now(), now() + interval '1 day')", (otro["id"],))
+    conn.execute("INSERT INTO pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta, nombres_productos)"
+                 " VALUES (?, 'recoger', '3001112233', 100000, now(), now() + interval '1 day', '{\"FI-601\": \"Filtro\"}')", (otro["id"],))
     # Carrito con FI-601: sus unidades no se muestran como disponibles y no se pueden agregar más.
     ctx = json.loads(mensaje(api, con_filtro["codigo"])["contexto_json"])
     assert [i["existencias"] for i in ctx["items"] if i["sku"] == "FI-601"] == [0]
@@ -934,8 +934,8 @@ def test_agente_no_ofrece_lo_apartado(api, cfg_agente):
 
 def _apartar(cfg_agente, sid):
     conn = conectar(cfg_agente)
-    conn.execute("INSERT INTO pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta)"
-                 " VALUES (?, 'recoger', '3001112233', 100000, now(), now() + interval '1 day')", (sid,))
+    conn.execute("INSERT INTO pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta, nombres_productos)"
+                 " VALUES (?, 'recoger', '3001112233', 100000, now(), now() + interval '1 day', '{\"FI-601\": \"Filtro\"}')", (sid,))
 
 
 def test_el_cliente_ve_como_disponibles_sus_propias_unidades_apartadas(api, cfg_agente):
@@ -1065,8 +1065,8 @@ def test_el_agente_ve_el_pedido_que_entro_mientras_esperaba(api, cfg_agente, fun
     web = conectar(cfg_agente)
     web.execute("BEGIN")
     web.execute("SELECT 1 FROM solicitudes WHERE codigo = ? FOR UPDATE", (cot["codigo"],))
-    web.execute("INSERT INTO pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta)"
-                " VALUES (?, 'recoger', '3157778899', 56000, now(), now() + interval '1 day')", (cot["id"],))
+    web.execute("INSERT INTO pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta, nombres_productos)"
+                " VALUES (?, 'recoger', '3157778899', 56000, now(), now() + interval '1 day', '{\"FI-601\": \"Filtro\"}')", (cot["id"],))
     with ThreadPoolExecutor(1) as hilo:
         intento = hilo.submit(getattr(servicio, funcion), conectar(cfg_agente), cfg_agente, cot["codigo"], *extra)
         with pytest.raises(TimeoutError):

@@ -30,9 +30,14 @@ def cotizar(cliente, cantidad=1, correo="taller@example.com", **cambios) -> dict
     return r.json()
 
 
+# Los nombres de los productos de una solicitud, como los guarda pedidos.crear. {} es la columna o el marcador de la solicitud.
+NOMBRES = "(SELECT jsonb_object_agg(i.sku, p.nombre) FROM solicitud_items i JOIN productos p ON p.sku = i.sku WHERE i.solicitud_id = {})"
+
+
 def insertar_pedido(conn, sid, reservado="1 day", confirmado=False):
-    conn.execute("INSERT INTO pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta)"
-                 " SELECT solicitud_id, 'recoger', '3001112233', valor_cotizado, now(), now() + ?::interval FROM solicitudes"
+    conn.execute("INSERT INTO pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta, nombres_productos)"
+                 " SELECT solicitud_id, 'recoger', '3001112233', valor_cotizado, now(), now() + ?::interval, " + NOMBRES.format("solicitudes.solicitud_id") +
+                 " FROM solicitudes"
                  " WHERE solicitud_id = ?", (reservado, sid))  # el total que aceptó el cliente es el de su cotización
     if confirmado:
         conn.execute("UPDATE pedidos SET confirmado_en = now(), confirmado_por = (SELECT MIN(usuario_id) FROM usuarios)"
@@ -63,14 +68,14 @@ def test_cerrar_la_solicitud_libera_la_reserva(cliente, cfg):
     assert disponible(conn) == (12, 0, 12)
 
 
-BASE = {"entrega": "recoger", "telefono": "3001112233", "total_cop": 128000}
+BASE = {"entrega": "recoger", "telefono": "3001112233", "total_cop": 128000, "nombres_productos": '{"FR-101": "Pastillas"}'}
 
 
 def insertar(conn, sid, **campos):
     """INSERT de un pedido con BASE y los cambios dados; un valor None se manda como NULL."""
     f = {**BASE, **campos}
     columnas = ", ".join(f)
-    marcas = ", ".join("?" for _ in f)
+    marcas = ", ".join("?::jsonb" if k == "nombres_productos" else "?" for k in f)
     conn.execute(f"INSERT INTO pedidos (solicitud_id, autoriza_datos_en, reservado_hasta, {columnas})"
                  f" VALUES (?, now(), now(), {marcas})", (sid, *f.values()))
 
@@ -98,13 +103,14 @@ def test_domicilio_completo_y_domicilio_borrado_se_aceptan(cliente, cfg):
     conn = conectar(cfg)
     insertar(conn, cotizar(cliente)["id"], entrega="domicilio", municipio="Bello", direccion="Calle 10 # 20-30")
     sid = cotizar(cliente, correo="otro@example.com")["id"]
-    conn.execute("INSERT INTO pedidos (solicitud_id, entrega, total_cop, autoriza_datos_en, reservado_hasta, datos_borrados_en)"
-                 " VALUES (?, 'domicilio', 128000, now(), now(), now())", (sid,))
+    conn.execute("INSERT INTO pedidos (solicitud_id, entrega, total_cop, autoriza_datos_en, reservado_hasta, datos_borrados_en, nombres_productos)"
+                 " VALUES (?, 'domicilio', 128000, now(), now(), now(), '{\"FR-101\": \"Pastillas\"}')", (sid,))
 
 
 @pytest.mark.parametrize("campos", [
     {"telefono": "2001112233"}, {"telefono": "300111223"}, {"telefono": "3001112233a"}, {"telefono": "6011122"},
-    {"municipio": "Rionegro"}, {"entrega": "envio"},
+    {"municipio": "Rionegro"}, {"entrega": "envio"}, {"nombres_productos": "{}"}, {"nombres_productos": "[]"}, {"nombres_productos": "null"},
+    {"nombres_productos": '"x"'}, {"nombres_productos": '["FR-101"]'},
     {"direccion": "x" * 161}, {"notas": "x" * 301}, {"total_cop": 0}, {"total_cop": -5}])
 def test_valores_invalidos_se_rechazan(cliente, cfg, campos):
     conn = conectar(cfg)
@@ -178,14 +184,20 @@ def test_v11_se_puede_aplicar_dos_veces(cfg):
         c.execute(V11.read_text(encoding="utf-8"))
 
 
+def test_los_nombres_de_los_productos_son_obligatorios(cliente, cfg):
+    sid = cotizar(cliente)["id"]
+    with pytest.raises(psycopg.errors.NotNullViolation):
+        insertar(conectar(cfg), sid, nombres_productos=None)
+
+
 def test_telefono_obligatorio_hasta_que_se_borran_los_datos(cliente, cfg):
     conn = conectar(cfg)
     sid = cotizar(cliente)["id"]
     with pytest.raises(psycopg.errors.CheckViolation):
-        conn.execute("INSERT INTO pedidos (solicitud_id, entrega, total_cop, autoriza_datos_en, reservado_hasta)"
-                     " VALUES (?, 'recoger', 128000, now(), now())", (sid,))
-    conn.execute("INSERT INTO pedidos (solicitud_id, entrega, total_cop, autoriza_datos_en, reservado_hasta, datos_borrados_en)"
-                 " VALUES (?, 'recoger', 128000, now(), now(), now())", (sid,))
+        conn.execute("INSERT INTO pedidos (solicitud_id, entrega, total_cop, autoriza_datos_en, reservado_hasta, nombres_productos)"
+                     " VALUES (?, 'recoger', 128000, now(), now(), '{\"FR-101\": \"Pastillas\"}')", (sid,))
+    conn.execute("INSERT INTO pedidos (solicitud_id, entrega, total_cop, autoriza_datos_en, reservado_hasta, datos_borrados_en, nombres_productos)"
+                 " VALUES (?, 'recoger', 128000, now(), now(), now(), '{\"FR-101\": \"Pastillas\"}')", (sid,))
     assert conn.execute("SELECT telefono FROM pedidos WHERE solicitud_id = ?", (sid,)).fetchone()["telefono"] is None
 
 
@@ -1478,6 +1490,97 @@ def test_editar_el_producto_no_cambia_el_total_aceptado(cliente, cfg, confirmar_
     assert lo_que_ve_cada_pagina(cliente) == (True, True, 10)
 
 
+# ---------- BR-21: el pedido conserva los nombres que aceptó el cliente ----------
+
+HOY = "Pastillas <b>cerámicas</b> & \"Pro\" 'X'"
+
+
+def nombre_en_enlace(cliente, cot) -> list[str]:
+    return [i["producto"] for i in cliente.get("/api/pedido", headers=enlace(cot)).json()["items"]]
+
+
+def nombres_en_bandeja(cliente, sid, estado) -> list[tuple]:
+    return [(i["producto"], i["producto_hoy"]) for i in fila_bandeja(cliente, sid, estado)["items"]]
+
+
+def guardados(cfg, sid) -> dict:
+    return json.loads(conectar(cfg).execute("SELECT nombres_productos FROM pedidos WHERE solicitud_id = ?", (sid,)).fetchone()[0])
+
+
+@pytest.mark.parametrize("resultado", ["ganada", "perdida"])
+def test_cambiar_el_nombre_despues_del_pedido_no_cambia_lo_aceptado(cliente, cfg, resultado):
+    cot, sin_pedido = cotizar(cliente), cotizar(cliente, correo="otro@example.com")
+    antes = nombre_en_enlace(cliente, cot)
+    assert pedir(cliente, cot).status_code == 201 and guardados(cfg, cot["id"]) == {"FR-101": antes[0]}
+    h = entrar(cliente, "gerente1")
+    assert nombres_en_bandeja(cliente, cot["id"], "pendientes") == [(antes[0], None)]
+    editar_fr101(cliente, h, nombre=HOY)
+    assert nombre_en_enlace(cliente, cot) == antes and nombre_en_enlace(cliente, sin_pedido) == [HOY]
+    for estado in ("pendientes", "abiertas"):
+        assert nombres_en_bandeja(cliente, cot["id"], estado) == [(antes[0], HOY)]
+    assert nombres_en_bandeja(cliente, sin_pedido["id"], "abiertas") == [(HOY, None)]
+    assert cliente.get("/api/catalogo/FR-101").json()["producto"] == HOY
+    repetido = pedir(cliente, cot)  # conserva los primeros nombres
+    assert repetido.status_code == 200 and repetido.json()["items"][0]["producto"] == antes[0] and guardados(cfg, cot["id"]) == {"FR-101": antes[0]}
+    cierre = {"resultado": resultado} | ({"motivo": "Precio"} if resultado == "perdida" else {})
+    assert cliente.post(f"/api/solicitudes/{cot['id']}/cierre", json=cierre, headers=h).status_code == 201
+    assert nombre_en_enlace(cliente, cot) == antes
+    assert nombres_en_bandeja(cliente, cot["id"], "cerradas") == [(antes[0], HOY)] and fila_bandeja(cliente, cot["id"], "cerradas")["pedido"] is None
+    # El borrado de los 30 días no toca los nombres: no son datos personales.
+    envejecer_cierre(cfg, cot["id"], "31 days")
+    from app.reglas.pedidos import borrar_datos_vencidos
+    assert borrar_datos_vencidos(conectar(cfg)) == 1 and nombre_en_enlace(cliente, cot) == antes
+    editar_fr101(cliente, h, nombre=antes[0])
+    assert nombres_en_bandeja(cliente, cot["id"], "cerradas") == [(antes[0], None)]
+
+
+def test_cambiar_el_nombre_antes_del_pedido_guarda_el_de_ese_momento(cliente, cfg):
+    cot = cotizar(cliente)
+    h = entrar(cliente, "gerente1")
+    editar_fr101(cliente, h, nombre=HOY)
+    r = pedir(cliente, cot)
+    assert r.status_code == 201 and r.json()["items"][0]["producto"] == HOY and guardados(cfg, cot["id"]) == {"FR-101": HOY}
+    editar_fr101(cliente, h, nombre="Otro nombre")
+    assert nombre_en_enlace(cliente, cot) == [HOY] and nombres_en_bandeja(cliente, cot["id"], "abiertas") == [(HOY, "Otro nombre")]
+    assert HOY not in str(auditados(cfg, "pedido_web"))
+
+
+def test_dos_productos_y_uno_agregado_al_cerrar(cliente, cfg):
+    cot = cotizar(cliente)
+    conn = conectar(cfg)
+    agregar_item(conn, cot["id"], "FI-601", 1)  # precio de prueba: el total de la cotización no cambia
+    hoy = {f["sku"]: f["nombre"] for f in conn.execute("SELECT sku, nombre FROM productos").fetchall()}
+    assert pedir(cliente, cot).status_code == 201 and guardados(cfg, cot["id"]) == {k: hoy[k] for k in ("FR-101", "FI-601")}
+    h = entrar(cliente, "gerente1")
+    editar_fr101(cliente, h, nombre=HOY)
+    r = ganar(cliente, h, cot["id"], items_adicionales=[{"sku": "FR-102", "cantidad": 1}, {"sku": "FR-101", "cantidad": 1}])
+    assert r.status_code == 201, r.text
+    assert nombre_en_enlace(cliente, cot) == [hoy["FR-101"], hoy["FI-601"], hoy["FR-102"]]
+    assert nombres_en_bandeja(cliente, cot["id"], "cerradas") == [(hoy["FR-101"], HOY), (hoy["FI-601"], None), (hoy["FR-102"], None)]
+    assert set(guardados(cfg, cot["id"])) == {"FR-101", "FI-601"}  # lo agregado no tiene nombre aceptado: vale el de hoy
+
+
+def test_el_cliente_no_manda_los_nombres(cliente, cfg):
+    cot = cotizar(cliente)
+    assert pedir(cliente, cot, nombres_productos={"FR-101": "Gratis"}).status_code == 422 and fila_pedido(cfg, cot["id"]) is None
+
+
+@pytest.mark.parametrize("antes_de_pedir", [False, True])
+def test_un_cambio_de_nombre_en_el_mismo_instante_deja_uno_de_los_dos(cliente, cfg, antes_de_pedir):
+    """Con el cambio sin confirmar, el pedido no espera: guarda el nombre vigente. Confirmado antes, guarda el nuevo."""
+    cot = cotizar(cliente)
+    viejo = nombre_en_enlace(cliente, cot)[0]
+    otro = conectar(cfg)
+    otro.execute("BEGIN")
+    otro.execute("UPDATE productos SET nombre = ? WHERE sku = 'FR-101'", (HOY,))
+    if antes_de_pedir:
+        otro.execute("COMMIT")
+    assert pedir(cliente, cot).status_code == 201
+    if not antes_de_pedir:
+        otro.execute("COMMIT")
+    assert guardados(cfg, cot["id"]) == {"FR-101": HOY if antes_de_pedir else viejo}
+
+
 def test_un_conteo_que_deja_menos_de_lo_apartado_se_rechaza_con_un_mensaje_claro(cliente, cfg):
     sin_confirmar = cotizar(cliente, 5)
     assert pedir(cliente, sin_confirmar, total=sin_confirmar["precio_total"]).status_code == 201
@@ -1512,8 +1615,8 @@ def cien_iguales(cfg, sid, con_pedido_vencido=False) -> None:
             " autoriza_datos) SELECT cliente_id, canal, estado, valor_cotizado, vigencia_hasta, first_message_at - interval '1 day',"
             " price_sent_at, true FROM carsystem.solicitudes, generate_series(1, 100) WHERE solicitud_id = %s RETURNING solicitud_id", (sid,)).fetchall()
         if con_pedido_vencido:
-            admin.execute("INSERT INTO carsystem.pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta)"
-                          " SELECT x, 'recoger', '3001112233', 128000, now(), now() - interval '1 minute' FROM unnest(%s::bigint[]) x",
+            admin.execute("INSERT INTO carsystem.pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta, nombres_productos)"
+                          " SELECT x, 'recoger', '3001112233', 128000, now(), now() - interval '1 minute', '{\"FR-101\": \"Pastillas\"}' FROM unnest(%s::bigint[]) x",
                           ([i[0] for i in ids],))
 
 
@@ -1873,8 +1976,8 @@ def pedido_cerrado(cliente, cfg, resultado="ganada", entrega="domicilio", correo
 
 def insertar_pedido_datos(conn, sid, entrega, **extra):
     conn.execute(
-        "INSERT INTO pedidos (solicitud_id, entrega, telefono, municipio, direccion, notas, total_cop, autoriza_datos_en, reservado_hasta)"
-        " VALUES (?, ?, '3001112233', ?, ?, ?, 128000, now(), now() + interval '1 day')",
+        "INSERT INTO pedidos (solicitud_id, entrega, telefono, municipio, direccion, notas, total_cop, autoriza_datos_en, reservado_hasta, nombres_productos)"
+        " VALUES (?, ?, '3001112233', ?, ?, ?, 128000, now(), now() + interval '1 day', '{\"FR-101\": \"Pastillas\"}')",
         (sid, entrega, extra.get("municipio"), extra.get("direccion"), extra.get("notas")))
 
 

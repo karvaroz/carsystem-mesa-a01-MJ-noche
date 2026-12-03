@@ -287,6 +287,8 @@ No empiece si falta alguna:
    - **10 con pedidos y sin PQR,** con los permisos de *Productos* o sin ellos;
    - **11 a la que le falta algo de eso,** si alguien ya ejecutó `cargar`.
 
+   Una base de desarrollo en 11 con todo lo de la tabla, pero creada antes de agregar `pedidos.nombres_productos`, no se arregla con `cargar`: créela de nuevo. Se nota porque la API falla al consultar un pedido.
+
    Si es la de producción, **deténgase y pregunte.** Si es de desarrollo, créela de nuevo o aplique a mano lo que falta. El remedio es el mismo para todas, no borra nada y se puede repetir:
    ```bash
    consulta < db/migraciones/v9.sql

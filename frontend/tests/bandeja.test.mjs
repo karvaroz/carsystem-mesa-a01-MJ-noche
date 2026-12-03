@@ -92,6 +92,14 @@ test("con 100 filas avisa que la lista está cortada", () => {
   assert.equal(b.cuenta(lista(100)), "100+")
 })
 
+test("un producto con otro nombre hoy muestra los dos, como texto", () => {
+  const i = { ...item(1, 1), producto: "Pastillas <b>viejas</b>" }
+  assert.equal(b.nombreProducto(i), "Pastillas <b>viejas</b>", "API anterior")
+  assert.equal(b.nombreProducto({ ...i, producto_hoy: null }), "Pastillas <b>viejas</b>")
+  assert.equal(b.nombreProducto({ ...i, producto_hoy: "Pastillas & más" }), "Pastillas <b>viejas</b> (hoy se llama «Pastillas & más»)")
+  const lista = [s(1, { items: [{ ...i, producto_hoy: "Cerámicas" }] }), s(2)]
+  for (const q of ["viejas", "cerám"]) assert.deepEqual(ids(b.buscar(lista, q)), [1], q)
+})
 test("unidades apartadas para otros: las confirmadas no se pueden usar", () => {
   const texto = (otros, confirmadas) => b.textoReservado(item(1, 12, otros, confirmadas))
   assert.equal(texto(0, 0), "")
