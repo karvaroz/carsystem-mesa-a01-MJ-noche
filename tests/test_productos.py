@@ -6,6 +6,7 @@ import pytest
 from app.db.cargar import ESPERADO, conteo_correcto
 from app.api.productos import Vehiculo, texto_compatibilidad
 from app.db.conexion import conectar, preparar_base, version_esquema
+from app.limite_cuerpo import MAX_CUERPO
 from tests.conftest import entrar, solicitud
 
 
@@ -78,7 +79,8 @@ def test_crear_aparece_en_todas_partes(cliente):
     for anio, esperado in ((2014, True), (2019, True), (2020, False)):
         lista = cliente.get(f"/api/catalogo?marca=Toyota&linea=Corolla&anio={anio}").json()
         assert any(x["sku"] == "FR-103" for x in lista) is esperado
-    assert any(m["marca"] == "Toyota" for m in cliente.get("/api/catalogo/vehiculos").json())
+    toyota = next(m for m in cliente.get("/api/catalogo/vehiculos").json() if m["marca"] == "Toyota")
+    assert toyota["lineas"] == [{"linea": "Corolla", "anio_desde": 2014, "anio_hasta": 2019}]
     h = entrar(cliente, "gerente1")
     ex = next(e for e in cliente.get("/api/existencias", headers=h).json() if e["sku"] == "FR-103")
     assert ex["existencias"] == 0
@@ -214,6 +216,22 @@ def test_no_se_filtra_costo_ni_proveedor(cliente):
 ])
 def test_campos_extra_y_limites(cliente, cambios):
     assert crear(cliente, **cambios).status_code == 422
+
+
+@pytest.mark.parametrize("letra", ["ñ", "🚗"], ids=["tildes", "4_bytes"])
+def test_el_producto_mas_largo_cabe_en_el_limite_del_cuerpo(cliente, letra):
+    """50 vehículos y todos los textos en su máximo, en UTF-8 como los envía el navegador, caben en los 64 KiB (SR-27)."""
+    largo = lambda n, prefijo="": prefijo + letra * (n - len(prefijo))
+    cuerpo = nuevo(
+        nombre=largo(80), categoria="Refrigeración", marca=largo(40), referencia_fabricante=largo(40), especificacion=largo(200),
+        garantia_meses=120, proveedor=largo(80), costo_promedio_cop=30_000_000, precio_cop=50_000_000, ubicacion=largo(40),
+        stock_minimo=10_000, tiempo_reposicion_dias=365,
+        vehiculos=[vehiculo(marca=largo(40), linea=largo(40, f"{i:02}"), motor=largo(40), nota=largo(120)) for i in range(50)])
+    datos = json.dumps(cuerpo, ensure_ascii=False).encode()
+    r = cliente.post("/api/productos", content=datos, headers=entrar(cliente, "gerente1") | {"Content-Type": "application/json"})
+    assert r.status_code == 201, (len(datos), r.text)
+    assert len(datos) <= MAX_CUERPO
+    assert cliente.get("/api/productos/FR-103").json() == cuerpo
 
 
 def test_detalle(cliente):
