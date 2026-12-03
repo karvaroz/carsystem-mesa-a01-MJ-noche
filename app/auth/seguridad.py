@@ -37,6 +37,20 @@ def ip_cliente(request: Request, cfg) -> str:
     return origen
 
 
+def conexion_de(ip: str) -> str:
+    """A quién se le cuenta un límite diario: la IPv4 completa o la red /64 en IPv6, que un mismo equipo recorre a voluntad.
+    Una IPv4 escrita como IPv6 (::ffff:a.b.c.d) es esa IPv4. Lo que no es una dirección queda igual."""
+    try:
+        dir_ = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if dir_.version == 4:
+        return str(dir_)
+    if dir_.ipv4_mapped:
+        return str(dir_.ipv4_mapped)
+    return str(ipaddress.IPv6Network((int(dir_), 64), strict=False))
+
+
 def _iso(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 

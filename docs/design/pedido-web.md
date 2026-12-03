@@ -77,11 +77,13 @@ stateDiagram-v2
 | BR-16 | Al crear el pedido se cancelan los recordatorios pendientes |
 | BR-17 | Domicilio solo en Medellín, Bello, Itagüí, Envigado y Sabaneta [H: `data/conocimiento.csv`]. Los demás recogen en el local |
 | BR-18 | WhatsApp no prepara ni confirma una compra si algún producto no alcanza, contando lo que apartan otros pedidos (la misma cuenta de BR-15). Se le dice al cliente qué producto y cuántas unidades quedan, no se asigna vendedor y la conversación vuelve a `abierta`: hace falta otro resumen para comprar. Decisión del dueño del 2026-12-02, posterior a la aprobación de este diseño |
+| BR-20 | Desde una misma conexión se crean como máximo 3 pedidos web en 24 horas. Conexión: la IPv4 completa o la red /64 en IPv6. Solo cuentan los pedidos creados: repetir uno que ya existe o fallar no gasta el límite. Las direcciones de más de 24 horas se borran al crear el siguiente pedido. Decisión del dueño del 2026-12-02, posterior a la aprobación de este diseño |
 
 ### Casos borde
 
 | Caso | Comportamiento |
 |---|---|
+| Cuarto pedido del día desde la misma conexión (también de otro cliente que la comparte) | 429 con la invitación a escribir o ir al mostrador; no se crea nada ni se apartan unidades |
 | Doble clic o reintento | La llave es `solicitud_id`: se devuelve el pedido que ya existe, sin cambiarlo |
 | La cotización vence con la página abierta | 409: «Su cotización venció. Pida el precio de nuevo» |
 | Se agotó una referencia entre el precio y el pedido | 409 con las referencias que faltan; no se crea un pedido parcial |
@@ -166,7 +168,7 @@ El enlace es `{APP_URL}/pedido/#<token>`, con token `firmar("pedido:<solicitud_i
 | `POST /api/pedido` | Quien tenga el enlace | `{entrega, telefono, municipio?, direccion?, notas?, total_esperado, acepta_datos: true}` → 201, o 200 si ya existía: lo mismo que el `GET`, más `plazo` de contacto mientras el pedido esté `recibido` | 404 · 409 (vencida, ya comprada por WhatsApp, total distinto, sin unidades) · 422 · 429 |
 | `POST /api/solicitudes/{id}/pedido/confirmar` | asesor, gerencia (con CSRF) | → `{confirmado_en}`; repetirlo no cambia nada | 404 · 409 (cerrada, o reserva vencida y sin unidades) |
 
-- **Límite:** `POST /api/pedido` usa el valor actual de `LIMITE_SOLICITUDES_10MIN`, con su propia clave por IP.
+- **Límite:** `POST /api/pedido` usa el valor actual de `LIMITE_SOLICITUDES_10MIN`, con su propia clave por IP. Además, 3 pedidos creados por conexión en 24 horas (BR-20): el siguiente da 429.
 - **`plazo`:** sale de `horario.texto_plazo`, que ya usa el agente. No descuenta festivos [H]. Solo va mientras el pedido esté `recibido`: confirmado, entregado o cancelado, no se promete otra llamada.
 
 | Ruta que cambia | Cambio |
@@ -203,11 +205,11 @@ Continúa la numeración de [threat-model.md](../security/threat-model.md). Nive
 |---|---|---|---|---|---|
 | SR-21 | El enlace lleva una firma HMAC de 128 bits y el prefijo `pedido:`. No sirve uno de baja, ni al revés, y no aparece en registros | TH-16 | 8.2, 14.2 | §6 | Token alterado, de otro tipo o ajeno → 404 |
 | SR-22 | El cliente no envía productos, cantidades ni precios. `total_esperado` solo se compara | TH-18 | 2.2, 2.3 | `POST /api/pedido` | Campo extra → 422; total distinto → 409 |
-| SR-23 | La reserva vence, hay límite por IP y el asesor puede cancelar | TH-15 | 2.4 | BR-13, §6 | Vencida → unidades disponibles; petición N+1 → 429 |
+| SR-23 | La reserva vence, hay límite de peticiones por IP y de 3 pedidos por conexión en 24 horas, y el asesor puede cancelar | TH-15 | 2.4 | BR-13, BR-20, §6 | Vencida → unidades disponibles; petición N+1 → 429; cuarto pedido → 429 sin apartar nada |
 | SR-24 | Teléfono y dirección no salen por el enlace, Make, Gemini, KPI ni auditoría; el personal los ve solo con la solicitud abierta, y se borran en el plazo | TH-17 | 14.2 | §5 | Buscar el teléfono en cada salida y en `auditoria` → no aparece |
 
 **Riesgos residuales:**
-- **TH-15:** quien use varias IP puede apartar unidades hasta que venza la reserva o un asesor cancele.
+- **TH-15:** el límite por conexión (BR-20) frena a quien usa una sola, pero con varias conexiones (2 bastarían si 4 pedidos apartan todo) todavía se puede apartar el inventario hasta que venza la reserva o un asesor cancele. A cambio, los clientes que comparten una conexión (un taller, una red celular) comparten los 3 pedidos.
 - **TH-16:** quien reciba el enlace reenviado puede ver la cotización y confirmarla. El asesor llama antes de entregar.
 - **TH-19:** lo cubre la llamada del asesor [PD-07].
 

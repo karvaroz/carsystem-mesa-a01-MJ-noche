@@ -1,4 +1,4 @@
-"""Pedido web: unidades apartadas y creación del pedido (docs/design/pedido-web.md BR-11 a BR-16).
+"""Pedido web: unidades apartadas y creación del pedido (docs/design/pedido-web.md BR-11 a BR-16 y BR-20).
 
 Una reserva está activa mientras la solicitud siga en precio_enviado y el pedido esté confirmado o su reservado_hasta no haya
 pasado. RESERVA_ACTIVA es la única definición en Python; la vista disponible_actual (db/migraciones/v9.sql) dice lo mismo en SQL
@@ -45,6 +45,8 @@ def faltantes(conn, solicitud_id: int) -> list[dict]:
 
 # ---------- El pedido del cliente (TASK-PEDIDO-03, BR-11, BR-13 y BR-16) ----------
 
+PEDIDOS_POR_DIA = 3  # BR-20: pedidos creados en 24 horas desde la misma conexión
+_CLAVE_DIA = "pedido24h:"  # en eventos_limite; distinta de "ped:", la del límite por 10 minutos
 ENLACE_INVALIDO = "Este enlace no es válido."
 NO_SE_PIDE = {"cerrada": "Esta cotización ya está cerrada.", "sin_precio": "Un asesor todavía está revisando su solicitud.",
               "whatsapp": "Ya confirmó esta compra por WhatsApp.", "vencida": "Su cotización venció. Pida el precio de nuevo."}
@@ -100,8 +102,24 @@ def vista(conn, solicitud_id: int) -> dict:
     return v
 
 
-def crear(conn, solicitud_id: int, datos) -> bool:
-    """Crea el pedido (datos: app.api.pedidos.PedidoIn). False si ya existía: se conserva sin cambios.
+def _exigir_cupo_del_dia(conn, conexion: str) -> None:
+    """BR-20. Se llama con el bloqueo global tomado: dos pedidos a la vez no pasan del máximo."""
+    hechos = conn.execute("SELECT COUNT(*) FROM eventos_limite WHERE clave = ? AND creado_en > now() - interval '24 hours'",
+                          (_CLAVE_DIA + conexion,)).fetchone()[0]
+    if hechos >= PEDIDOS_POR_DIA:
+        raise HTTPException(429, f"Ya se hicieron {PEDIDOS_POR_DIA} pedidos desde esta conexión en las últimas 24 horas."
+                                 " Escríbanos o acérquese al mostrador y le ayudamos.")
+
+
+def _anotar_en_el_dia(conn, conexion: str) -> None:
+    """Cuenta el pedido y borra los vencidos de todas las conexiones: una dirección no se guarda más de lo necesario."""
+    conn.execute("DELETE FROM eventos_limite WHERE starts_with(clave, ?) AND creado_en <= now() - interval '24 hours'", (_CLAVE_DIA,))
+    conn.execute("INSERT INTO eventos_limite (clave) VALUES (?)", (_CLAVE_DIA + conexion,))
+
+
+def crear(conn, solicitud_id: int, datos, conexion: str) -> bool:
+    """Crea el pedido (datos: app.api.pedidos.PedidoIn; conexion: auth.seguridad.conexion_de). False si ya existía: se conserva
+    sin cambios y no gasta el límite del día.
 
     Primero el bloqueo global (el mismo del cierre) y después la fila de la solicitud (el mismo del agente de WhatsApp), siempre
     en ese orden; todo lo que se decide se lee después de tener los dos."""
@@ -118,11 +136,13 @@ def crear(conn, solicitud_id: int, datos) -> bool:
         faltan = faltantes(conn, solicitud_id)
         if faltan:
             raise HTTPException(409, f"Ya no hay unidades suficientes de {', '.join(f['sku'] for f in faltan)}.")
+        _exigir_cupo_del_dia(conn, conexion)
         conn.execute(
             "INSERT INTO pedidos (solicitud_id, entrega, telefono, municipio, direccion, notas, total_cop, autoriza_datos_en,"
             " reservado_hasta) VALUES (?, ?, ?, ?, ?, ?, ?, now(), ?)",
             (solicitud_id, datos.entrega, datos.telefono, datos.municipio, datos.direccion, datos.notas, s["total"],
              horario.cierre_siguiente_dia(datetime.now(timezone.utc))))
+        _anotar_en_el_dia(conn, conexion)
         conn.execute("UPDATE recordatorios SET cancelado = true WHERE solicitud_id = ? AND enviado_en IS NULL", (solicitud_id,))
         auditar(conn, None, "pedido_web", "solicitudes", solicitud_id, None, {"entrega": datos.entrega})  # sin datos personales
     return True

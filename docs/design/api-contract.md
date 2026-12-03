@@ -58,7 +58,7 @@
 - **409:** cotización cerrada, sin precio, vencida o ya comprada por WhatsApp; `total_esperado` distinto del total actual; o sin unidades (el mensaje trae todas las referencias que faltan). El cuerpo del error no trae `motivo`: se consulta con el `GET`.
 - **Validación:** `telefono` se acepta con espacios, guiones, paréntesis o `+57` y se guardan 10 dígitos (3… o 60…). Con `domicilio` son obligatorios `municipio` (BR-17) y `direccion` (máximo 160); con `recoger` se ignoran y no se guardan. `notas`: máximo 300. `direccion` va en una sola línea: un salto de línea o un carácter de control o invisible (Unicode Cc, Cf, Zl, Zp) da 422. `notas` admite saltos de línea; los demás caracteres de control y los que cambian la dirección del texto dan 422. `acepta_datos` debe ser el booleano `true`: `"yes"` o `1` dan 422. Los errores llegan en `campos` con el nombre del campo.
 - **Avisos:** salen después de guardar el pedido. Si fallan, la respuesta sigue siendo 201 y el error queda en el registro sin datos del cliente.
-- **Límite:** `LIMITE_SOLICITUDES_10MIN` por IP, con cuenta propia.
+- **Límites (429):** `LIMITE_SOLICITUDES_10MIN` peticiones por IP cada 10 minutos, con cuenta propia; y 3 pedidos creados por conexión en 24 horas (BR-20): «Ya se hicieron 3 pedidos desde esta conexión en las últimas 24 horas. Escríbanos o acérquese al mostrador y le ayudamos.» Repetir un pedido que ya existe responde 200 aunque el segundo límite esté lleno.
 
 ## Integraciones salientes (solo desde la API)
 

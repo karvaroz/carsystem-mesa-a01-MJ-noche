@@ -539,7 +539,7 @@ def test_dos_pedidos_por_las_ultimas_unidades(cliente, cfg):
         conn = conectar(cfg)
         try:
             salida.wait(10)
-            return pedidos.crear(conn, sid, PedidoIn(**cuerpo(total)))
+            return pedidos.crear(conn, sid, PedidoIn(**cuerpo(total)), "testclient")
         except HTTPException as e:
             return e
         finally:
@@ -577,7 +577,7 @@ def test_el_pedido_decide_con_lo_que_dejo_el_agente(cliente, cfg, cambio, texto)
     agente.execute("SELECT 1 FROM solicitudes WHERE solicitud_id = ? FOR UPDATE", (cot["id"],))
     agente.execute(cambio, (cot["id"],))
     with ThreadPoolExecutor(1) as hilo:
-        intento = hilo.submit(pedidos.crear, conectar(cfg), cot["id"], PedidoIn(**cuerpo()))
+        intento = hilo.submit(pedidos.crear, conectar(cfg), cot["id"], PedidoIn(**cuerpo()), "testclient")
         with pytest.raises(TimeoutError):
             intento.result(1)
         agente.execute("COMMIT")
@@ -806,3 +806,109 @@ def test_un_recordatorio_se_revisa_justo_antes_de_enviarlo(cliente, cfg, monkeyp
     monkeypatch.setattr(make, "enviar", lento)
     assert seguimiento.ciclo(cfg)["recordatorios"] == 1
     assert len(salieron) == 1
+
+
+# ---------- BR-20: máximo 3 pedidos creados en 24 horas desde la misma conexión ----------
+
+LLENO = ("Ya se hicieron 3 pedidos desde esta conexión en las últimas 24 horas. Escríbanos o acérquese al mostrador"
+         " y le ayudamos.")
+
+
+def desde(cliente, ip) -> TestClient:
+    """La misma aplicación y base, vista desde otra dirección."""
+    return TestClient(cliente.app, client=(ip, 50000))
+
+
+def cotizaciones(cliente, n) -> list[dict]:
+    return [cotizar(cliente, correo=f"c{i}@example.com") for i in range(n)]
+
+
+def envejecer(cfg, intervalo):
+    with psycopg.connect(cfg.database_url_admin, autocommit=True) as admin:  # la API no tiene UPDATE a propósito
+        admin.execute("UPDATE carsystem.eventos_limite SET creado_en = now() - %s::interval WHERE clave LIKE 'pedido24h:%%'", (intervalo,))
+
+
+def direcciones_guardadas(cfg) -> list[str]:
+    return [f[0] for f in conectar(cfg).execute("SELECT clave FROM eventos_limite WHERE starts_with(clave, 'pedido24h:') ORDER BY 1").fetchall()]
+
+
+def test_el_cuarto_pedido_del_dia_se_rechaza_y_no_aparta_nada(cliente, cfg, enviados):
+    cots = cotizaciones(cliente, 4)
+    assert [pedir(cliente, c).status_code for c in cots[:3]] == [201] * 3
+    enviados.clear()
+    r = pedir(cliente, cots[3])
+    assert r.status_code == 429 and mensaje_error(r) == LLENO
+    assert fila_pedido(cfg, cots[3]["id"]) is None and disponible(conectar(cfg)) == (12, 3, 9) and enviados == []
+    assert conectar(cfg).execute("SELECT COUNT(*) FROM recordatorios WHERE solicitud_id = ? AND cancelado", (cots[3]["id"],)).fetchone()[0] == 0
+    repetido = pedir(cliente, cots[0])  # el que ya existe se sigue respondiendo con el límite lleno
+    assert repetido.status_code == 200 and repetido.json()["pedido"]["estado"] == "recibido"
+
+
+def test_repetir_o_fallar_no_gasta_el_limite(cliente, cfg, monkeypatch):
+    from app.reglas import pedidos
+
+    a, b, c, vencida = cotizaciones(cliente, 4)
+    conectar(cfg).execute("UPDATE solicitudes SET vigencia_hasta = now() - interval '1 minute' WHERE solicitud_id = ?", (vencida["id"],))
+    assert [pedir(cliente, x).status_code for x in (a, a, a)] == [201, 200, 200]
+    assert pedir(cliente, vencida).status_code == 409
+    assert pedir(cliente, b, total=1).status_code == 409
+    assert pedir(cliente, b, telefono="123").status_code == 422
+    with monkeypatch.context() as m:
+        m.setattr(pedidos, "auditar", lambda *x: 1 / 0)  # falla después de anotar el pedido: se deshace todo
+        with pytest.raises(ZeroDivisionError):
+            pedir(cliente, b)
+    assert len(direcciones_guardadas(cfg)) == 1
+    assert [pedir(cliente, x).status_code for x in (b, c)] == [201, 201]
+
+
+def test_a_las_24_horas_se_puede_pedir_otra_vez_y_se_borran_las_direcciones(cliente, cfg):
+    otra = desde(cliente, "203.0.113.50")
+    a, b, c, d, e = cotizaciones(cliente, 5)
+    assert pedir(otra, a).status_code == 201
+    assert [pedir(cliente, x).status_code for x in (b, c, d)] == [201] * 3
+    envejecer(cfg, "23 hours 59 minutes")
+    assert pedir(cliente, e).status_code == 429
+    envejecer(cfg, "24 hours 1 second")
+    assert pedir(cliente, e).status_code == 201
+    assert direcciones_guardadas(cfg) == ["pedido24h:testclient"]  # ni las propias vencidas ni la de la otra conexión
+
+
+def test_dos_pedidos_a_la_vez_por_el_tercer_lugar(cliente, cfg):
+    from app.api.pedidos import PedidoIn
+    from app.reglas import pedidos
+
+    a, b, c, d = cotizaciones(cliente, 4)
+    assert pedir(cliente, a).status_code == pedir(cliente, b).status_code == 201
+    salida = threading.Barrier(2)
+
+    def intento(sid):
+        conn = conectar(cfg)
+        try:
+            salida.wait(10)
+            return pedidos.crear(conn, sid, PedidoIn(**cuerpo()), "testclient")
+        except HTTPException as e:
+            return e.status_code
+        finally:
+            conn.close()
+
+    with ThreadPoolExecutor(2) as hilos:
+        assert sorted(hilos.map(intento, (c["id"], d["id"])), key=str) == [429, True]
+    assert conectar(cfg).execute("SELECT COUNT(*) FROM pedidos").fetchone()[0] == 3
+
+
+@pytest.mark.parametrize("misma, ajena", [
+    (["2001:db8:1:2::1", "2001:db8:1:2:ffff::9", "2001:db8:1:2:a:b:c:d"], "2001:db8:1:3::1"),
+    (["203.0.113.7", "::ffff:203.0.113.7", "203.0.113.7"], "203.0.113.8")])
+def test_que_cuenta_como_la_misma_conexion(cliente, misma, ajena):
+    cots = cotizaciones(cliente, 5)
+    assert [pedir(desde(cliente, ip), c).status_code for ip, c in zip(misma, cots)] == [201] * 3
+    assert pedir(desde(cliente, misma[1]), cots[3]).status_code == 429
+    assert pedir(desde(cliente, ajena), cots[4]).status_code == 201
+
+
+@pytest.mark.parametrize("ip, clave", [
+    ("203.0.113.7", "203.0.113.7"), ("::ffff:203.0.113.7", "203.0.113.7"), ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"),
+    ("fe80::1%eth0", "fe80::/64"), ("?", "?"), ("testclient", "testclient")])
+def test_clave_de_conexion(ip, clave):
+    from app.auth.seguridad import conexion_de
+    assert conexion_de(ip) == clave

@@ -13,7 +13,7 @@ from pydantic import Field, ValidationInfo, field_validator
 
 from app.agente import horario
 from app.api.solicitudes import Estricto
-from app.auth.seguridad import ip_cliente, verificar_firma
+from app.auth.seguridad import conexion_de, ip_cliente, verificar_firma
 from app.deps import obtener_cfg, obtener_conn
 from app.integraciones import make, seguimiento
 from app.reglas import pedidos
@@ -106,10 +106,11 @@ def ver_pedido(sid: int = Depends(solicitud_del_enlace), conn=Depends(obtener_co
 @router.post("/pedido", status_code=201)
 def crear_pedido(datos: PedidoIn, request: Request, response: Response, sid: int = Depends(solicitud_del_enlace),
                  conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
-    if not request.app.state.limitador.permitir(f"ped:{ip_cliente(request, cfg)}", cfg.limite_solicitudes_10min, 600):
+    ip = ip_cliente(request, cfg)
+    if not request.app.state.limitador.permitir(f"ped:{ip}", cfg.limite_solicitudes_10min, 600):
         raise HTTPException(429, "Demasiados intentos. Intente más tarde.")
     plazo = horario.texto_plazo(datetime.now(timezone.utc))
-    creado = pedidos.crear(conn, sid, datos)
+    creado = pedidos.crear(conn, sid, datos, conexion_de(ip))
     respuesta = pedidos.vista(conn, sid)  # antes de avisar: nada de lo que falle al avisar le quita la respuesta al cliente
     if respuesta["pedido"]["estado"] == "recibido":  # después ya lo llamaron: no se promete otra llamada
         respuesta["plazo"] = plazo

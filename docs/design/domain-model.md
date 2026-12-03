@@ -87,6 +87,7 @@ stateDiagram-v2
 | BR-16 | Al crear el pedido se cancelan los recordatorios pendientes; cada uno se vuelve a revisar justo antes de enviarlo | RP-01 |
 | BR-17 | Domicilio solo en Medellín, Bello, Itagüí, Envigado y Sabaneta. Los demás recogen en el local | [H: conocimiento.csv] |
 | BR-18 | WhatsApp no prepara ni confirma una compra si algún producto no alcanza, contando lo que apartan otros pedidos. Se dice cuál y cuántas unidades quedan, no se asigna vendedor y hace falta otro resumen para comprar. Una compra por WhatsApp no aparta unidades | Decisión del dueño, 2026-12-02 |
+| BR-20 | Desde una misma conexión se crean como máximo 3 pedidos web en 24 horas. Conexión: la IPv4 completa o la red /64 en IPv6. Solo cuentan los pedidos creados: repetir uno que ya existe o fallar no gasta el límite. Las direcciones de más de 24 horas se borran al crear el siguiente pedido | Decisión del dueño, 2026-12-02 |
 
 ## 5. Casos borde y fallos
 
