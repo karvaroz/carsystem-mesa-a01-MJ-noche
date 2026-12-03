@@ -1,9 +1,13 @@
 """Gestión de productos por gerencia: migración v9 y conteos de la carga inicial."""
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 
 from app.db.cargar import ESPERADO, conteo_correcto
+from app.config import RAIZ
 from app.api.productos import ProductoCambio, Vehiculo, texto_compatibilidad
 from app.db.conexion import conectar, preparar_base, version_esquema
 from app.limite_cuerpo import MAX_CUERPO
@@ -242,6 +246,28 @@ def test_detalle(cliente):
     assert cliente.get("/api/productos/ZZ-999").status_code == 404
     assert cliente.get("/api/proveedores").json() == sorted(cliente.get("/api/proveedores").json())
     assert "Distribuidora Andina de Frenos" in cliente.get("/api/proveedores").json()
+
+
+def _comando_cargar(cfg):
+    """python -m app.db.cargar, como en la publicación: otro proceso, con la URL del dueño en las dos variables."""
+    return subprocess.run([sys.executable, "-m", "app.db.cargar"], cwd=RAIZ, capture_output=True, text=True, encoding="utf-8",
+                          timeout=120, env=os.environ | {"DATABASE_URL": cfg.database_url_admin, "DATABASE_URL_ADMIN": cfg.database_url_admin,
+                                                         "DB_SCHEMA": cfg.db_schema, "PYTHONIOENCODING": "utf-8"})
+
+
+def test_comando_cargar_con_13_y_con_11_productos(cliente, cfg):
+    assert crear(cliente).status_code == 201
+    r = _comando_cargar(cfg)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "OK  productos: 13 (esperado 12 o más)" in r.stdout and "ERR" not in r.stdout
+
+    admin = conectar(cfg, cfg.database_url_admin)
+    admin.execute("SET session_replication_role = replica")  # sin llaves foráneas: solo importa el conteo
+    admin.execute("DELETE FROM productos WHERE sku IN ('FR-103', 'FI-601')")
+    admin.close()
+    r = _comando_cargar(cfg)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "ERR productos: 11 (esperado 12 o más)" in r.stdout and r.stdout.count("ERR") == 1
 
 
 def test_respaldo_con_productos_nuevos(cliente, cfg, tmp_path, base_vacia):
@@ -553,13 +579,16 @@ def _esperar_bloqueo(cfg, esperados=1, plazo=15.0):
     """Espera, sin dormir a ciegas, hasta que haya consultas detenidas por un bloqueo en esta base."""
     import time
     admin = conectar(cfg, cfg.database_url_admin)
-    limite = time.monotonic() + plazo
-    while time.monotonic() < limite:
-        n = admin.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
-                          " AND wait_event_type = 'Lock'").fetchone()[0]
-        if n >= esperados:
-            return
-        time.sleep(0.02)
+    try:
+        limite = time.monotonic() + plazo
+        while time.monotonic() < limite:
+            n = admin.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+                              " AND wait_event_type = 'Lock'").fetchone()[0]
+            if n >= esperados:
+                return
+            time.sleep(0.02)
+    finally:
+        admin.close()
     raise AssertionError("La segunda operación no quedó esperando el bloqueo de la fila")
 
 
