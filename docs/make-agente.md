@@ -1,6 +1,6 @@
 # Agente de WhatsApp: contrato de la API para Make
 
-Implementa la parte de API de `automatizacion_ia_make.md`. Lo que se configura fuera del repositorio queda a cargo del equipo: la app de Meta y su número de prueba, el escenario de Make y la conexión de Gmail. Se hace clic por clic con [meta-whatsapp-paso-a-paso.md](meta-whatsapp-paso-a-paso.md) y [make-paso-a-paso.md](make-paso-a-paso.md).
+Implementa la parte de API de `automatizacion_ia_make.md`. Lo que se configura fuera del repositorio queda a cargo del equipo: la app de Meta y su número de prueba, el escenario de Make y la conexión de correo (Outlook). Se hace clic por clic con [meta-whatsapp-paso-a-paso.md](meta-whatsapp-paso-a-paso.md) y [make-paso-a-paso.md](make-paso-a-paso.md).
 
 **Dos formas de usarla.** El escenario de la guía usa un **agente sin herramientas**: solo llama a `entrada` y `salida`, y la API ejecuta la intención. Así no depende de si Make cuenta cada herramienta como un escenario activo (límite de 2 en el plan gratuito). Las rutas marcadas «herramienta» siguen disponibles para un agente con herramientas, que no envía `intencion`.
 

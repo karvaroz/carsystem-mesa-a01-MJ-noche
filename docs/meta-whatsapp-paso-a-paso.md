@@ -4,7 +4,7 @@
 
 ---
 
-> **Adaptada a este repositorio (2026-12-02).** El número va en AWS (SSM), no en Render. Los pasos dentro de Meta y Make salen de su documentación y **no se han probado aquí**.
+> **Adaptada a este repositorio (2026-12-02).** El número va en AWS (SSM), no en Render. **Probada el 2 de diciembre de 2026** con un portafolio ya existente y la conexión que inicia sesión con Meta. No se probaron la creación de un portafolio nuevo ni el token permanente del paso 6.3. Meta cambia los nombres de sus menús: si no encuentras uno, busca la misma función.
 
 ## Antes de empezar
 
@@ -30,6 +30,7 @@
 3. **Use case** (caso de uso): elige **«Connect with customers through WhatsApp»** (Conectar con clientes por WhatsApp) → **Next**.
 4. **Business portfolio** (portafolio empresarial):
    - Si ya tienes uno, elígelo.
+   - Meta limita cuántos portafolios puede crear una cuenta. Si ya no te deja crear otro, reutiliza uno existente; no borres uno que esté en uso.
    - Si no, **Create a business portfolio**: nombre `Carsystem Mesa A-11`, tu nombre y tu correo → crear.
 5. Revisa el resumen → **Create app**. Si te pide tu contraseña de Facebook, escríbela.
 
@@ -39,9 +40,11 @@
 
 1. Dentro de la app, en **Quickstart** (Inicio rápido) → **Start using the API**.
 2. Si en **API Setup** te pide conectar una cuenta de WhatsApp: **Create a WhatsApp Business account** (Meta crea una de prueba).
-3. En **API Setup** verás:
+3. En **API Setup** (en la interfaz en español, **Paso 1. Pruébalo**) verás:
    - **From:** el **número de prueba** que Meta te asigna (suele ser un número de Estados Unidos, +1 555…).
    - Debajo, el **Phone number ID** y el **WhatsApp Business Account ID**.
+
+   El perfil del número de prueba (nombre y foto) no se puede editar. Para reconocerlo, guárdalo en los contactos del celular con su nombre y logo.
 
 **Anota estos 3 datos** (no son secretos, pero tampoco van al repositorio):
 
@@ -76,7 +79,7 @@ El número de prueba **solo conversa con hasta 5 números autorizados**. Si un n
 ## Paso 5 · Mensaje de prueba (2 min)
 
 1. En **API Setup**: **From** = el número de prueba · **To** = tu número.
-2. Clic en **Generate access token**. Es temporal y solo sirve para esta prueba.
+2. Clic en **Generate access token**. Es temporal y solo sirve para esta prueba, pero es un secreto: no lo muestres en capturas.
 3. **Send message**. Te llega a WhatsApp el mensaje `hello_world` de Meta.
 4. **Respóndele desde tu celular** (por ejemplo «hola»). Eso abre la conversación por 24 horas, lo mismo que pasa cuando un cliente escribe primero.
 
@@ -93,6 +96,8 @@ El número de prueba **solo conversa con hasta 5 números autorizados**. Si un n
    - Elige el **portafolio** `Carsystem Mesa A-11`.
    - Elige la **cuenta de WhatsApp de prueba** y el **número de prueba**.
    - **Continue / Guardar**.
+
+   Make puede crear otra cuenta de WhatsApp en el portafolio (en la prueba, «… - Make») y vincularle el mismo número. Es normal: no la borres.
 3. **Si Make, en cambio, te pide un token y los IDs** (conexión «legacy»):
    - **No uses** el token del paso 5: vence en 24 horas.
    - Crea un token permanente:
@@ -156,6 +161,8 @@ Esto se hace mientras creas el módulo **Watch Events** en Make (paso 2 de [make
 | Error **131030** («recipient not in allowed list») en Make | El cliente que escribe no es uno de los 5 números autorizados |
 | Make envía «bien», pero el mensaje no llega | Pasaron más de 24 h desde el último mensaje de esa persona; que vuelva a escribir primero |
 | Watch Events se queda «esperando datos» | Falta suscribir **`messages`** en *Webhook fields* (paso 7.3), o escribiste desde un número no autorizado |
+| Watch Events sigue sin recibir nada, con `messages` suscrito | Crea otro webhook en el módulo (paso 2 de [make-paso-a-paso.md](make-paso-a-paso.md)) |
+| Los mensajes muestran dos chulos (✓✓), pero ya no llegan a Make | Reinicia el webhook y el escenario ([paso 10 de la guía de Make](make-paso-a-paso.md#si-el-escenario-está-activo-pero-no-llegan-mensajes)) |
 | La conexión de Make dejó de funcionar al día siguiente | Usaste el token temporal; crea el token permanente del paso 6.3 |
 
 ---

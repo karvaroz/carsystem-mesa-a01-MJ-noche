@@ -2,11 +2,11 @@
 
 **Mesa A-11 · 1 de diciembre de 2026.** Guía para montar en Make, clic por clic, el flujo completo:
 
-> WhatsApp → API (contexto) → agente de IA → API (números, compra y vendedor) → correo al vendedor → respuesta por WhatsApp
+> WhatsApp → API (contexto) → agente de IA → API (números, compra y vendedor) → respuesta por WhatsApp → correo al vendedor
 
 y el escenario de correos.
 
-> **Adaptada a este repositorio (2026-12-02).** La API está en AWS, no en Render: `<dominio>` es el de CloudFront (`terraform output dominio_cloudfront`). El contrato de los endpoints está en [make-agente.md](make-agente.md) y el de los correos en [make-correos.md](make-correos.md). Los pasos dentro de Make y Meta salen de su documentación y **no se han probado aquí**. Antes del paso 2, haga [meta-whatsapp-paso-a-paso.md](meta-whatsapp-paso-a-paso.md).
+> **Adaptada a este repositorio (2026-12-02).** La API está en AWS, no en Render: `<dominio>` es el de CloudFront (`terraform output dominio_cloudfront`). El contrato de los endpoints está en [make-agente.md](make-agente.md) y el de los correos en [make-correos.md](make-correos.md). **Probada el 2 y 3 de diciembre de 2026:** con estos pasos se montó el escenario del agente y se hizo una compra completa, con el correo al vendedor aceptado por Outlook. No se han probado los mensajes de error del paso 9, la conexión de Gmail ni la lista completa del paso 11. Antes del paso 2, haga [meta-whatsapp-paso-a-paso.md](meta-whatsapp-paso-a-paso.md).
 
 **Por qué el agente no usa herramientas.** Según la documentación de Make, cada herramienta de un agente crea su propio escenario, y en el plan gratuito eso cuenta para el límite de **2 escenarios activos**. Esa documentación es de la versión anterior del agente, y Make no dice si cambió en la nueva. Por eso el agente **no usa herramientas**: recibe todo el contexto de una vez y devuelve una respuesta estructurada. Así quedan solo 2 escenarios activos: el del agente y el de correos.
 
@@ -21,7 +21,7 @@ y el escenario de correos.
 | 1 | **La API publicada en AWS con esta versión** (Actions → *Desplegar*, ver [despliegue.md](despliegue.md)): antes de ella `entrada` no trae `contexto_json` y `salida` ignora la intención | `https://<dominio>.cloudfront.net/api/salud` responde, y el paso 4 muestra `contexto_json` |
 | 2 | El valor de **`AGENTE_KEY`** (parámetro de SSM `/carsystem/prod/app/AGENTE_KEY`) | Lo copias con el comando de abajo, sin mostrarlo en pantalla |
 | 3 | La **app de Meta con el número de prueba**, y registrados como destinatarios el número de quien orquesta y los de los dos vendedores ([guía de Meta](meta-whatsapp-paso-a-paso.md)) | El mensaje `hello_world` llegó al celular |
-| 4 | La **cuenta de Gmail del bootcamp** con su cliente OAuth de Google Cloud o con una contraseña de aplicación para SMTP | Tienes el Client ID y el Secret, o la contraseña de aplicación |
+| 4 | Una **cuenta de correo del proyecto** que envíe los correos: Outlook (la que se usó) o Gmail con su cliente OAuth. No use una personal: Make queda con permiso sobre ese buzón | Puedes iniciar sesión en ella |
 | 5 | **Una cotización de prueba con precio automático**: en la web, disco de freno `FR-102` × 1 para un **Renault Logan 2015**. Otras referencias (filtros `FI-601` y `FI-602`, batería `EL-401`) exigen asesor: quedan en la bandeja y el agente solo responde «Un asesor está revisando tu cotización» | La web muestra el precio y el enlace de WhatsApp |
 | 6 | **Los dos vendedores** cargados en la tabla `vendedores` | Con sesión de gerencia, `/api/vendedores` muestra 2. Se cargan de `VENDEDOR_n_NOMBRE` y `VENDEDOR_n_CORREO` (SSM) al arrancar, solo si la tabla está vacía |
 
@@ -35,7 +35,7 @@ aws ssm get-parameter --region us-east-2 --name /carsystem/prod/app/AGENTE_KEY -
 
 ## Paso 1 · Crear las conexiones (una sola vez)
 
-En Make, menú izquierdo → **Connections** → **Create a new connection**.
+En Make, menú izquierdo → **Credentials** (antes, *Connections*) → crear una conexión. También se pueden crear desde cada módulo, con el botón **Add** del campo *Connection*.
 
 ### 1.1 WhatsApp Business Cloud
 1. Busca **WhatsApp Business Cloud** → *Create a connection*.
@@ -44,13 +44,19 @@ En Make, menú izquierdo → **Connections** → **Create a new connection**.
 4. **No** elijas el tipo de conexión con token temporal: vence en 24 horas.
 
 ### 1.2 Correo
-**Opción A · Gmail con cliente OAuth propio** (lo que exige Make para cuentas `@gmail.com`):
+**Opción A · Outlook (la que se usó).** Sirve una cuenta gratuita `@outlook.com`:
+1. En el módulo **Microsoft 365 Email (Outlook) → Send an Email** → *Connection* → **Add** → nombre `Carsystem correo`.
+2. Inicia sesión en la ventana de Microsoft con la cuenta del proyecto, revisa los permisos y acepta. Si la ventana no aparece, el navegador bloqueó las ventanas emergentes.
+
+> **No use el app «Email» de Make para enviar desde Outlook gratuito.** Con *Microsoft SMTP/IMAP OAuth* la conexión se crea sin problemas, pero al enviar Microsoft responde `535 5.7.139 … SmtpClientAuthentication is disabled for the Mailbox`. En la prueba, esa misma conexión sí funcionó desde el módulo *Microsoft 365 Email (Outlook)*, que no usa SMTP.
+
+**Opción B · Gmail con cliente OAuth propio** (lo que exige Make para cuentas `@gmail.com`; no se probó aquí):
 1. Busca **Gmail** → *Create a connection* → activa **Show advanced settings**.
 2. Pega el **Client ID** y el **Client Secret** de Google Cloud.
 3. *Sign in with Google* con la cuenta del bootcamp → acepta la advertencia de «app no verificada»: la app es tuya.
 
-**Opción B · Email por SMTP**, si tu cuenta de Make tiene el app **Email** con conexión SMTP:
-- Servidor `smtp.gmail.com`, puerto `587`, TLS.
+**Opción C · Gmail por SMTP**, con el app **Email**, conexión *Others (SMTP)* (no se probó aquí):
+- Servidor `smtp.gmail.com`, puerto `465`, *Use a secure connection (TLS)*: Yes, *Use explicit TLS*: No.
 - Usuario: la cuenta del bootcamp.
 - Contraseña: la **contraseña de aplicación** de Google.
 
@@ -82,7 +88,7 @@ No se crea aquí. Se crea dentro del módulo del agente, en el paso 6.
 | Texto | `messages[] → text → body` | |
 | Nombre de perfil | `contacts[] → profile → name` | |
 
-> **Si el módulo se queda esperando y no llega nada:** revisa en Meta que el campo `messages` esté suscrito (punto 6.3) y que escribiste **desde un número registrado**.
+> **Si el módulo se queda esperando y no llega nada:** revisa en Meta que el campo `messages` esté suscrito (punto 6.3) y que escribiste **desde un número registrado**. Si todo está bien, crea **otro webhook** (*Add* → `carsystem-whatsapp-2`): en la prueba, el primero no recibió nada y el segundo funcionó.
 
 ---
 
@@ -105,12 +111,12 @@ No se crea aquí. Se crea dentro del módulo del agente, en el paso 6.
 |---|---|
 | **URL** | `https://<dominio>.cloudfront.net/api/agente/entrada` |
 | **Method** | `POST` |
-| **Headers** → *Add a header* | Name `X-Agente-Key` · Value = el valor de `AGENTE_KEY` |
+| **Authentication type** | `API key` → *Add* → nombre `Carsystem API` · Key = el valor de `AGENTE_KEY` · en el encabezado (*header*) `X-Agente-Key` · limitada al dominio de CloudFront. Así la clave queda guardada en la conexión y no a la vista en el módulo. Si tu versión no lo ofrece, usa **Headers** → `X-Agente-Key` |
 | **Body type** | `application/x-www-form-urlencoded` |
 | **Fields** → *Add item* (4 veces) | `wa_id` → mapea `from` · `mensaje_id` → mapea `id` · `texto` → mapea `text → body` · `nombre_perfil` → mapea `profile → name` |
 | **Parse response** | **Yes** |
-| **Timeout** (opciones avanzadas) | `40` |
-| **Errores HTTP** (opciones avanzadas) | Actívelo: «Return error if HTTP request fails» o, en la versión anterior del módulo, «Evaluate all states as errors» |
+| **Timeout** (opciones avanzadas) | `40` (ya viene así en la versión 4 del módulo) |
+| **Errores HTTP** (opciones avanzadas) | La versión 4 ya trata las respuestas 4xx y 5xx como error. En la versión anterior, active «Evaluate all states as errors» |
 
 3. **OK** → clic derecho en el módulo de WhatsApp → **Run this module only** y repite el mensaje de prueba. Luego **Run once** en el escenario para que el HTTP también corra.
 4. Abre la burbuja del HTTP → **Output → Data**. Debes ver:
@@ -123,10 +129,10 @@ No se crea aquí. Se crea dentro del módulo del agente, en el paso 6.
 
 ---
 
-## Paso 5 · Router 1: texto fijo, duplicado o conversación
+## Paso 5 · Router: texto fijo o conversación
 
 1. **+** a la derecha del HTTP → **Flow control → Router**.
-2. Del router salen rutas. Crea **tres** (clic en el router → *Add route*).
+2. Del router salen rutas. Crea **dos** (clic en el router → *Add route*).
 
 **Ruta A · texto fijo**
 1. Clic en la línea de la ruta → filtro **Label** `Texto fijo` · `Data → modo` **Equal to** `respuesta_fija`.
@@ -140,9 +146,7 @@ No se crea aquí. Se crea dentro del módulo del agente, en el paso 6.
 | **Message Type** | `Text` |
 | **Body / Text** | mapea `Data → texto_fijo` |
 
-**Ruta C · duplicado**
-- Filtro `Duplicado`: `Data → modo` **Equal to** `duplicado`.
-- **Sin módulo.** Si Make exige uno, agrega **Flow control → Ignore** o deja solo el filtro: la ruta termina ahí.
+**Los duplicados no necesitan ruta:** con `modo: duplicado` no se cumple ningún filtro y la ejecución termina ahí, en verde y con 2 operaciones.
 
 **Ruta B · conversación**
 - Filtro `Conversación`: `Data → modo` **Equal to** `conversacion`.
@@ -168,7 +172,7 @@ No se crea aquí. Se crea dentro del módulo del agente, en el paso 6.
 7. **Maximum conversation history:** `20`.
 8. Activa **Advanced settings**:
    - **Steps per agent call:** `2`. No usa herramientas, así que basta con 2.
-   - **Step timeout:** `60`.
+   - **Step timeout:** `120` (el mínimo que acepta Make).
    - **Enable compaction:** sí.
 9. **Response format → Data structure → Add item**, cinco veces:
 
@@ -195,42 +199,41 @@ Clic derecho en el agente → **Chat with Agent** (o *Run this module only* con 
 |---|---|
 | **URL** | `https://<dominio>.cloudfront.net/api/agente/salida` |
 | **Method** | `POST` |
-| **Headers** | `X-Agente-Key` = el valor de `AGENTE_KEY` |
+| **Authentication type** | `API key`, con la misma conexión `Carsystem API` del paso 4 |
 | **Body type** | `application/x-www-form-urlencoded` |
 | **Fields** (7) | `mensaje_id` → `id` (módulo 1) · `codigo` → `Data → codigo` (módulo 4) · `respuesta` → `respuesta` (agente) · `intencion` → `intencion` (agente) · `acciones` → `acciones` (agente) · `resumen_conversacion` → `resumen_conversacion` (agente) · `objeciones` → `objeciones` (agente) |
 | **Parse response** | **Yes** |
 | **Timeout** | `40` |
 | **Errores HTTP** | Activado, como en el paso 4 |
 
+   Los datos del agente están en **JSON response** (`{{n.jsonResponse.respuesta}}`, `{{n.jsonResponse.intencion}}`…), no en *Response*, que es un solo texto. Si no los ves, ejecuta antes el agente una vez.
 2. La respuesta trae `texto_final`, `avisar_vendedor` (sí/no) y, si es sí, `vendedor → correo`, `correo → asunto` y `correo → html`.
 3. La API ejecuta la `intencion` (tabla en [make-agente.md](make-agente.md#intenciones-del-agente-sin-herramientas)). Make solo envía `texto_final`: no arme textos propios con la respuesta del agente.
 
 ---
 
-## Paso 8 · Router 2: correo al vendedor y respuesta por WhatsApp
+## Paso 8 · Respuesta por WhatsApp y correo al vendedor
 
-1. **+** a la derecha del HTTP «salida» → **Flow control → Router**.
+No hace falta un segundo router: los módulos van en línea, y un filtro deja pasar al correo solo las compras confirmadas.
 
-**Ruta B1 · compra confirmada**
-1. Filtro `Avisar vendedor`: `Data → avisar_vendedor` · **Boolean operators → Equal to** · `true`.
-2. Módulo **WhatsApp Business Cloud → Send a Message**:
+1. **+** a la derecha del HTTP «salida» → **WhatsApp Business Cloud → Send a Message**:
    - **Sender ID:** el número de prueba.
    - **Receiver:** `from` (módulo 1).
    - **Message Type:** `Text`.
    - **Body:** `Data → texto_final` (del HTTP «salida»).
-3. Después, módulo **Gmail → Send an email** (u **Email → Send an email** si usas SMTP):
+2. **+** a la derecha → **Microsoft 365 Email (Outlook) → Send an Email** (o **Gmail → Send an email**), con la conexión del paso 1.2:
 
 | Campo | Valor |
 |---|---|
-| **To** → *Add item* | mapea `Data → vendedor → correo` |
-| **Subject** | mapea `Data → correo → asunto` |
-| **Content** / Body type HTML | mapea `Data → correo → html` |
+| **To Recipients** → *Add item* → **Email Address** | `{{n.data.vendedor.correo}}` |
+| **Subject** | `{{n.data.correo.asunto}}` |
+| **Body Content** | `{{n.data.correo.html}}` |
+| **Body Content Type** (opciones avanzadas) | `HTML` (ya viene así) |
 
-> **Primero el cliente y después el correo:** si Gmail falla, el cliente ya recibió su respuesta. La API pide el aviso **una sola vez**: si el correo falla, la compra sigue en la bandeja con su vendedor y hay que avisarle a mano.
+   `n` es el número del módulo HTTP «salida». Escriba las rutas a mano: mientras no haya una compra, Make no conoce los campos de `vendedor` y `correo` y no los ofrece en la lista. La ruta queda con borde y sin relleno, y funciona igual.
+3. Clic en el embudo entre los dos módulos → **Label** `Avisar vendedor` · `Data → avisar_vendedor` · **Boolean operators → Is true**.
 
-**Ruta B2 · todo lo demás**
-1. Clic en la línea → **Fallback route: Yes** (ruta por defecto, sin condición).
-2. Módulo **WhatsApp Business Cloud → Send a Message**, igual que arriba, con `Data → texto_final`.
+> **Primero el cliente y después el correo:** si el correo falla, el cliente ya recibió su respuesta. La API pide el aviso **una sola vez**: si el correo falla, hay que avisarle al vendedor a mano (ver [Si falla el correo al vendedor](#si-falla-el-correo-al-vendedor)).
 
 ---
 
@@ -240,34 +243,48 @@ En cada uno de estos módulos: **HTTP «entrada»**, **agente** y **HTTP «salid
 1. Clic derecho → **Add error handler** → **WhatsApp Business Cloud → Send a Message**:
    - Receiver: `from`.
    - Text: `Tuve un problema para responderte 🙏 ¿Me escribes de nuevo en un momento?` (no prometa una llamada: este error no le avisa a ningún asesor)
-2. Después de ese módulo → **Flow control → Ignore**. Así la ejecución termina sin marcar error y el escenario no se desactiva.
+2. Después de ese módulo → **Skip** (en versiones anteriores, *Flow control → Ignore*). Así la ejecución termina sin marcar error y el escenario no se desactiva.
 
-> **Compruébelo:** cambie una letra de `X-Agente-Key` en «entrada» y escriba al número. Debe llegar el mensaje de error; si no llega nada, falta activar los errores HTTP (paso 4). Deje la clave como estaba y repita la prueba en «salida».
->
-> **Después de un error en «salida», mire la bandeja:** la compra pudo quedar confirmada aunque Make no recibiera la respuesta. En ese caso el correo al vendedor no se repite y hay que avisarle a mano.
+En el módulo de **correo**: clic derecho → **Add error handler** → **Skip**, sin mensaje de WhatsApp (el cliente ya recibió su respuesta).
 
-> Make puede desactivar un escenario después de varios errores seguidos. Con este manejo, el escenario no se cae por una falla puntual de la API o de la IA.
+> **No omita el del correo.** En la primera prueba, **un solo error** del correo bastó para que Make desactivara todo el escenario, y el agente dejó de responder.
+
+> **Compruébelo (pendiente: no se ha probado aquí):** en «entrada», cambie por un momento a una conexión con una clave falsa y escriba al número. Debe llegar el mensaje de error; si no llega nada, revise los errores HTTP (paso 4). Vuelva a la conexión buena y repita la prueba en «salida».
+
+### Si falla el correo al vendedor
+
+Con *Skip*, la ejecución sale en verde aunque el correo no haya salido, y nadie recibe una alerta. Además, después de un error en «salida» la compra pudo quedar confirmada aunque Make no recibiera la respuesta. En los dos casos el correo no se repite.
+
+- En **History**, abra la ejecución del «sí»: si se ejecutó el **Skip** que sigue al correo, el correo no salió.
+- La API guarda la compra y el vendedor (`estado_conversacion` y `vendedor` de cada solicitud). Al 3 de diciembre de 2026 la página de la bandeja **todavía no los muestra**: la solicitud se ve como «Precio enviado».
 
 ---
 
 ## Paso 10 · Guardar, programar y activar
 
-1. Ícono del **reloj** (abajo a la izquierda, sobre el disparador) → **Immediately as data arrives**.
-2. **Save** (ícono del disquete).
-3. Interruptor **Scheduling: ON**.
-4. Engranaje de *Scenario settings*: deja **Sequential processing** activo, si aparece. Así los mensajes de un mismo cliente se procesan en orden.
+1. Arriba a la derecha, **Immediately as data arrives**.
+2. Engranaje de *Scenario settings* → **Process data in order: Yes** (antes, *Sequential processing*). Así los mensajes se procesan en orden; si escriben varios clientes a la vez, cada uno espera su turno. Deja **Store incomplete executions: No**: con *Yes*, una ejecución incompleta detiene las siguientes.
+3. **Save**.
+4. Interruptor **Inactive → Active**. Si Make avisa que hay datos en la cola (*Unprocessed data in webhook queue*), el escenario **sigue apagado** hasta que elijas. *Process old data* es seguro: la API reconoce los mensajes repetidos y no los responde ni los compra dos veces.
+5. **Escribe un mensaje de prueba después de cada activación.** En la prueba, tras reactivar el escenario, Make lo mostraba *Active* pero los mensajes nuevos no llegaban.
 
 Mapa final del escenario:
 
 ```
-[WhatsApp Watch Events] ─(Solo texto)─► [HTTP entrada] ─► [Router 1]
+[WhatsApp Watch Events] ─(Solo texto)─► [HTTP entrada] ─► [Router]
    ├─ Texto fijo ───► [WhatsApp Send]
-   ├─ Duplicado ────► (fin)
-   └─ Conversación ─► [Agente] ─► [HTTP salida] ─► [Router 2]
-                                       ├─ Avisar vendedor ─► [WhatsApp Send] ─► [Gmail]
-                                       └─ (por defecto) ────► [WhatsApp Send]
-   (manejadores de error en HTTP entrada, Agente y HTTP salida → WhatsApp Send → Ignore)
+   └─ Conversación ─► [Agente] ─► [HTTP salida] ─► [WhatsApp Send] ─(Avisar vendedor)─► [Outlook]
+   (errores en HTTP entrada, Agente y HTTP salida → WhatsApp Send → Skip)
+   (error en Outlook → Skip)
 ```
+
+### Si el escenario está activo pero no llegan mensajes
+
+1. Apaga el escenario.
+2. **Webhooks → carsystem-whatsapp-2** (el que use el escenario): apágalo y vuelve a encenderlo.
+3. Enciende el escenario y escribe un mensaje de prueba.
+
+Así volvió a funcionar; no se sabe la causa. Los mensajes que se enviaron mientras tanto no llegaron a Make: esos clientes deben escribir de nuevo.
 
 ---
 
@@ -302,7 +319,7 @@ La API envía todos los correos a **un solo webhook** con un campo `tipo`; los t
    ```bash
    curl -H 'Content-Type: application/json' '<URL del webhook>' -d '{"tipo":"respuesta","correo":"prueba@example.com","destinatarios":["prueba@example.com"],"nombre":"Prueba","usuario":"prueba","rol":"asesor","solicitud_id":1,"codigo":"COT-AAAAA","whatsapp_url":"https://wa.me/15551234567","precio_total":100000,"vigencia_hasta":"2026-12-12T00:00:00Z","items":[{"sku":"FR-102","producto":"Disco","cantidad":1,"precio_unitario":100000}],"mensaje":"Hola","enlace_baja":"https://example.com","numero":1,"version_ab":"A","urgencia":"alta","motivo":"prueba","enlace":"https://example.com","campana":"C1","roas":1.5,"umbral":2,"vence_en_minutos":30}'
    ```
-5. **Router** con una ruta por tipo, cada una con el filtro `tipo` **Equal to** …, y un módulo **Gmail → Send an email**:
+5. **Router** con una ruta por tipo, cada una con el filtro `tipo` **Equal to** …, y un módulo **Microsoft 365 Email (Outlook) → Send an Email** (o Gmail), con la conexión del paso 1.2:
 
 | Filtro `tipo` | To | Subject sugerido |
 |---|---|---|
@@ -324,8 +341,8 @@ La API envía todos los correos a **un solo webhook** con un campo `tipo`; los t
 ## Paso 13 · Revisión semanal hasta el 12 de diciembre
 
 - **History** de los dos escenarios: sin errores rojos.
-- **Créditos:** menú de la organización → *Usage*. Si una conversación gasta más de 12 créditos por mensaje, baja el modelo del agente o el historial a 10.
-- **Gmail:** si un correo falla por autorización, en *Connections* → **Reauthorize**.
+- **Créditos:** menú de la organización → *Usage*. En las pruebas, cada mensaje del cliente gastó entre 5,6 y 6,6 créditos (modelo mediano): unos 150 a 175 mensajes al mes con los 1.000 gratuitos, que se comparten con el escenario de correos (2 créditos en la mayoría de sus ejecuciones). Si un mensaje gasta más de 12, baja el modelo del agente o el historial a 10.
+- **Correo:** si falla por autorización, en *Credentials* → la conexión → **Reauthorize**. Con *Skip* el fallo no sale en rojo: revisa que el correo salió en las ejecuciones con compra.
 - **Una cotización de prueba** cada 2–3 días.
 - **Después del 12 de diciembre:** apagar los dos escenarios, borrar el webhook en Meta y quitar los números registrados.
 
@@ -336,6 +353,10 @@ La API envía todos los correos a **un solo webhook** con un campo `tipo`; los t
 | Síntoma | Causa probable | Solución |
 |---|---|---|
 | Watch Events no recibe nada | El campo `messages` no está suscrito, o escribiste desde un número no registrado | Meta → WhatsApp → Configuration → Webhook fields → `messages`; revisa la lista de destinatarios |
+| Watch Events recibía y dejó de recibir, con el escenario *Active* | Se perdió la conexión entre Meta y Make, por ejemplo tras una desactivación | Reinicia el webhook y el escenario ([paso 10](#si-el-escenario-está-activo-pero-no-llegan-mensajes)) |
+| El escenario se apagó solo | Un módulo falló sin manejador de error | Mira el error en **History**, corrígelo, agrega el manejador (paso 9) y vuelve a activarlo |
+| El correo falla con `535 5.7.139 … SmtpClientAuthentication is disabled` | El app *Email* usa SMTP, y Microsoft lo tiene apagado en ese buzón | Usa el módulo *Microsoft 365 Email (Outlook)* (paso 1.2) |
+| *Run this module only* en el correo dice `Invalid reference 'data.vendedor'` | Los datos de ejemplo no son de una compra | Duplica el módulo, ponle un destinatario tuyo y textos fijos, ejecútalo y bórralo |
 | El HTTP responde 401 | `X-Agente-Key` mal copiada (espacios) | Cópiala de nuevo desde SSM (paso 0) |
 | El HTTP responde 503 | `AGENTE_KEY` sigue en `pendiente` en SSM, o se cargó después de arrancar el servidor | Cárgala y reemplaza los servidores ([guía de Meta, paso 8](meta-whatsapp-paso-a-paso.md#paso-8--llevar-el-número-a-la-api-y-a-la-web)) |
 | El HTTP «salida» responde 409 | El `codigo` no es el de «entrada», o la cotización no está vinculada a un número | Mapea `Data → codigo` del módulo 4, nunca un texto del agente |
@@ -343,7 +364,7 @@ La API envía todos los correos a **un solo webhook** con un campo `tipo`; los t
 | HTTP «entrada» responde 422 | Falta `wa_id` o `mensaje_id`, o la ruta mapeada está vacía | Revisa el mapeo con la burbuja del módulo 1 |
 | El agente no llena `intencion` o `acciones` | Response format en *Text* | Cámbialo a *Data structure* (paso 6.9) |
 | El mensaje sale en Make pero no llega al celular | El número no está registrado, o pasaron más de 24 h desde el último mensaje del cliente | Registrar el número; que el cliente escriba primero |
-| Llega el resumen pero nunca el correo | El cliente no respondió «sí» justo después del resumen, o la ruta B1 tiene mal el filtro booleano | Usar **Boolean operators → Equal to → true** |
+| Llega el resumen pero nunca el correo | El cliente no respondió «sí» justo después del resumen, o el filtro `Avisar vendedor` está mal, o el correo falló y *Skip* lo ocultó | Usar **Boolean operators → Is true**; revisar el módulo de correo en **History** (paso 9) |
 | Con dos cotizaciones en el mismo celular, el agente responde sobre la otra | Un mensaje sin código usa siempre la cotización más reciente vinculada a ese número | Escribe el código en el mensaje, también al confirmar: `Sí, COT-XXXXX` |
 | Gmail: «invalid_grant» | Venció la autorización de la app de Google en modo de prueba | Publicar la app de Google y reautorizar la conexión |
 
@@ -356,3 +377,4 @@ La API envía todos los correos a **un solo webhook** con un campo `tipo`; los t
 - Make · Herramientas de módulo para agentes (cada herramienta crea su escenario; en el plan gratuito cuenta como escenario activo, según la versión anterior): https://help.make.com/module-tools-for-ai-agents
 - Make · Módulos de WhatsApp Business Cloud (Watch Events, Send a Message, destinatarios de prueba sin `+`, ventana de 24 h): https://apps.make.com/whatsapp-business-cloud-modules
 - Make · Gmail con cliente OAuth propio: https://apps.make.com/gmail
+- Make · Microsoft 365 Email (Outlook), consultada el 2 de diciembre de 2026: https://apps.make.com/microsoft-email
