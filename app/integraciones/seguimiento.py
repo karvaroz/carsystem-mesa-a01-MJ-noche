@@ -41,6 +41,12 @@ def reprogramar(conn, cfg, solicitud_id: int) -> None:
                  " WHERE solicitud_id = ? AND enviado_en IS NULL AND NOT cancelado", (cfg.seguimiento_minutos, solicitud_id))
 
 
+def reprogramar_cliente(conn, cfg, cliente_id: str) -> None:
+    """El cliente vuelve a tener correo: los recordatorios que vencieron sin dirección no salen todos juntos."""
+    for s in conn.execute("SELECT solicitud_id FROM solicitudes WHERE cliente_id = ? AND estado = 'precio_enviado'", (cliente_id,)).fetchall():
+        reprogramar(conn, cfg, s["solicitud_id"])
+
+
 def enlace_baja(cfg, solicitud_id: int) -> str:
     return f"{cfg.app_url}/baja/?token={firmar(cfg, f'baja:{solicitud_id}')}"
 
@@ -77,30 +83,36 @@ def ciclo(cfg) -> dict:
         return {"recordatorios": 0, "reintentos": 0, "omitido": True}
     enviados = reintentos = 0
     try:
+        # Gerencia pudo quitar o corregir el correo del cliente, incluso durante esta pasada: se lee justo antes de cada envío.
         vencidos = conn.execute(
-            "SELECT r.recordatorio_id AS id, r.solicitud_id, r.numero, r.version_ab, c.nombre, c.correo FROM recordatorios r"
+            "SELECT r.recordatorio_id AS id, r.solicitud_id, r.numero, r.version_ab, c.cliente_id, c.nombre FROM recordatorios r"
             " JOIN solicitudes s ON s.solicitud_id = r.solicitud_id JOIN clientes c ON c.cliente_id = s.cliente_id"
             " WHERE r.enviado_en IS NULL AND NOT r.cancelado AND r.programado_para <= ?"
             " AND s.estado = 'precio_enviado' AND s.baja_seguimiento_en IS NULL AND NOT s.envio_pendiente"
-            " AND s.vigencia_hasta > ?", (ahora(), ahora())).fetchall()
+            " AND s.vigencia_hasta > ? AND c.correo IS NOT NULL ORDER BY r.recordatorio_id", (ahora(), ahora())).fetchall()
         for r in vencidos:
+            correo = conn.execute("SELECT correo FROM clientes WHERE cliente_id = ?", (r["cliente_id"],)).fetchone()["correo"]
+            if not correo:
+                continue
             ok = make.enviar(cfg, "recordatorio", {
                 "solicitud_id": r["solicitud_id"], "numero": r["numero"], "version_ab": r["version_ab"],
-                "nombre": r["nombre"], "correo": r["correo"], "enlace_baja": enlace_baja(cfg, r["solicitud_id"]),
+                "nombre": r["nombre"], "correo": correo, "enlace_baja": enlace_baja(cfg, r["solicitud_id"]),
             })
             if ok:
                 conn.execute("UPDATE recordatorios SET enviado_en = ? WHERE recordatorio_id = ? AND enviado_en IS NULL", (ahora(), r["id"]))
                 enviados += 1
         # Una cotización vencida no se envía sola: al configurar Make saldrían precios viejos a todos los pendientes.
         pendientes = conn.execute(
-            "SELECT solicitud_id AS id FROM solicitudes WHERE estado = 'precio_enviado' AND envio_pendiente"
-            " AND vigencia_hasta > ?", (ahora(),)).fetchall()
+            "SELECT s.solicitud_id AS id FROM solicitudes s JOIN clientes c ON c.cliente_id = s.cliente_id"
+            " WHERE s.estado = 'precio_enviado' AND s.envio_pendiente AND s.vigencia_hasta > ? AND c.correo IS NOT NULL"
+            " ORDER BY s.solicitud_id", (ahora(),)).fetchall()
         for p in pendientes:
             # Pudo cerrarse o responderse a mano mientras se enviaban los anteriores.
             if not conn.execute("SELECT 1 FROM solicitudes WHERE solicitud_id = ? AND estado = 'precio_enviado' AND envio_pendiente",
                                 (p["id"],)).fetchone():
                 continue
-            if make.enviar(cfg, "respuesta", datos_respuesta(conn, p["id"], cfg=cfg)):
+            datos = datos_respuesta(conn, p["id"], cfg=cfg)
+            if datos["correo"] and make.enviar(cfg, "respuesta", datos):
                 conn.execute("UPDATE solicitudes SET envio_pendiente = false WHERE solicitud_id = ?", (p["id"],))
                 reprogramar(conn, cfg, p["id"])
                 reintentos += 1

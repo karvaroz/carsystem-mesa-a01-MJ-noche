@@ -25,7 +25,7 @@
 | Existencias | `/existencias` | asesor, gerencia | `GET /api/existencias` | … · — · … · tabla con reorden resaltado | — |
 | Precios y reglas | `/gerencia/precios` | gerencia | `PUT /api/productos/{sku}/precio`, `/api/reglas-precio`, `GET /api/margen-minimo`, `/api/imagenes` (botón «Fotos» por referencia) | … · … · … · "Guardado"; un tramo repetido muestra en el formulario el mensaje de la API (409) | Precio > 0; porcentaje 0–100; el tipo «Volumen» pide «Pedido desde ($)» (1 a 2.000.000.000) y oculta segmento y SKU. El margen se muestra como «27 % del precio con IVA (36,99 % sobre el costo)», sin editarlo |
 | RFM | `/gerencia/rfm` | gerencia | `GET /api/rfm` | … | — |
-| Clientes | `/gerencia/clientes` | gerencia | `GET, POST, PUT /api/clientes` | … · «Ningún cliente coincide» · … · «Cliente creado» o «Cliente actualizado» | Al crear, autorización Ley 1581 obligatoria; cambiar el tipo pide confirmación |
+| Clientes | `/gerencia/clientes` | gerencia | `GET, POST, PUT /api/clientes` | … · «Ningún cliente coincide» · … · «Cliente creado» o «Cliente actualizado» | Al crear, autorización Ley 1581 obligatoria; cambiar el tipo pide confirmación. El correo se cambia o se quita sin mostrar el registrado (SR-18). Si no hubo respuesta al crear, pide buscar al cliente antes de reintentar |
 | Campañas | `/gerencia/campanas` | gerencia | `/api/campanas` | … · — · … · código y enlace para copiar | Fecha final ≥ inicial; inversión ≥ 0 |
 | Preguntas de la IA | `/gerencia/conocimiento` | gerencia | `/api/conocimiento` | … · «Aún no hay preguntas» · … · «Pregunta actualizada» | Sin precios ni descuentos |
 | Usuarios | `/gerencia/usuarios` | gerencia | `/api/usuarios` | … | Contraseña con la política de [DD-07] |

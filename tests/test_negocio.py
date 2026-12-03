@@ -201,6 +201,109 @@ def test_crear_cliente_valida_los_datos(cliente, cambio):
     assert len(cliente.get("/api/clientes").json()) == 12
 
 
+def _correo(cfg, cid):
+    return conectar(cfg).execute("SELECT correo FROM clientes WHERE cliente_id = ?", (cid,)).fetchone()[0]
+
+
+def test_gerencia_corrige_y_quita_el_correo(cliente, cfg):
+    h = entrar(cliente, "gerente1")
+    cliente.post("/api/clientes", headers=h, json=CLIENTE)
+    cuerpo = {k: CLIENTE[k] for k in ("nombre", "segmento", "ciudad", "dias_credito")}
+    put = lambda **k: cliente.put("/api/clientes/C101", headers=h, json=cuerpo | k)
+    assert put(ciudad="Itagüí").status_code == 200
+    assert _correo(cfg, "C101") == "alta@example.com"  # sin el campo, el correo se conserva
+    assert put(correo="ALTA@example.com").status_code == 200  # su propio correo no choca consigo mismo
+    assert put(correo="Bueno@Example.com").status_code == 200
+    assert _correo(cfg, "C101") == "bueno@example.com"
+    assert put(correo="sin-arroba").status_code == 422 and put(correo="").status_code == 422
+    assert put(correo=None).status_code == 200
+    assert _correo(cfg, "C101") is None and cliente.get("/api/clientes?q=C101").json()[0]["tiene_correo"] == 0
+    assert put(correo="otra@example.com").status_code == 200
+    conn = conectar(cfg)
+    e = conn.execute("SELECT antes->>'correo' AS a, despues->>'correo' AS d FROM auditoria WHERE accion = 'cambiar_cliente'"
+                     " AND despues->>'correo' IS NOT NULL ORDER BY auditoria_id").fetchall()
+    assert [(x["a"], x["d"]) for x in e] == [("registrado", "corregido"), ("registrado", "quitado"), (None, "agregado")]
+    textos = str(conn.execute("SELECT antes::text, despues::text FROM auditoria").fetchall()).lower()
+    assert "@example.com" not in textos  # queda qué pasó, no la dirección
+
+
+def test_corregir_con_el_correo_de_otro_se_rechaza_sin_cambiar_nada(cliente, cfg):
+    h = entrar(cliente, "gerente1")
+    cliente.post("/api/clientes", headers=h, json=CLIENTE)
+    antes = cliente.get("/api/clientes?q=C007").json()[0]
+    r = cliente.put("/api/clientes/C007", headers=h,
+                    json={"nombre": "Cambiado", "segmento": "Taller", "ciudad": None, "dias_credito": 0, "correo": "Alta@example.com"})
+    assert r.status_code == 409 and "C101" in r.json()["error"]["mensaje"]
+    assert cliente.get("/api/clientes?q=C007").json()[0] == antes and _correo(cfg, "C007") is None
+
+
+def test_sin_correo_no_salen_recordatorios_ni_reintentos(cliente, cfg, enviados):
+    from app.integraciones import seguimiento
+    h = entrar(cliente, "gerente1")
+    a = cliente.post("/api/solicitudes", json=solicitud(correo="uno@example.com")).json()["id"]
+    b = cliente.post("/api/solicitudes", json=solicitud(correo="dos@example.com")).json()["id"]
+    conn = conectar(cfg)
+    conn.execute("UPDATE recordatorios SET programado_para = now() - interval '1 minute'")
+    conn.execute("UPDATE solicitudes SET envio_pendiente = true WHERE solicitud_id = ?", (b,))
+    cuerpo = {"nombre": "Taller Prueba", "segmento": "Particular", "ciudad": None, "dias_credito": 0}
+    for cid in ("C101", "C102"):
+        assert cliente.put(f"/api/clientes/{cid}", headers=h, json=cuerpo | {"correo": None}).status_code == 200
+    enviados.clear()
+    assert seguimiento.ciclo(cfg) == {"recordatorios": 0, "reintentos": 0, "omitido": False} and enviados == []
+    assert [s["id"] for s in cliente.get("/api/bandeja?estado=pendientes").json()] == [b]  # sigue a la vista del asesor
+    # Al volver a tener correo (por gerencia o por un pedido), los recordatorios se cuentan desde ahora: no salen los dos juntos
+    cliente.put("/api/clientes/C101", headers=h, json=cuerpo | {"correo": "bueno@example.com"})
+    cliente.post("/api/solicitudes/equipo", headers=h, json=_equipo(cliente_id="C102", correo="nuevo@example.com"))
+    conn.execute("UPDATE solicitudes SET envio_pendiente = false")
+    enviados.clear()
+    assert seguimiento.ciclo(cfg)["recordatorios"] == 0 and enviados == []
+    conn.execute("UPDATE recordatorios SET programado_para = now() - interval '1 minute' WHERE numero = 1")
+    seguimiento.ciclo(cfg)
+    assert [(t, d["solicitud_id"], d["numero"], d["correo"]) for t, d in enviados] == [
+        ("recordatorio", a, 1, "bueno@example.com"), ("recordatorio", b, 1, "nuevo@example.com")]
+
+
+def test_quitar_o_corregir_el_correo_durante_un_ciclo_se_respeta(cliente, cfg, enviados, monkeypatch):
+    """El ciclo lee la lista una vez y cada envío puede tardar: la dirección se comprueba justo antes de cada uno."""
+    from app.integraciones import make, seguimiento
+    conn = conectar(cfg)
+    ids = [cliente.post("/api/solicitudes", json=solicitud(correo=f"c{i}@example.com")).json()["id"] for i in range(6)]
+    conn.execute("UPDATE recordatorios SET programado_para = now() - interval '1 minute' WHERE numero = 1")
+    conn.execute("UPDATE solicitudes SET envio_pendiente = true WHERE solicitud_id = ANY(?)", (ids[3:],))
+    salidas = []
+
+    def enviar(cfg_, tipo, datos):
+        salidas.append((tipo, datos["correo"]))
+        if len(salidas) in (1, 3):  # mientras sale el primero de cada tanda, gerencia corrige uno y quita otro
+            n = 101 if len(salidas) == 1 else 104
+            conn.execute("UPDATE clientes SET correo = ? WHERE cliente_id = ?", (f"corregido{n}@example.com", f"C{n + 1}"))
+            conn.execute("UPDATE clientes SET correo = NULL WHERE cliente_id = ?", (f"C{n + 2}",))
+        return True
+    monkeypatch.setattr(make, "enviar", enviar)
+    seguimiento.ciclo(cfg)
+    assert salidas == [("recordatorio", "c0@example.com"), ("recordatorio", "corregido101@example.com"),
+                       ("respuesta", "c3@example.com"), ("respuesta", "corregido104@example.com")]
+    # La que se quedó sin correo sigue pendiente para el asesor
+    assert [r[0] for r in conn.execute("SELECT solicitud_id FROM solicitudes WHERE envio_pendiente").fetchall()] == [ids[5]]
+
+
+def test_cambiar_el_correo_y_registrar_pedidos_a_la_vez_no_se_traba(cliente, cfg):
+    from concurrent.futures import ThreadPoolExecutor
+    h = entrar(cliente, "gerente1")
+    cuerpo = {"nombre": "Cliente Uno", "segmento": "Particular", "ciudad": None, "dias_credito": 0}
+
+    def uno(i):
+        if i % 3 == 0:
+            return cliente.put("/api/clientes/C001", headers=h, json=cuerpo | {"correo": "x@example.com" if i % 2 else None}).status_code
+        if i % 3 == 1:
+            return cliente.post("/api/solicitudes/equipo", headers=h, json=_equipo(cliente_id="C001", correo="x@example.com")).status_code
+        return cliente.post("/api/solicitudes/equipo", headers=h, json=_equipo(nombre=f"Nuevo {i}", correo="x@example.com")).status_code
+    with ThreadPoolExecutor(8) as ex:
+        r = list(ex.map(uno, range(36)))
+    assert set(r) <= {200, 201, 409}
+    assert conectar(cfg).execute("SELECT COUNT(*) FROM clientes WHERE correo = 'x@example.com'").fetchone()[0] <= 1
+
+
 # ---------- Campañas ----------
 
 CAMPANA = {"nombre": "Campaña de prueba", "canal": "Instagram", "tipo": "Pauta", "fecha_inicio": "2026-12-01", "fecha_fin": "2026-12-31",
