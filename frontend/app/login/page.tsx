@@ -11,12 +11,9 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { api, type Rol, type Usuario } from "@/lib/api"
+import { destino } from "@/lib/ingreso"
 
-/** Solo rutas internas: evita redirecciones abiertas a otros sitios. */
-function destino(rol: Rol): string {
-  const s = new URLSearchParams(window.location.search).get("siguiente") ?? ""
-  return s.startsWith("/") && !s.startsWith("//") && !s.startsWith("/login") ? s : rol === "gerencia" ? "/gerencia/" : "/bandeja/"
-}
+const alIngresar = (rol: Rol) => destino(new URLSearchParams(window.location.search).get("siguiente"), rol, window.location.origin)
 
 export default function Login() {
   const router = useRouter()
@@ -28,7 +25,7 @@ export default function Login() {
   const [enviando, setEnviando] = useState(false)
 
   useEffect(() => {
-    if (!cargando && usuario) router.replace(destino(usuario.rol))
+    if (!cargando && usuario) router.replace(alIngresar(usuario.rol))
   }, [cargando, usuario, router])
 
   async function entrar(e: React.FormEvent) {
@@ -38,7 +35,7 @@ export default function Login() {
     try {
       const u = await api<Usuario>("POST", "/api/auth/login", { usuario: nombre, contrasena })
       refrescar()
-      router.push(destino(u.rol))
+      router.push(alIngresar(u.rol))
     } catch (ex) {
       setContrasena("")
       setError(mensajeDe(ex))
