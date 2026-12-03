@@ -1733,7 +1733,7 @@ def test_un_fallo_al_borrar_eventos_no_detiene_los_recordatorios(cliente, cfg, e
 
 
 def test_el_borrado_se_rinde_si_una_peticion_tiene_la_fila(cliente, cfg):
-    """Una petición que borra sus propias filas viejas nunca debe quedar en un interbloqueo con el ciclo."""
+    """El ciclo no se queda esperando a una petición que borra sus propias filas viejas: así un interbloqueo es muy improbable."""
     from app.db.conexion import transaccion
     from app.reglas import pedidos
 

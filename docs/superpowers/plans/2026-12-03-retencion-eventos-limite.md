@@ -13,7 +13,7 @@
 | `pedido24h:` | 24 h (longest) |
 
 - **No migration.** The index starts with `clave`, so the job scans the table, which holds about 25 hours of rows after the first run.
-- **Locks.** The job and `LimitadorPG` can now delete the same rows. The job waits 500 ms at most, less than PostgreSQL's default `deadlock_timeout` of 1 s, and tries again in the next run.
+- **Locks.** The job and `LimitadorPG` can now delete the same rows. The job waits 500 ms at most, less than PostgreSQL's default `deadlock_timeout` of 1 s, and tries again in the next run. This makes a deadlock that fails a visitor's request very unlikely, not impossible: it needs a run longer than about 500 ms (most plausibly the first one), a returning key with two or more rows older than 25 hours, and the opposite lock order. The limits are not affected.
 - **First run after deployment.** It permanently deletes every row older than 25 hours. Backups made before keep them.
 
 ## Approval (GOV-AUTH-004, GOV-AUTH-007)
@@ -42,3 +42,7 @@ conditions: >
 | RUN-2026-12-03-04, whole suite with the fix | `python -m pytest -q` | 624 passed |
 
 The project has no `docs/test-runs`, so only the results are kept here. Not verified: behaviour on staging or production.
+
+## Independent review
+
+A separate agent session reviewed `e3ff0ba` with a security pass and reproduced RUN-02 (6 failed, 5 passed) and RUN-03 (11 passed); `tests/test_multiproceso.py`: 24 passed. It did not rerun the whole suite. It requested changes: a stale 24-hour sentence in `data-model.md` (blocking) and an overstated deadlock guarantee (non-blocking). Both are corrected in the next commit, which changes only text.
