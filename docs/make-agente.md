@@ -32,7 +32,9 @@ Fije el **código de la cotización en la URL desde la salida de `entrada`**, nu
 | herramienta `confirmar_compra` | `POST /api/agente/compra/{codigo}/confirmar` | JSON `{"resumen_conversacion":"…","objeciones":"…"}` | `{ok: true, vendedor: {nombre}, llamar_antes_de, plazo}`, o `{ok: false, error}` si no se pasó por preparar |
 | 5 · salida | `POST /api/agente/salida` | **formulario** `mensaje_id` (el de entrada), `codigo`, `respuesta` y, del agente sin herramientas, `intencion`, `acciones` (texto con la lista JSON), `resumen_conversacion`, `objeciones` | `{texto_final, avisar_vendedor, vendedor: {nombre, correo}, correo: {asunto, html}}` |
 
-Las violaciones de reglas de negocio (por ejemplo, la cotización ya confirmada o no vinculada) responden **409** con un mensaje que el agente puede repetir.
+Las violaciones de reglas de negocio (por ejemplo, la cotización ya confirmada o no vinculada) responden **409** con un mensaje que el agente puede repetir. También:
+- `modificar_carrito`, `preparar_compra` y `confirmar_compra`, si el cliente ya confirmó su pedido en la web: «Ya recibimos tu pedido por la web; un asesor te contacta para confirmarlo.»
+- `preparar_compra` y `confirmar_compra`, si algún producto no alcanza (BR-18): «Ya no tenemos unidades suficientes: de Filtro de aire quedan 2. ¿Quieres cambiar la cantidad?» La conversación vuelve a `abierta`: hay que preparar la compra otra vez.
 
 `contexto_json` es un **texto** con un JSON: `codigo`, `cliente` (nombre de pila), `segmento`, `vehiculo`, `estado_conversacion`, `vendedor`, `en_horario`, `hoy`, `items`, `total`, `vigencia_hasta`, `promociones`, `notas` y hasta 5 `alternativas`. El agente puede citar cualquier monto que aparezca ahí.
 
@@ -42,6 +44,7 @@ Las violaciones de reglas de negocio (por ejemplo, la cotización ya confirmada 
 | `modificar` | Aplica `acciones` con las mismas reglas de `modificar_carrito` | Texto de la IA + «Así queda tu cotización». Si algo se rechaza o `acciones` es inválida, se descarta el texto de la IA y se explica |
 | `quiere_comprar` | Prepara la compra (`confirmando`) | Texto de la IA + resumen oficial + «¿Confirmas la compra? Responde sí o no.» |
 | `confirma_compra` | Si está en `confirmando`: asigna vendedor y `avisar_vendedor: true`. Si no: igual que `quiere_comprar`, nunca compra | Solo texto de la API |
+| `modificar`, `quiere_comprar` o `confirma_compra` con un pedido web, o una compra que ya no alcanza | No cambia ni compra nada, y no avisa al vendedor | Solo el texto del 409 de arriba |
 | `consulta`, `no_confirma`, `pide_humano`, `fuera_de_tema` o cualquier otra | Anula una confirmación pendiente: el «sí» solo vale justo después del resumen | Texto de la IA |
 
 `acciones` solo se lee con `modificar`. Los rechazos de negocio llegan al cliente en `texto_final`, no como 409; el 409 queda para una cotización que no existe o no está vinculada.
@@ -52,6 +55,8 @@ Las violaciones de reglas de negocio (por ejemplo, la cotización ya confirmada 
 - **Duplicados:** el mismo `mensaje_id` de Meta → `modo: duplicado`. La misma salida repetida (incluso a la vez) devuelve el mismo texto, no repite el cambio del carrito y no vuelve a avisar al vendedor.
 - **Precios:** salen del mismo motor de la web (descuento de segmento, ofertas y piso de margen). Cada cambio recalcula el total y renueva la vigencia. Cambiar el carrito anula una confirmación pendiente.
 - **Revisión de montos:** si `respuesta` trae un monto o porcentaje que la API no entregó en esa conversación, `texto_final` se reemplaza por el resumen oficial y el mensaje queda con `requiere_revision = 1` (evidencia para la nota de IA).
+- **Un solo canal:** una cotización con pedido web no se modifica ni se compra por WhatsApp, y una comprada por WhatsApp no se puede pedir en la web.
+- **Existencias:** preparar y confirmar comprueban que las unidades alcancen, descontando las que apartan los pedidos web de otros clientes. Una compra por WhatsApp no aparta unidades.
 - **Vendedor:** se asigna en orden de llegada (`ultima_asignacion`, `FOR UPDATE SKIP LOCKED`) entre los activos. `avisar_vendedor` sale `true` una sola vez.
 - **Datos personales:** el contexto para la IA lleva solo el nombre de pila. El número y el correo del cliente van solo en el correo al vendedor, que arma la API.
 

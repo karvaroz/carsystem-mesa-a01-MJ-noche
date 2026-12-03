@@ -289,6 +289,7 @@ def _respuesta_publica(conn, sid: int, cfg=None) -> dict:
         r["mensaje"] = ("Le enviamos la cotización a su correo." if r["correo_enviado"] else
                         "Esta es su cotización. El correo todavía no ha salido: guarde el número de solicitud o una captura de esta página.")
         r["whatsapp_url"] = whatsapp_url(cfg, s["codigo"]) if cfg else None
+        r["pedido_url"] = seguimiento.enlace_pedido(cfg, sid) if cfg else None
     else:
         r["mensaje"] = "Un asesor revisa su solicitud y le responde pronto."
     return r

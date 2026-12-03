@@ -576,10 +576,225 @@ def test_el_cliente_ve_como_disponibles_sus_propias_unidades_apartadas(api, cfg_
         assert [i["existencias"] for i in ctx["items"]] == [esperado]
 
 
-def test_modificar_carrito_no_cuenta_el_apartado_de_la_propia_cotizacion(api, cfg_agente):
+def test_modificar_carrito_con_pedido_web_propio_se_rechaza(api, cfg_agente):
+    """Antes de RP-07 el agente podía cambiar una cotización con pedido (sus propias unidades contaban como suyas)."""
     propia = cotizacion(api, items=[{"sku": "FI-601", "cantidad": 15}])
     _apartar(cfg_agente, propia["id"])
     mensaje(api, propia["codigo"])
     r = api.post(f"/api/agente/carrito/{propia['codigo']}", headers=H,
-                 json={"acciones": [{"tipo": "cambiar_cantidad", "sku": "FI-601", "cantidad": 14}]}).json()
-    assert r["ok"] and not r["rechazos"], r
+                 json={"acciones": [{"tipo": "cambiar_cantidad", "sku": "FI-601", "cantidad": 14}]})
+    assert r.status_code == 409 and "por la web" in r.json()["error"]["mensaje"], r.text
+    assert api.get(f"/api/agente/cotizacion/{propia['codigo']}", headers=H).json()["items"][0]["cantidad"] == 15
+
+
+# ---------- Una cotización se compra por un solo canal (RP-07) ----------
+
+ENTREGA = {"telefono": "3157778899", "direccion": "Carrera 43A # 5-15", "notas": "Portería azul"}
+
+
+def pedido_web(api, cot, **cambios):
+    datos = {"entrega": "domicilio", "municipio": "Medellín", "total_esperado": cot["precio_total"], "acepta_datos": True}
+    return api.post("/api/pedido", headers={"X-Cotizacion-Token": cot["pedido_url"].split("#")[1]}, json=datos | ENTREGA | cambios)
+
+
+def herramienta(api, codigo, nombre):
+    if nombre == "carrito":
+        return api.post(f"/api/agente/carrito/{codigo}", headers=H, json={"acciones": json.loads(TRES_FILTROS)})
+    return api.post(f"/api/agente/compra/{codigo}/{nombre}", headers=H, json={})
+
+
+def sin_compra(cfg_agente, cot):
+    """Ni compra confirmada, ni vendedor asignado, ni turno gastado, ni evento."""
+    conn = conectar(cfg_agente)
+    w = conn.execute("SELECT estado, vendedor_id, compra_solicitada_en FROM conversaciones_whatsapp WHERE solicitud_id = ?", (cot["id"],)).fetchone()
+    assert w["estado"] != "compra_confirmada" and w["vendedor_id"] is None and w["compra_solicitada_en"] is None
+    assert conn.execute("SELECT COUNT(*) FROM vendedores WHERE ultima_asignacion IS NOT NULL").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM auditoria WHERE accion = 'compra_whatsapp'").fetchone()[0] == 0
+
+
+YA_PEDIDA = "Ya recibimos tu pedido por la web; un asesor te contacta para confirmarlo."
+
+
+@pytest.mark.parametrize("preparada", [False, True])
+def test_pedido_web_y_whatsapp_se_excluyen(api, cfg_agente, preparada):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    if preparada:  # la conversación quedó en «confirmando» antes del pedido
+        assert herramienta(api, cot["codigo"], "preparar").status_code == 200
+    assert pedido_web(api, cot).status_code == 201
+    for nombre in ("carrito", "preparar", "confirmar"):
+        r = herramienta(api, cot["codigo"], nombre)
+        assert r.status_code == 409 and r.json()["error"]["mensaje"] == YA_PEDIDA, nombre
+    sin_compra(cfg_agente, cot)
+    vista = api.get(f"/api/agente/cotizacion/{cot['codigo']}", headers=H).json()
+    assert vista["total"] == cot["precio_total"] and vista["vigencia_hasta"] == cot["vigencia_hasta"]
+
+
+def test_comprada_por_whatsapp_no_se_pide_en_la_web(api, cfg_agente):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    herramienta(api, cot["codigo"], "preparar")
+    assert herramienta(api, cot["codigo"], "confirmar").json()["ok"] is True
+    r = pedido_web(api, cot)
+    assert r.status_code == 409 and r.json()["error"]["mensaje"] == "Ya confirmó esta compra por WhatsApp."
+    vista = api.get("/api/pedido", headers={"X-Cotizacion-Token": cot["pedido_url"].split("#")[1]}).json()
+    assert vista["motivo"] == "whatsapp" and "pedido" not in vista
+
+
+@pytest.mark.parametrize("preparada", [False, True])
+@pytest.mark.parametrize("intencion", ["modificar", "quiere_comprar", "confirma_compra"])
+def test_con_pedido_web_la_intencion_no_compra_ni_modifica(api, cfg_agente, intencion, preparada):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    if preparada:
+        turno(api, cot["codigo"], "quiere_comprar")
+    assert pedido_web(api, cot).status_code == 201
+    r = turno(api, cot["codigo"], intencion, "¡Listo, ya quedó!", TRES_FILTROS)
+    assert r["texto_final"] == YA_PEDIDA and r["avisar_vendedor"] is False
+    sin_compra(cfg_agente, cot)
+    assert api.get(f"/api/agente/cotizacion/{cot['codigo']}", headers=H).json()["items"][0]["cantidad"] == 1
+
+
+@pytest.mark.parametrize("funcion", ["modificar_carrito", "preparar_compra", "confirmar_compra"])
+def test_el_agente_ve_el_pedido_que_entro_mientras_esperaba(api, cfg_agente, funcion):
+    """El pedido se comprueba después de bloquear la cotización, no con la foto de antes."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.agente import servicio
+
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    herramienta(api, cot["codigo"], "preparar")
+    extra = {"modificar_carrito": (json.loads(TRES_FILTROS),), "preparar_compra": (), "confirmar_compra": (None, None)}[funcion]
+    web = conectar(cfg_agente)
+    web.execute("BEGIN")
+    web.execute("SELECT 1 FROM solicitudes WHERE codigo = ? FOR UPDATE", (cot["codigo"],))
+    web.execute("INSERT INTO pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta)"
+                " VALUES (?, 'recoger', '3157778899', 56000, now(), now() + interval '1 day')", (cot["id"],))
+    with ThreadPoolExecutor(1) as hilo:
+        intento = hilo.submit(getattr(servicio, funcion), conectar(cfg_agente), cfg_agente, cot["codigo"], *extra)
+        with pytest.raises(TimeoutError):
+            intento.result(1)
+        web.execute("COMMIT")
+        with pytest.raises(servicio.Rechazo, match="por la web"):
+            intento.result(20)
+    sin_compra(cfg_agente, cot)
+
+
+def test_una_cotizacion_cerrada_con_pedido_conserva_su_mensaje(api):
+    """Un pedido cancelado no se anuncia como recibido."""
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    assert pedido_web(api, cot).status_code == 201
+    h = entrar(api, "asesor1")
+    assert api.post(f"/api/solicitudes/{cot['id']}/cierre", headers=h, json={"resultado": "perdida", "motivo": "Precio"}).status_code == 201
+    for nombre, texto in (("carrito", "ya no se puede modificar"), ("preparar", "no está disponible"), ("confirmar", "")):
+        r = herramienta(api, cot["codigo"], nombre)
+        assert r.status_code == 409 and texto in r.json()["error"]["mensaje"], (nombre, r.text)
+
+
+def test_los_datos_de_entrega_no_llegan_al_agente(api):
+    """SR-24: ni al contexto de la IA ni a ninguna respuesta de /api/agente."""
+    cot, vecina = cotizacion(api), cotizacion(api, correo="vecina@example.com")
+    mensaje(api, cot["codigo"])
+    assert pedido_web(api, cot).status_code == 201
+    entrada = mensaje(api, "¿Qué pasó con mi pedido?")
+    assert entrada["modo"] == "conversacion" and json.loads(entrada["contexto_json"])["codigo"] == cot["codigo"]
+    salidas = [json.dumps(entrada, ensure_ascii=False), entrada["contexto_json"],
+               json.dumps(mensaje(api, vecina["codigo"], wa=WA_2), ensure_ascii=False)]
+    for codigo in (cot["codigo"], vecina["codigo"]):  # la vecina sí compra: su correo al vendedor tampoco los lleva
+        salidas += [api.get(f"/api/agente/{ruta}/{codigo}", headers=H).text for ruta in ("cotizacion", "alternativas")]
+        salidas += [herramienta(api, codigo, n).text for n in ("carrito", "preparar", "confirmar")]
+        salidas += [json.dumps(turno(api, codigo, i, "Claro.", TRES_FILTROS), ensure_ascii=False)
+                    for i in ("consulta", "modificar", "quiere_comprar", "confirma_compra")]
+    assert any('"html"' in t for t in salidas)
+    assert not [(d, t) for t in salidas for d in ENTREGA.values() if d in t]
+
+
+# ---------- BR-18: WhatsApp no confirma lo que ya no hay ----------
+
+def perder(cfg_agente, unidades, sku="FI-601"):
+    conectar(cfg_agente).execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, nota) VALUES (?, 'garantia', ?, 'prueba')", (sku, -unidades))
+
+
+TRES = [{"sku": "FI-601", "cantidad": 3}]
+QUEDAN_2 = "Ya no tenemos unidades suficientes: de Filtro de aire quedan 2. ¿Quieres cambiar la cantidad?"
+
+
+def test_preparar_sin_unidades_se_rechaza(api, cfg_agente):
+    cot = cotizacion(api, items=TRES)
+    mensaje(api, cot["codigo"])
+    assert herramienta(api, cot["codigo"], "preparar").status_code == 200  # con unidades sí, y queda en «confirmando»
+    perder(cfg_agente, 13)  # quedan 2
+    r = herramienta(api, cot["codigo"], "preparar")
+    assert r.status_code == 409 and r.json()["error"]["mensaje"] == QUEDAN_2
+    assert estado(api, cot["codigo"]) == "abierta"
+    assert herramienta(api, cot["codigo"], "confirmar").json()["ok"] is False
+    sin_compra(cfg_agente, cot)
+
+
+def test_confirmar_sin_unidades_se_rechaza_y_no_asigna_vendedor(api, cfg_agente):
+    cot = cotizacion(api, items=TRES)
+    mensaje(api, cot["codigo"])
+    herramienta(api, cot["codigo"], "preparar")
+    perder(cfg_agente, 13)
+    r = herramienta(api, cot["codigo"], "confirmar")
+    assert r.status_code == 409 and r.json()["error"]["mensaje"] == QUEDAN_2
+    assert estado(api, cot["codigo"]) == "abierta"
+    perder(cfg_agente, -13)  # aunque vuelvan las unidades, hace falta otro resumen
+    assert herramienta(api, cot["codigo"], "confirmar").json()["ok"] is False
+    sin_compra(cfg_agente, cot)
+    assert herramienta(api, cot["codigo"], "preparar").status_code == 200
+    assert herramienta(api, cot["codigo"], "confirmar").json()["ok"] is True
+
+
+def test_quiere_comprar_sin_unidades_explica_y_no_pregunta(api, cfg_agente):
+    cot = cotizacion(api, items=TRES)
+    mensaje(api, cot["codigo"])
+    perder(cfg_agente, 13)
+    r = turno(api, cot["codigo"], "quiere_comprar", "¡Claro, hay de sobra!")
+    assert r["texto_final"] == QUEDAN_2 and r["avisar_vendedor"] is False and estado(api, cot["codigo"]) == "abierta"
+    assert turno(api, cot["codigo"], "confirma_compra", "¡Listo!")["texto_final"] == QUEDAN_2
+    sin_compra(cfg_agente, cot)
+
+
+def test_unidades_perdidas_entre_el_resumen_y_el_si(api, cfg_agente):
+    cot = cotizacion(api, items=TRES)
+    mensaje(api, cot["codigo"])
+    turno(api, cot["codigo"], "quiere_comprar")
+    perder(cfg_agente, 13)
+    r = turno(api, cot["codigo"], "confirma_compra", "¡Listo!", mensaje_id="wamid.si")
+    assert r["texto_final"] == QUEDAN_2 and r["avisar_vendedor"] is False and estado(api, cot["codigo"]) == "abierta"
+    assert turno(api, cot["codigo"], "confirma_compra", mensaje_id="wamid.si")["texto_final"] == QUEDAN_2  # reintento de Make
+    perder(cfg_agente, -13)
+    otro_si = turno(api, cot["codigo"], "confirma_compra")  # un «sí» posterior vuelve a mostrar el resumen: no compra
+    assert otro_si["texto_final"].endswith("¿Confirmas la compra? Responde sí o no.") and otro_si["avisar_vendedor"] is False
+    sin_compra(cfg_agente, cot)
+    assert turno(api, cot["codigo"], "confirma_compra")["avisar_vendedor"] is True
+
+
+def test_unidades_apartadas_por_un_pedido_web_no_se_compran_por_whatsapp(api, cfg_agente):
+    cot = cotizacion(api, items=TRES)
+    otra = cotizacion(api, correo="otra@example.com", items=[{"sku": "FI-601", "cantidad": 14}])
+    mensaje(api, cot["codigo"])
+    turno(api, cot["codigo"], "quiere_comprar")
+    assert pedido_web(api, otra).status_code == 201
+    r = turno(api, cot["codigo"], "confirma_compra")
+    assert r["texto_final"] == "Ya no tenemos unidades suficientes: de Filtro de aire queda 1. ¿Quieres cambiar la cantidad?"
+    assert estado(api, cot["codigo"]) == "abierta"
+    sin_compra(cfg_agente, cot)
+
+
+def test_mensaje_cuando_no_queda_ninguna_o_faltan_varios(api, cfg_agente):
+    cot = cotizacion(api, items=[{"sku": "FI-601", "cantidad": 3}, {"sku": "FR-102", "cantidad": 2}])
+    mensaje(api, cot["codigo"])
+    perder(cfg_agente, 15)
+    texto = lambda: herramienta(api, cot["codigo"], "preparar").json()["error"]["mensaje"]
+    assert texto() == "Ya no tenemos unidades suficientes: de Filtro de aire no queda ninguna. ¿Buscamos otra opción?"
+    perder(cfg_agente, 8, "FR-102")  # tenía 9
+    disco = nombre_de(cfg_agente, "FR-102")
+    assert texto() == f"Ya no tenemos unidades suficientes: de Filtro de aire no queda ninguna; de {disco} queda 1. ¿Buscamos otra opción?"
+
+
+def nombre_de(cfg_agente, sku):
+    return conectar(cfg_agente).execute("SELECT nombre FROM productos WHERE sku = ?", (sku,)).fetchone()[0]

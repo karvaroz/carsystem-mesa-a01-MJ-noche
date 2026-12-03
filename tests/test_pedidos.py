@@ -1,10 +1,20 @@
-"""Pedido web (v8, TASK-PEDIDO-01): tabla pedidos y vista disponible_actual."""
+"""Pedido web (docs/design/pedido-web.md): tabla y vista de v8, unidades apartadas y pedido con enlace firmado."""
+import dataclasses
+import json
+import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import psycopg
 import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
+from app.auth.seguridad import firmar
 from app.db.conexion import conectar
+from app.integraciones import make, seguimiento
+from app.main import crear_app
 from tests.conftest import entrar, solicitud
 
 V8 = Path(__file__).resolve().parents[1] / "db" / "migraciones" / "v8.sql"
@@ -227,7 +237,6 @@ def test_existencias_muestra_reservado(cliente, cfg):
     antes = fila()
     assert (antes["existencias"], antes["reservado"], antes["reorden"]) == (9, 0, False)
     conn = conectar(cfg)
-    conn.execute("UPDATE compatibilidades SET requiere_asesor = false WHERE sku = 'FR-102'")  # dato de prueba, como en el agente
     r = cliente.post("/api/solicitudes", json=solicitud(items=[{"sku": "FR-102", "cantidad": 4}],
                                                         vehiculo={"marca": "Renault", "linea": "Logan", "anio": 2015}))
     assert r.json()["estado"] == "precio_enviado", r.text
@@ -286,3 +295,390 @@ def test_una_solicitud_cerrada_ya_no_aparta(cliente, cfg, resultado, motivo):
     assert r.status_code == 201, r.text
     assert reservado_por_otros(conn, "FR-101", 0) == 0
     assert disponible(conn)[1] == 0
+
+
+# ---------- TASK-PEDIDO-03: el cliente confirma su cotización con el enlace firmado ----------
+
+def enlace(r) -> dict:
+    return {"X-Cotizacion-Token": r["pedido_url"].split("#")[1]}
+
+
+def cuerpo(total=128000, **cambios) -> dict:
+    return {"entrega": "domicilio", "telefono": "3001112233", "municipio": "Medellín", "direccion": "Calle 10 # 20-30",
+            "notas": "Portería", "total_esperado": total, "acepta_datos": True, **cambios}
+
+
+def pedir(cliente, r, **cambios):
+    return cliente.post("/api/pedido", headers=enlace(r), json=cuerpo(**cambios))
+
+
+def fila_pedido(cfg, sid):
+    return conectar(cfg).execute("SELECT * FROM pedidos WHERE solicitud_id = ?", (sid,)).fetchone()
+
+
+def mensaje_error(r) -> str:
+    return r.json()["error"]["mensaje"]
+
+
+def test_pedido_desde_la_cotizacion(cliente, cfg):
+    cot = cotizar(cliente)
+    assert cot["pedido_url"].startswith(f"{cfg.app_url}/pedido/#pedido:{cot['id']}.")
+    antes = cliente.get("/api/pedido", headers=enlace(cot)).json()
+    assert antes == {"codigo": cot["codigo"], "estado": "precio_enviado", "total": 128000, "vigencia_hasta": cot["vigencia_hasta"],
+                     "items": [{"sku": "FR-101", "producto": "Pastillas de freno delanteras", "cantidad": 1, "precio_unitario": 128000}],
+                     "puede_pedir": True}
+    r = pedir(cliente, cot)
+    assert r.status_code == 201, r.text
+    d = r.json()
+    assert d["pedido"]["estado"] == "recibido" and d["pedido"]["entrega"] == "domicilio"
+    assert set(d["pedido"]) == {"estado", "entrega", "creado_en", "reservado_hasta"}
+    assert d["pedido"]["reservado_hasta"] > d["pedido"]["creado_en"]
+    assert d["puede_pedir"] is False and d["motivo"] == "ya_pedida" and d["plazo"]
+    repetido = pedir(cliente, cot, direccion="Otra calle 99", telefono="3009998877", total=1)
+    assert repetido.status_code == 200 and repetido.json()["pedido"] == d["pedido"] and repetido.json()["plazo"]
+    p = fila_pedido(cfg, cot["id"])
+    assert (p["telefono"], p["municipio"], p["direccion"], p["notas"], p["total_cop"]) == (
+        "3001112233", "Medellín", "Calle 10 # 20-30", "Portería", 128000)
+    assert disponible(conectar(cfg)) == (12, 1, 11)
+    consulta = cliente.get("/api/pedido", headers=enlace(cot)).json()
+    assert consulta == {k: v for k, v in d.items() if k != "plazo"}
+
+
+def test_avisos_del_pedido(cliente, cfg, enviados):
+    conectar(cfg).execute("UPDATE usuarios SET correo = 'asesor1@example.com' WHERE usuario = 'asesor1'")
+    cot = cotizar(cliente)
+    enviados.clear()
+    d = pedir(cliente, cot).json()
+    pedir(cliente, cot)
+    assert sorted(t for t, _ in enviados) == ["aviso_asesor", "pedido"]
+    por_tipo = dict(enviados)
+    assert por_tipo["pedido"] == {
+        "correo": "taller@example.com", "nombre": "Taller Prueba", "solicitud_id": cot["id"], "codigo": cot["codigo"],
+        "items": cot["items"], "total": 128000, "entrega": "domicilio", "plazo": d["plazo"], "pedido_url": cot["pedido_url"]}
+    assert por_tipo["aviso_asesor"] == {"solicitud_id": cot["id"], "urgencia": None, "motivo": "Pedido web por confirmar",
+                                        "destinatarios": ["asesor1@example.com"], "enlace": f"{cfg.app_url}/bandeja/"}
+    assert "pedido" in make.TIPOS
+
+
+def test_sin_correo_solo_se_avisa_al_personal(cliente, enviados):
+    h = entrar(cliente, "asesor1")
+    r = cliente.post("/api/solicitudes/equipo", headers=h, json=solicitud(correo=None, canal="Mostrador", autoriza_seguimiento=False))
+    assert r.status_code == 201 and r.json()["pedido_url"], r.text  # el personal también recibe el enlace
+    enviados.clear()
+    assert pedir(cliente, r.json()).status_code == 201
+    assert [t for t, _ in enviados] == ["aviso_asesor"]
+
+
+def test_make_caido_no_cambia_la_respuesta(cliente, cfg, monkeypatch):
+    cot = cotizar(cliente)
+    monkeypatch.setattr(make, "enviar", lambda *a: False)
+    assert pedir(cliente, cot).status_code == 201
+    assert fila_pedido(cfg, cot["id"]) is not None
+
+
+def test_enlace_invalido(cliente, cfg):
+    cot = cotizar(cliente)
+    bueno = enlace(cot)["X-Cotizacion-Token"]
+    valor, _, firma = bueno.rpartition(".")
+    otro_final = "0" if firma[-1] != "0" else "1"
+    malos = ["", "x", ".", f"{valor}.{firma[:-1]}{otro_final}", f"pedido:{cot['id'] + 1}.{firma}", "pedido:1.ñ".encode("latin-1"),
+             bueno[:-3], valor, f"{valor}.", bueno.upper(), firmar(cfg, f"baja:{cot['id']}"), firmar(cfg, "pedido:"),
+             firmar(cfg, "pedido:abc"), firmar(cfg, "pedido:999999"), firmar(cfg, f"pedido:{'9' * 30}")]
+    for malo in malos:
+        for r in (cliente.get("/api/pedido", headers={"X-Cotizacion-Token": malo}),
+                  cliente.post("/api/pedido", headers={"X-Cotizacion-Token": malo}, json=cuerpo())):
+            assert r.status_code == 404 and mensaje_error(r) == "Este enlace no es válido.", (malo, r.text)
+    for r in (cliente.get("/api/pedido"), cliente.post("/api/pedido", json=cuerpo())):
+        assert r.status_code == 404 and mensaje_error(r) == "Este enlace no es válido."
+    assert conectar(cfg).execute("SELECT COUNT(*) FROM pedidos").fetchone()[0] == 0
+
+
+def test_token_de_pedido_no_da_de_baja(cliente):
+    token = enlace(cotizar(cliente))["X-Cotizacion-Token"]
+    assert cliente.post("/api/seguimiento/baja", json={"token": token}).status_code == 400
+    assert cliente.post("/api/seguimiento/baja", json={"token": "baja:1.ñ"}).status_code == 400
+
+
+def test_total_distinto(cliente, cfg):
+    cot = cotizar(cliente)
+    r = pedir(cliente, cot, total=1)
+    assert r.status_code == 409 and mensaje_error(r) == "El total cambió. Revíselo antes de confirmar."
+    assert fila_pedido(cfg, cot["id"]) is None
+
+
+def no_se_puede(cliente, cfg, sid, motivo, texto):
+    """Con un enlace válido: el GET explica el motivo, el POST da 409 y no queda pedido."""
+    h = {"X-Cotizacion-Token": firmar(cfg, f"pedido:{sid}")}
+    vista = cliente.get("/api/pedido", headers=h).json()
+    assert vista["puede_pedir"] is False and vista["motivo"] == motivo, vista
+    r = cliente.post("/api/pedido", headers=h, json=cuerpo())
+    assert r.status_code == 409 and mensaje_error(r) == texto, r.text
+    assert fila_pedido(cfg, sid) is None
+
+
+def test_cotizacion_vencida(cliente, cfg):
+    cot = cotizar(cliente)
+    conectar(cfg).execute("UPDATE solicitudes SET vigencia_hasta = now() - interval '1 minute' WHERE solicitud_id = ?", (cot["id"],))
+    no_se_puede(cliente, cfg, cot["id"], "vencida", "Su cotización venció. Pida el precio de nuevo.")
+
+
+def test_sin_precio_no_se_pide(cliente, cfg):
+    r = cliente.post("/api/solicitudes", json=solicitud(vehiculo=None)).json()
+    assert r["estado"] == "en_bandeja" and "pedido_url" not in r
+    no_se_puede(cliente, cfg, r["id"], "sin_precio", "Un asesor todavía está revisando su solicitud.")
+
+
+def test_cerrada_no_se_pide(cliente, cfg):
+    cot = cotizar(cliente)
+    h = entrar(cliente, "asesor1")
+    assert cliente.post(f"/api/solicitudes/{cot['id']}/cierre", json={"resultado": "perdida", "motivo": "Precio"}, headers=h).status_code == 201
+    no_se_puede(cliente, cfg, cot["id"], "cerrada", "Esta cotización ya está cerrada.")
+
+
+def test_comprada_por_whatsapp_no_se_pide(cliente, cfg):
+    cot = cotizar(cliente)
+    conectar(cfg).execute("INSERT INTO conversaciones_whatsapp (solicitud_id, wa_id, estado) VALUES (?, '573001112233', 'compra_confirmada')",
+                          (cot["id"],))
+    no_se_puede(cliente, cfg, cot["id"], "whatsapp", "Ya confirmó esta compra por WhatsApp.")
+
+
+def test_sin_unidades_dice_todas_las_referencias_que_faltan(cliente, cfg):
+    conn = conectar(cfg)
+    cot = cotizar(cliente, 5)
+    agregar_item(conn, cot["id"], "FI-601", 15)
+    conn.execute("UPDATE solicitudes SET valor_cotizado = 128000 WHERE solicitud_id = ?", (cot["id"],))
+    conn.execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, nota) VALUES ('FR-101', 'garantia', -8, 'prueba'),"
+                 " ('FI-601', 'garantia', -1, 'prueba')")
+    no_se_puede(cliente, cfg, cot["id"], "sin_unidades", "Ya no hay unidades suficientes de FR-101, FI-601.")
+
+
+def test_dos_pedidos_por_las_ultimas_unidades(cliente, cfg):
+    from app.api.pedidos import PedidoIn
+    from app.reglas import pedidos
+
+    total = 128000 * 12
+    a, b = cotizar(cliente, 12), cotizar(cliente, 12, correo="otro@example.com")
+    salida = threading.Barrier(2)
+
+    def intento(sid):
+        conn = conectar(cfg)
+        try:
+            salida.wait(10)
+            return pedidos.crear(conn, sid, PedidoIn(**cuerpo(total)))
+        except HTTPException as e:
+            return e
+        finally:
+            conn.close()
+
+    with ThreadPoolExecutor(2) as hilos:
+        resultados = list(hilos.map(intento, (a["id"], b["id"])))
+    errores = [r for r in resultados if isinstance(r, HTTPException)]
+    assert len(errores) == 1 and True in resultados, resultados
+    assert errores[0].status_code == 409 and "FR-101" in errores[0].detail
+    assert disponible(conectar(cfg)) == (12, 12, 0)
+
+
+def test_dos_clics_a_la_vez_crean_un_solo_pedido(cliente, cfg, enviados):
+    cot = cotizar(cliente)
+    enviados.clear()
+    with ThreadPoolExecutor(4) as hilos:
+        codigos = sorted(r.status_code for r in hilos.map(lambda _: pedir(cliente, cot), range(4)))
+    assert codigos == [200, 200, 200, 201]
+    assert sorted(t for t, _ in enviados) == ["aviso_asesor", "pedido"]
+
+
+@pytest.mark.parametrize("cambio, texto", [
+    ("INSERT INTO conversaciones_whatsapp (solicitud_id, wa_id, estado) VALUES (?, '573001112233', 'compra_confirmada')",
+     "Ya confirmó esta compra por WhatsApp."),
+    ("UPDATE solicitudes SET valor_cotizado = 256000 WHERE solicitud_id = ?", "El total cambió. Revíselo antes de confirmar.")])
+def test_el_pedido_decide_con_lo_que_dejo_el_agente(cliente, cfg, cambio, texto):
+    """El agente tiene la fila bloqueada: el pedido espera y lee después, no la foto de antes."""
+    from app.api.pedidos import PedidoIn
+    from app.reglas import pedidos
+
+    cot = cotizar(cliente)
+    agente = conectar(cfg)
+    agente.execute("BEGIN")
+    agente.execute("SELECT 1 FROM solicitudes WHERE solicitud_id = ? FOR UPDATE", (cot["id"],))
+    agente.execute(cambio, (cot["id"],))
+    with ThreadPoolExecutor(1) as hilo:
+        intento = hilo.submit(pedidos.crear, conectar(cfg), cot["id"], PedidoIn(**cuerpo()))
+        with pytest.raises(TimeoutError):
+            intento.result(1)
+        agente.execute("COMMIT")
+        with pytest.raises(HTTPException) as e:
+            intento.result(20)
+    assert e.value.status_code == 409 and e.value.detail == texto
+
+
+@pytest.mark.parametrize("escrito, guardado", [
+    ("+57 300 111 2233", "3001112233"), ("300-111-2233", "3001112233"), ("6041234567", "6041234567"),
+    ("(604) 123 45 67", "6041234567"), ("573001112233", "3001112233")])
+def test_telefono_como_lo_escribe_la_gente(cliente, cfg, escrito, guardado):
+    cot = cotizar(cliente)
+    r = pedir(cliente, cot, telefono=escrito)
+    assert r.status_code == 201, r.text
+    assert fila_pedido(cfg, cot["id"])["telefono"] == guardado
+
+
+@pytest.mark.parametrize("telefono", ["123", "5001112233", "", "30011122334", "３００１１１２２３３", "3001112233\x00", "3001112233 ext 4"])
+def test_telefono_invalido(cliente, telefono):
+    r = pedir(cliente, cotizar(cliente), telefono=telefono)
+    assert r.status_code == 422 and r.json()["error"]["campos"] == {"telefono": "Escriba un teléfono de 10 dígitos."}, r.text
+
+
+def test_recoger_no_guarda_direccion(cliente, cfg):
+    cot = cotizar(cliente)
+    assert pedir(cliente, cot, entrega="recoger", municipio="Rionegro", direccion="x" * 500).status_code == 201
+    p = fila_pedido(cfg, cot["id"])
+    assert (p["entrega"], p["municipio"], p["direccion"], p["notas"]) == ("recoger", None, None, "Portería")
+
+
+@pytest.mark.parametrize("cambios, campos", [
+    ({"municipio": None}, {"municipio": "Elija el municipio."}),
+    ({"municipio": "Rionegro"}, {"municipio": "Elija el municipio."}),
+    ({"direccion": None}, {"direccion": "Escriba la dirección de entrega."}),
+    ({"direccion": "   "}, {"direccion": "Escriba la dirección de entrega."}),
+    ({"direccion": "\u00a0\u200b"}, {"direccion": "Escriba la dirección de entrega."}),
+    ({"acepta_datos": False}, {"acepta_datos": "Necesitamos su autorización para entregar el pedido."})])
+def test_validaciones(cliente, cfg, cambios, campos):
+    cot = cotizar(cliente)
+    r = pedir(cliente, cot, **cambios)
+    assert r.status_code == 422 and r.json()["error"]["campos"] == campos, r.text
+    assert fila_pedido(cfg, cot["id"]) is None
+
+
+@pytest.mark.parametrize("cambios, campo", [
+    ({"precio": 1}, "precio"), ({"items": [{"sku": "FR-101", "cantidad": 1}]}, "items"), ({"solicitud_id": 1}, "solicitud_id"),
+    ({"direccion": "x" * 161}, "direccion"), ({"notas": "x" * 301}, "notas"), ({"entrega": "envio"}, "entrega"),
+    ({"direccion": "Calle\x0010"}, "direccion"), ({"notas": "Port\x00ería"}, "notas"), ({"notas": "a\x1b[31m"}, "notas"),
+    ({"notas": "a\u202eb"}, "notas")])
+def test_campos_que_no_se_aceptan(cliente, cfg, cambios, campo):
+    cot = cotizar(cliente)
+    r = pedir(cliente, cot, **cambios)
+    assert r.status_code == 422 and campo in r.json()["error"]["campos"], r.text
+    assert fila_pedido(cfg, cot["id"]) is None
+
+
+def test_texto_que_no_es_unicode_valido(cliente, cfg):
+    cot = cotizar(cliente)
+    crudo = json.dumps(cuerpo(notas="a\ud800"))  # un sustituto suelto, escapado en ASCII
+    r = cliente.post("/api/pedido", headers=enlace(cot) | {"Content-Type": "application/json"}, content=crudo)
+    assert r.status_code == 422 and fila_pedido(cfg, cot["id"]) is None
+
+
+def test_faltan_municipio_y_direccion(cliente):
+    cot = cotizar(cliente)
+    datos = cuerpo()
+    del datos["municipio"], datos["direccion"]
+    r = cliente.post("/api/pedido", headers=enlace(cot), json=datos)
+    assert r.status_code == 422 and set(r.json()["error"]["campos"]) == {"municipio", "direccion"}
+
+
+def test_notas_de_varias_lineas_y_en_blanco(cliente, cfg):
+    a, b = cotizar(cliente), cotizar(cliente, correo="otro@example.com")
+    assert pedir(cliente, a, notas="Torre 2\nApto 301 👨‍🔧").status_code == 201
+    assert pedir(cliente, b, notas="   ").status_code == 201
+    assert fila_pedido(cfg, a["id"])["notas"] == "Torre 2\nApto 301 👨‍🔧"
+    assert fila_pedido(cfg, b["id"])["notas"] is None
+
+
+def test_limite_por_ip(cfg, enviados):
+    with TestClient(crear_app(dataclasses.replace(cfg, limite_solicitudes_10min=2), seguimiento_activo=False)) as c:
+        cot = cotizar(c)
+        assert [pedir(c, cot).status_code for _ in range(3)] == [201, 200, 429]
+        assert c.get("/api/pedido", headers=enlace(cot)).status_code == 200
+        assert cotizar(c, correo="otro@example.com")["id"]  # cada límite lleva su propia cuenta
+
+
+def test_pedido_cancela_recordatorios(cliente, cfg):
+    cot = cotizar(cliente)
+    sin_enviar = "SELECT COUNT(*) FROM recordatorios WHERE solicitud_id = ? AND enviado_en IS NULL AND NOT cancelado"
+    conn = conectar(cfg)
+    assert conn.execute(sin_enviar, (cot["id"],)).fetchone()[0] == 2
+    assert pedir(cliente, cot).status_code == 201
+    assert conn.execute(sin_enviar, (cot["id"],)).fetchone()[0] == 0
+
+
+def test_datos_personales_no_salen(cliente, cfg, enviados, caplog, monkeypatch):
+    from app.ia import gemini
+
+    caplog.set_level(logging.DEBUG)
+    a_gemini = []
+    monkeypatch.setattr(gemini, "sugerir", lambda c, entrada: a_gemini.append(entrada))
+    cot = cotizar(cliente)
+    r = pedir(cliente, cot)
+    assert r.status_code == 201
+    pedir(cliente, cot, direccion="Calle 10\x00")  # un error tampoco los devuelve ni los registra
+    cliente.post("/api/solicitudes", json=solicitud(vehiculo=None))  # va a la bandeja: llama a Gemini
+    assert a_gemini
+    enlace_de_pedido = enlace(cot)["X-Cotizacion-Token"]
+    auditoria = [dict(f) for f in conectar(cfg).execute("SELECT * FROM auditoria").fetchall()]
+    registros = [caplog.text] + [str(x.__dict__) for x in caplog.records]
+    salidas = {
+        "respuesta": r.text, "enlace": cliente.get("/api/pedido", headers=enlace(cot)).text, "make": str(enviados),
+        "gemini": str(a_gemini), "auditoria": str(auditoria), "registros": str(registros),
+        "kpi publico": cliente.get("/api/kpi/publico").text, "kpi": cliente.get("/api/kpi").text,
+        "kpi solicitudes": cliente.get("/api/kpi/solicitudes").text}
+    for nombre, texto in salidas.items():
+        assert not [d for d in ("3001112233", "Calle 10", "Portería") if d in texto], nombre
+    assert enlace_de_pedido not in salidas["registros"] and enlace_de_pedido not in salidas["auditoria"]
+    eventos = [f for f in auditoria if f["accion"] == "pedido_web"]
+    assert [(f["tabla"], f["registro_id"], f["antes"], f["despues"], f["usuario_id"]) for f in eventos] == [
+        ("solicitudes", str(cot["id"]), None, '{"entrega": "domicilio"}', None)]
+    # El enlace no muestra quién es el cliente.
+    assert not [d for d in ("Taller Prueba", "taller@example.com") if d in salidas["enlace"]]
+
+
+def test_consultar_el_enlace_no_cambia_nada(cliente, cfg):
+    conn = conectar(cfg)
+    def foto():
+        return [[dict(f) for f in conn.execute(q).fetchall()] for q in (
+            "SELECT * FROM solicitudes ORDER BY 1", "SELECT * FROM solicitud_items ORDER BY 1", "SELECT * FROM pedidos ORDER BY 1",
+            "SELECT * FROM recordatorios ORDER BY 1", "SELECT * FROM conversaciones_whatsapp ORDER BY 1",
+            "SELECT * FROM auditoria ORDER BY 1")]
+    sin_pedido, con_pedido = cotizar(cliente), cotizar(cliente, correo="otro@example.com")
+    assert pedir(cliente, con_pedido).status_code == 201
+    conn.execute("UPDATE pedidos SET reservado_hasta = now() - interval '1 hour'")
+    antes = foto()
+    for cot in (sin_pedido, con_pedido):
+        assert cliente.get("/api/pedido", headers=enlace(cot)).status_code == 200
+    assert foto() == antes
+
+
+def test_el_enlace_muestra_el_estado_del_pedido(cliente, cfg):
+    conn = conectar(cfg)
+    estado = lambda cot: cliente.get("/api/pedido", headers=enlace(cot)).json()
+    a, b = cotizar(cliente, 2), cotizar(cliente, correo="otro@example.com")
+    assert pedir(cliente, a, total=256000).status_code == pedir(cliente, b).status_code == 201
+    assert estado(a)["pedido"]["estado"] == "recibido"
+    conn.execute("UPDATE pedidos SET confirmado_en = now(), confirmado_por = (SELECT MIN(usuario_id) FROM usuarios) WHERE solicitud_id = ?",
+                 (a["id"],))
+    assert estado(a)["pedido"]["estado"] == "confirmado"
+    h = entrar(cliente, "asesor1")
+    assert cliente.post(f"/api/solicitudes/{a['id']}/cierre", headers=h, json={
+        "resultado": "ganada", "items_adicionales": [{"sku": "FR-101", "cantidad": 1}]}).status_code == 201
+    assert cliente.post(f"/api/solicitudes/{b['id']}/cierre", json={"resultado": "perdida", "motivo": "Precio"}, headers=h).status_code == 201
+    entregado = estado(a)
+    assert entregado["pedido"]["estado"] == "entregado" and entregado["motivo"] == "ya_pedida"
+    # Los productos y el total son los de la venta, con lo que se agregó al cerrar.
+    assert entregado["items"][0]["cantidad"] == 3 and entregado["total"] == 384000
+    assert estado(b)["pedido"]["estado"] == "cancelado"
+
+
+def test_correo_del_asesor_trae_el_enlace(cliente, enviados):
+    r = cliente.post("/api/solicitudes", json=solicitud(vehiculo=None)).json()
+    h = entrar(cliente, "asesor1")
+    assert cliente.post(f"/api/solicitudes/{r['id']}/confirmar", headers=h, json={"borrador": "Le confirmo el precio."}).status_code == 200
+    correo = next(d for t, d in enviados if t == "respuesta")
+    vista = cliente.get("/api/pedido", headers=enlace(correo)).json()
+    assert vista["codigo"] == r["codigo"] and vista["puede_pedir"] is True
+    assert pedir(cliente, correo, total=vista["total"]).status_code == 201
+
+
+def test_el_reintento_del_correo_trae_el_enlace(cliente, cfg, enviados):
+    cot = cotizar(cliente)
+    conectar(cfg).execute("UPDATE solicitudes SET envio_pendiente = true WHERE solicitud_id = ?", (cot["id"],))
+    enviados.clear()
+    seguimiento.ciclo(cfg)
+    assert [d["pedido_url"] for t, d in enviados if t == "respuesta"] == [cot["pedido_url"]]

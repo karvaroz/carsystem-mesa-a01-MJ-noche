@@ -76,6 +76,7 @@ stateDiagram-v2
 | BR-15 | Cerrar una venta, propia o de mostrador, no puede usar unidades reservadas por **otros** pedidos |
 | BR-16 | Al crear el pedido se cancelan los recordatorios pendientes |
 | BR-17 | Domicilio solo en Medellín, Bello, Itagüí, Envigado y Sabaneta [H: `data/conocimiento.csv`]. Los demás recogen en el local |
+| BR-18 | WhatsApp no prepara ni confirma una compra si algún producto no alcanza, contando lo que apartan otros pedidos (la misma cuenta de BR-15). Se le dice al cliente qué producto y cuántas unidades quedan, no se asigna vendedor y la conversación vuelve a `abierta`: hace falta otro resumen para comprar. Decisión del dueño del 2026-12-02, posterior a la aprobación de este diseño |
 
 ### Casos borde
 
@@ -86,6 +87,7 @@ stateDiagram-v2
 | Se agotó una referencia entre el precio y el pedido | 409 con las referencias que faltan; no se crea un pedido parcial |
 | El agente de WhatsApp cambia el carrito mientras el cliente confirma | Bloqueo de la fila y comparación de `total_esperado`: gana uno y el otro recibe un mensaje claro |
 | Un conteo físico deja el saldo por debajo de lo reservado | Disponible = 0; la bandeja marca el faltante |
+| Ese conteo deja menos unidades que las de los pedidos **confirmados** | Ninguno de esos pedidos se puede cerrar como venta (BR-15: las unidades de cada uno están apartadas por los otros) hasta que el personal cancele alguno o registre una entrada |
 | Make caído | El pedido queda guardado y visible en la bandeja. La página no afirma que salió un correo |
 | `SECRET_KEY` cambia | Los enlaces anteriores dejan de servir (ya pasa con los de baja) |
 
@@ -333,5 +335,5 @@ Aprobar el diseño **no** autoriza a programar ni a desplegar: después viene el
 
 - Se diseñó leyendo el código; no se ejecutó la aplicación ni se consultó producción.
 - No se sabe si en producción están configurados Make, el número de WhatsApp y el agente. RP-02 depende de Make.
-- Las compras confirmadas por WhatsApp siguen **sin** apartar unidades, como hoy. Incluirlas es otro cambio.
+- Las compras confirmadas por WhatsApp siguen **sin** apartar unidades, como hoy: BR-18 solo comprueba que haya al preparar y al confirmar. Incluirlas es otro cambio.
 - Los requisitos de §2 los redactó el autor a partir de la petición del dueño; se aprueban junto con el diseño.

@@ -45,6 +45,11 @@ def enlace_baja(cfg, solicitud_id: int) -> str:
     return f"{cfg.app_url}/baja/?token={firmar(cfg, f'baja:{solicitud_id}')}"
 
 
+def enlace_pedido(cfg, solicitud_id: int) -> str:
+    """El token va después de #: el navegador no lo envía al servidor y no queda en los registros."""
+    return f"{cfg.app_url}/pedido/#{firmar(cfg, f'pedido:{solicitud_id}')}"
+
+
 def datos_respuesta(conn, solicitud_id: int, borrador: str | None = None, cfg=None) -> dict:
     s = conn.execute(
         "SELECT s.solicitud_id AS id, s.codigo, s.valor_cotizado, s.vigencia_hasta, s.borrador_ia, c.nombre, c.correo FROM solicitudes s"
@@ -59,6 +64,7 @@ def datos_respuesta(conn, solicitud_id: int, borrador: str | None = None, cfg=No
         "items": [dict(i) for i in items],
         # Botón «Seguir por WhatsApp» del correo: lo arma la API (agente de WhatsApp).
         "codigo": s["codigo"], "whatsapp_url": _whatsapp_url(cfg, s["codigo"]) if cfg else None,
+        "pedido_url": enlace_pedido(cfg, solicitud_id) if cfg else None,  # botón «Confirmar pedido»
     }
 
 

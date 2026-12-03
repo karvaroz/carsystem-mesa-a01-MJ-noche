@@ -181,6 +181,8 @@ def firmar(cfg, valor: str) -> str:
 
 
 def verificar_firma(cfg, token: str) -> str | None:
+    if not token.isascii():  # compare_digest falla con texto que no es ASCII: un enlace dañado no debe dar un error 500
+        return None
     valor, _, firma = token.rpartition(".")
     if not valor:
         return None

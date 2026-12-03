@@ -1,6 +1,6 @@
 """Un solo webhook de Make con router por "tipo" (ADR-003). Make envía los correos.
 
-Clientes: respuesta, recordatorio. Personal: aviso_asesor, alerta_roas, invitacion, bienvenida,
+Clientes: respuesta, recordatorio, pedido. Personal: aviso_asesor, alerta_roas, invitacion, bienvenida,
 restablecer_contrasena, contrasena_cambiada. Ver docs/make-correos.md.
 """
 import logging
@@ -8,7 +8,7 @@ import logging
 import httpx
 
 log = logging.getLogger("carsystem.make")
-TIPOS = {"respuesta", "aviso_asesor", "recordatorio", "alerta_roas",
+TIPOS = {"respuesta", "aviso_asesor", "recordatorio", "pedido", "alerta_roas",
          "invitacion", "bienvenida", "restablecer_contrasena", "contrasena_cambiada"}
 
 

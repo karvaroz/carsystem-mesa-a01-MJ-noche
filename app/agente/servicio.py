@@ -13,7 +13,7 @@ from fastapi.encoders import jsonable_encoder
 from app.agente import codigos, correo_vendedor, horario, montos
 from app.api.catalogo import compatibilidades_que_aplican
 from app.db.conexion import ahora, auditar, filas, transaccion
-from app.reglas.pedidos import disponible_para
+from app.reglas.pedidos import disponible_para, faltantes, tiene_pedido
 from app.reglas.precio import cotizar, descuento_para
 
 MAX_ITEMS = 10
@@ -69,6 +69,26 @@ def asignar_codigo(conn, sid: int) -> str:
             conn.execute("UPDATE solicitudes SET codigo = ? WHERE solicitud_id = ?", (codigo, sid))
             return codigo
     raise RuntimeError("No se pudo generar un código de cotización único")
+
+
+def _exigir_sin_pedido_web(conn, s) -> None:
+    """Una cotización se compra por un solo canal (RP-07). Se llama con la fila de la solicitud ya bloqueada."""
+    if tiene_pedido(conn, s["id"]):
+        raise Rechazo("Ya recibimos tu pedido por la web; un asesor te contacta para confirmarlo.")
+
+
+def _anular_si_faltan_unidades(conn, s) -> str | None:
+    """BR-18: si algo no alcanza, la conversación vuelve a 'abierta' y se devuelve el texto para el cliente.
+
+    No lanza el Rechazo: quien llama lo lanza después de cerrar su transacción, para que el cambio de estado quede guardado."""
+    faltan = faltantes(conn, s["id"])
+    if not faltan:
+        return None
+    _conversacion(conn, s["id"], estado="abierta")
+    quedan = {0: "no queda ninguna", 1: "queda 1"}
+    detalle = "; ".join(f"de {f['producto']} {quedan.get(f['quedan'], 'quedan ' + str(f['quedan']))}" for f in faltan)
+    pregunta = "¿Quieres cambiar la cantidad?" if all(f["quedan"] for f in faltan) else "¿Buscamos otra opción?"
+    return f"Ya no tenemos unidades suficientes: {detalle}. {pregunta}"
 
 
 def _vehiculo(s) -> str:
@@ -190,6 +210,7 @@ def modificar_carrito(conn, cfg, codigo: str, acciones: list[dict]) -> dict:
         s = _solicitud(conn, codigo, bloquear=True)
         if s["estado"] != "precio_enviado" or s["estado_conversacion"] == "compra_confirmada":
             raise Rechazo("Esta cotización ya no se puede modificar por aquí; el vendedor asignado la gestiona.")
+        _exigir_sin_pedido_web(conn, s)
         actuales = {r["sku"]: r for r in conn.execute(
             "SELECT item_id, sku, cantidad FROM solicitud_items WHERE solicitud_id = ?", (s["id"],)).fetchall()}
         cantidades = {k: v["cantidad"] for k, v in actuales.items()}
@@ -256,29 +277,39 @@ def preparar_compra(conn, cfg, codigo: str) -> dict:
             raise Rechazo("La cotización no está disponible para compra; un asesor la revisa.")
         if s["estado_conversacion"] == "compra_confirmada":
             raise Rechazo(f"La compra ya está confirmada; te contactará {s['vendedor_nombre']}.")
-        _recalcular(conn, cfg, s)  # precio y vigencia al día antes de confirmar
-        _conversacion(conn, s["id"], estado="confirmando")
+        _exigir_sin_pedido_web(conn, s)
+        faltan = _anular_si_faltan_unidades(conn, s)
+        if not faltan:
+            _recalcular(conn, cfg, s)  # precio y vigencia al día antes de confirmar
+            _conversacion(conn, s["id"], estado="confirmando")
+    if faltan:
+        raise Rechazo(faltan)
     vista = ver_cotizacion(conn, cfg, codigo)
     return {"resumen": {k: vista[k] for k in ("items", "total", "vigencia_hasta", "vehiculo")},
             "pregunta": "¿Confirmas la compra?"}
 
 
 def confirmar_compra(conn, cfg, codigo: str, resumen: str | None, objeciones: str | None) -> dict:
-    """Solo desde 'confirmando' y una sola vez. Asigna el vendedor que lleva más tiempo sin recibir una compra."""
+    """Solo desde 'confirmando', con unidades y una sola vez. Asigna el vendedor que lleva más tiempo sin recibir una compra."""
     t = ahora()
     with transaccion(conn):
         s = _solicitud(conn, codigo, bloquear=True)
+        _exigir_sin_pedido_web(conn, s)
         if s["estado_conversacion"] != "confirmando":
             return {"ok": False, "error": "Primero usa preparar_compra, muestra el resumen y pregunta si confirma."}
-        v = conn.execute("SELECT vendedor_id AS id, nombre FROM vendedores WHERE activo"
-                         " ORDER BY ultima_asignacion NULLS FIRST, vendedor_id"
-                         " LIMIT 1 FOR UPDATE SKIP LOCKED").fetchone()
-        if v is None:
-            return {"ok": False, "error": "No hay vendedores disponibles. Dile al cliente que un asesor lo contactará."}
-        conn.execute("UPDATE vendedores SET ultima_asignacion = ? WHERE vendedor_id = ?", (t, v["id"]))
-        _conversacion(conn, s["id"], vendedor_id=v["id"], compra_solicitada_en=t, estado="compra_confirmada",
-                      resumen_ia=(resumen or "")[:2000] or None, objeciones_ia=(objeciones or "")[:2000] or None)
-        auditar(conn, None, "compra_whatsapp", "solicitudes", s["id"], None, {"vendedor": v["nombre"], "codigo": codigo})
+        faltan = _anular_si_faltan_unidades(conn, s)
+        if not faltan:
+            v = conn.execute("SELECT vendedor_id AS id, nombre FROM vendedores WHERE activo"
+                             " ORDER BY ultima_asignacion NULLS FIRST, vendedor_id"
+                             " LIMIT 1 FOR UPDATE SKIP LOCKED").fetchone()
+            if v is None:
+                return {"ok": False, "error": "No hay vendedores disponibles. Dile al cliente que un asesor lo contactará."}
+            conn.execute("UPDATE vendedores SET ultima_asignacion = ? WHERE vendedor_id = ?", (t, v["id"]))
+            _conversacion(conn, s["id"], vendedor_id=v["id"], compra_solicitada_en=t, estado="compra_confirmada",
+                          resumen_ia=(resumen or "")[:2000] or None, objeciones_ia=(objeciones or "")[:2000] or None)
+            auditar(conn, None, "compra_whatsapp", "solicitudes", s["id"], None, {"vendedor": v["nombre"], "codigo": codigo})
+    if faltan:
+        raise Rechazo(faltan)
     momento = datetime.now(timezone.utc)
     return {"ok": True, "vendedor": {"nombre": v["nombre"]},
             "llamar_antes_de": horario.llamar_antes_de(momento).isoformat(), "plazo": horario.texto_plazo(momento)}

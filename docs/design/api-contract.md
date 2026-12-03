@@ -24,8 +24,10 @@
 |---|---|---|---|---|
 | `GET /api/catalogo?marca&linea&anio&q` | público | productos, compatibilidades, disponible_actual | Filtros → lista `{sku, producto, categoria, precio_cop, disponible: bool, requiere_asesor}` (sin cantidades exactas) | R1-05, R5-03 |
 | `GET /api/catalogo/{sku}` | público | productos, compatibilidades, disponible_actual | → ficha con compatibilidades, `especificacion` (puede ser null), `referencia_fabricante` y `garantia_meses`. En cada compatibilidad, `marca` y `linea` llegan como `''` cuando no aplican y `requiere_asesor` como 0/1. Sin proveedor, costo ni cantidades. 404 si el SKU no existe | R1-05 |
-| `POST /api/solicitudes` | público | clientes, solicitudes, solicitud_items, campanas | `{nombre, correo, tipo_cliente, canal, items:[{sku,cantidad}], vehiculo{marca,linea,anio}, mensaje, acepta_ley_1581: true, autoriza_seguimiento, campana?}` (`campana`: `CMP-01` o `WA-CMP01`; un código desconocido se ignora) → 201 `{id, estado, precio?, vigencia_hasta?}` | R1-06, R1-07, NEG-01, SEC-05 |
-| `POST /api/solicitudes/equipo` | asesor, gerencia | clientes, solicitudes, solicitud_items | Como `POST /api/solicitudes`, con `cliente_id` de un cliente conocido **o** `nombre` y `tipo_cliente`; `canal` obligatorio y `correo` opcional. El precio usa el tipo registrado del cliente. Sin correo no hay envío ni seguimiento | R1-06, KPI-04 |
+| `POST /api/solicitudes` | público | clientes, solicitudes, solicitud_items, campanas | `{nombre, correo, tipo_cliente, canal, items:[{sku,cantidad}], vehiculo{marca,linea,anio}, mensaje, acepta_ley_1581: true, autoriza_seguimiento, campana?}` (`campana`: `CMP-01` o `WA-CMP01`; un código desconocido se ignora) → 201 `{id, estado, precio?, vigencia_hasta?, pedido_url?}`. `pedido_url`: solo con precio; enlace firmado para confirmar el pedido | R1-06, R1-07, NEG-01, SEC-05 |
+| `POST /api/solicitudes/equipo` | asesor, gerencia | clientes, solicitudes, solicitud_items | Como `POST /api/solicitudes`, con `cliente_id` de un cliente conocido **o** `nombre` y `tipo_cliente`; `canal` obligatorio y `correo` opcional. El precio usa el tipo registrado del cliente. Sin correo no hay envío ni seguimiento. La respuesta es la misma, con `pedido_url` si hay precio | R1-06, KPI-04 |
+| `GET /api/pedido` | quien tenga el enlace (`X-Cotizacion-Token`) | solicitudes, solicitud_items, pedidos, conversaciones_whatsapp, cierres, movimientos_stock | → `{codigo, estado, items:[{sku, producto, cantidad, precio_unitario}], total, vigencia_hasta, puede_pedir, motivo?, pedido?: {estado, entrega, creado_en, reservado_hasta}}`. Solo lee. Sin nombre, correo, teléfono ni dirección. 404 con un token inválido | RP-01, RP-05 |
+| `POST /api/pedido` | quien tenga el enlace (`X-Cotizacion-Token`) | pedidos, recordatorios, auditoria | `{entrega: recoger\|domicilio, telefono, municipio?, direccion?, notas?, total_esperado, acepta_datos: true}` → 201, o 200 si el pedido ya existía (no cambia): lo mismo que el `GET`, más `plazo`. 404 · 409 · 422 · 429 | RP-01…RP-04, RP-07, RP-08 |
 | `POST /api/seguimiento/baja` | público (token firmado del correo) | solicitudes | `{token}` → 200 | SEC-11 |
 | `POST /api/auth/login` | público | usuarios, sesiones | `{usuario, contrasena}` → 200 + cookie | SEC-01 |
 | `POST /api/auth/logout` | asesor, gerencia | sesiones | → 204 | SEC-01 |
@@ -48,11 +50,20 @@
 | `GET /api/kpi/publico` | público | Igual que `/api/kpi` | → `{generado_en, indicadores (KPI-01…04), segmentos, campanas}`: solo agregados, con inversión y ventas por campaña, **sin datos personales**. Se recalcula como máximo una vez por minuto. Aprobado por el dueño el 2026-12-02 (proyecto educativo) | R2-11 |
 | `GET /api/salud` | público | — | → `{ok: true}` (sin versión ni detalles) | R2-16 |
 
+### Pedido web
+
+- **Enlace:** `{APP_URL}/pedido/#<token>`, con el token `pedido:<solicitud_id>.<firma>`. Lo que va después de `#` no llega al servidor; la página lo envía en el encabezado `X-Cotizacion-Token`. Un token ausente, dañado o de otro tipo da siempre el mismo 404.
+- **`motivo`** (solo si `puede_pedir` es `false`), en este orden: `ya_pedida`, `cerrada`, `sin_precio`, `whatsapp`, `vencida`, `sin_unidades`.
+- **`pedido.estado`:** `recibido`, `confirmado`, `entregado` o `cancelado`. Entregado, `items` y `total` son los de la venta.
+- **409:** cotización cerrada, sin precio, vencida o ya comprada por WhatsApp; `total_esperado` distinto del total actual; o sin unidades (el mensaje trae todas las referencias que faltan). El cuerpo del error no trae `motivo`: se consulta con el `GET`.
+- **Validación:** `telefono` se acepta con espacios, guiones, paréntesis o `+57` y se guardan 10 dígitos (3… o 60…). Con `domicilio` son obligatorios `municipio` (BR-17) y `direccion` (máximo 160); con `recoger` se ignoran y no se guardan. `notas`: máximo 300. Los caracteres de control dan 422. Los errores llegan en `campos` con el nombre del campo.
+- **Límite:** `LIMITE_SOLICITUDES_10MIN` por IP, con cuenta propia.
+
 ## Integraciones salientes (solo desde la API)
 
 | Destino | Cuándo | Contenido | Fallo |
 |---|---|---|---|
-| **Make** · un solo webhook con router por `tipo` ([ADR-003](adr/ADR-003-integraciones-salientes.md)) | `tipo = respuesta` (precio enviado), `aviso_asesor` (nueva en bandeja), `recordatorio` (seguimiento), `alerta_roas` | `{tipo, solicitud_id, correo?, nombre?, precio?, vigencia?, version_ab?, campana?, roas?}`. El correo y el nombre del cliente solo van en `respuesta` y `recordatorio`, que son los que Make envía al cliente | Timeout de 5 s [S]; `envio_pendiente = true`; reintento con el mismo `solicitud_id` + `tipo` (Make debe ignorar duplicados) |
+| **Make** · un solo webhook con router por `tipo` ([ADR-003](adr/ADR-003-integraciones-salientes.md)) | `tipo = respuesta` (precio enviado), `aviso_asesor` (nueva en bandeja), `recordatorio` (seguimiento), `pedido` (pedido web creado), `alerta_roas` | `{tipo, solicitud_id, correo?, nombre?, precio?, vigencia?, version_ab?, campana?, roas?}`. El correo y el nombre del cliente solo van en `respuesta`, `recordatorio` y `pedido`, que son los que Make envía al cliente | Timeout de 5 s [S]; `envio_pendiente = true`; reintento con el mismo `solicitud_id` + `tipo` (Make debe ignorar duplicados). `pedido` y `aviso_asesor` no se reintentan |
 | **Gemini** · API REST con clave del servidor | Solicitud que entra a la bandeja | Mensaje del cliente, vehículo, referencias candidatas y conocimiento activo. **Sin** nombre, correo ni teléfono. Salida JSON validada: `{urgencia: alta/media/baja, borrador, datos_faltantes[]}`. Un borrador que contenga cifras de precio se descarta | Timeout de 10 s [S]; la solicitud entra a la bandeja sin borrador |
 
 Los secretos (`GEMINI_API_KEY`, `MAKE_WEBHOOK_URL`, `SECRET_KEY` de sesión) se leen de variables de entorno o de `.env` (no versionado) (SEC-04).
@@ -89,6 +100,8 @@ Los enlaces de los correos usan `APP_URL`. Payloads de cada `tipo`: [docs/make-c
 `POST /api/solicitudes` devuelve además `codigo` (COT-XXXXX) y, con precio, `whatsapp_url`. Los endpoints `/api/agente/*`, `/api/vendedores` y la reasignación de vendedor están en [docs/make-agente.md](../make-agente.md).
 
 **2026-12-02 (agente sin herramientas):** `POST /api/agente/entrada` agrega `contexto_json` y `POST /api/agente/salida` acepta `intencion`, `acciones`, `resumen_conversacion` y `objeciones` (opcionales). Sin ellos responde como antes. Sin cambios de esquema.
+
+**2026-12-02 (pedido web):** `carrito`, `preparar` y `confirmar` responden 409 si la cotización tiene un pedido web, y `preparar` y `confirmar` también si no alcanzan las unidades (BR-18). En `salida` con `intencion`, el mismo texto llega en `texto_final`.
 
 ## Hallazgos del recorrido de gerencia (2026-12-02)
 

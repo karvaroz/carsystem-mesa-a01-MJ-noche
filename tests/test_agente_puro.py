@@ -1,6 +1,8 @@
 """Piezas del agente de WhatsApp sin base de datos: montos, códigos, horario y correo al vendedor."""
 from datetime import datetime, timezone
 
+import pytest
+
 from app.agente import codigos, correo_vendedor, horario, montos
 
 
@@ -85,6 +87,21 @@ def test_sabado_tarde_pasa_al_lunes():
     sabado_2pm = _utc(2026, 12, 5, 19, 0)  # sábado 14:00 Bogotá (cierra 13:00)
     assert horario.llamar_antes_de(sabado_2pm).strftime("%a %H:%M") == "Mon 07:30"
     assert horario.texto_plazo(sabado_2pm) == "el lunes desde las 7:30 a. m."
+
+
+@pytest.mark.parametrize("pedido, hasta", [
+    ("2026-12-02T10:00", "2026-12-03T18:00"),   # miércoles → jueves
+    ("2026-12-04T17:00", "2026-12-05T13:00"),   # viernes → sábado
+    ("2026-12-05T12:00", "2026-12-07T18:00"),   # sábado → lunes
+    ("2026-12-06T09:00", "2026-12-07T18:00")])  # domingo → lunes
+def test_cierre_siguiente_dia(pedido, hasta):
+    bogota = lambda t: datetime.fromisoformat(t).replace(tzinfo=horario.BOGOTA)
+    assert horario.cierre_siguiente_dia(bogota(pedido)) == bogota(hasta)
+
+
+def test_cierre_siguiente_dia_cuenta_los_dias_de_bogota():
+    miercoles_9pm = _utc(2026, 12, 3, 2, 0)  # en UTC ya es jueves; en Bogotá sigue siendo miércoles
+    assert horario.cierre_siguiente_dia(miercoles_9pm) == _utc(2026, 12, 3, 23, 0)
 
 
 # ---------- Correo al vendedor ----------
