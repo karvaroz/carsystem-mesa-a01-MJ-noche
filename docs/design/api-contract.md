@@ -88,6 +88,8 @@ Los enlaces de los correos usan `APP_URL`. Payloads de cada `tipo`: [docs/make-c
 
 `POST /api/solicitudes` devuelve además `codigo` (COT-XXXXX) y, con precio, `whatsapp_url`. Los endpoints `/api/agente/*`, `/api/vendedores` y la reasignación de vendedor están en [docs/make-agente.md](../make-agente.md).
 
+**2026-12-02 (agente sin herramientas):** `POST /api/agente/entrada` agrega `contexto_json` y `POST /api/agente/salida` acepta `intencion`, `acciones`, `resumen_conversacion` y `objeciones` (opcionales). Sin ellos responde como antes. Sin cambios de esquema.
+
 ## Hallazgos del recorrido de gerencia (2026-12-02)
 
 Sin cambios de esquema propios (las fotos, ADR-008, exigen v6). Rutas nuevas:

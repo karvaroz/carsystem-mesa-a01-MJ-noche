@@ -1,6 +1,8 @@
 # Agente de WhatsApp: contrato de la API para Make
 
-Implementa la parte de API de `automatizacion_ia_make.md`. Lo que se configura fuera del repositorio queda a cargo del equipo: la app de Meta y su número de prueba, el escenario de Make, la conexión de Gmail y el servicio de Render.
+Implementa la parte de API de `automatizacion_ia_make.md`. Lo que se configura fuera del repositorio queda a cargo del equipo: la app de Meta y su número de prueba, el escenario de Make y la conexión de Gmail. Se hace clic por clic con [meta-whatsapp-paso-a-paso.md](meta-whatsapp-paso-a-paso.md) y [make-paso-a-paso.md](make-paso-a-paso.md).
+
+**Dos formas de usarla.** El escenario de la guía usa un **agente sin herramientas**: solo llama a `entrada` y `salida`, y la API ejecuta la intención. Así no depende de si Make cuenta cada herramienta como un escenario activo (límite de 2 en el plan gratuito). Las rutas marcadas «herramienta» siguen disponibles para un agente con herramientas, que no envía `intencion`.
 
 ## Configuración (`.env`)
 
@@ -22,20 +24,32 @@ Fije el **código de la cotización en la URL desde la salida de `entrada`**, nu
 
 | Paso de Make | Método y ruta | Cuerpo | Respuesta |
 |---|---|---|---|
-| 2 · entrada | `POST /api/agente/entrada` | **formulario** `wa_id`, `mensaje_id`, `texto`, `nombre_perfil` (también acepta JSON) | `{modo: "conversacion", codigo, mensaje_cliente, contexto: {nombre, segmento, vehiculo, estado_conversacion, vendedor, en_horario, hoy}}`, o `{modo: "respuesta_fija", texto_fijo}`, o `{modo: "duplicado"}` |
+| 2 · entrada | `POST /api/agente/entrada` | **formulario** `wa_id`, `mensaje_id`, `texto`, `nombre_perfil` (también acepta JSON) | `{modo: "conversacion", codigo, mensaje_cliente, contexto: {nombre, segmento, vehiculo, estado_conversacion, vendedor, en_horario, hoy}, contexto_json}`, o `{modo: "respuesta_fija", texto_fijo}`, o `{modo: "duplicado"}` |
 | herramienta `ver_cotizacion` | `GET /api/agente/cotizacion/{codigo}` | — | ítems (cantidad, existencias, precio de lista, precio unitario, regla, subtotal), total, vigencia, vehículo, segmento, promociones, vendedor, notas |
 | herramienta `buscar_alternativas` | `GET /api/agente/alternativas/{codigo}?categoria=&texto=` | — | hasta 5 `{sku, producto, categoria, existencias, precio}`, compatibles y con existencias |
 | herramienta `modificar_carrito` | `POST /api/agente/carrito/{codigo}` | JSON `{"acciones":[{"tipo":"agregar\|quitar\|cambiar_cantidad","sku":"FI-601","cantidad":3}]}`. Cualquier otro campo (por ejemplo, un precio) → 422. | `{ok, cambios[], rechazos[], cotizacion}` |
 | herramienta `preparar_compra` | `POST /api/agente/compra/{codigo}/preparar` | — | `{resumen: {items, total, vigencia_hasta, vehiculo}, pregunta: "¿Confirmas la compra?"}` |
 | herramienta `confirmar_compra` | `POST /api/agente/compra/{codigo}/confirmar` | JSON `{"resumen_conversacion":"…","objeciones":"…"}` | `{ok: true, vendedor: {nombre}, llamar_antes_de, plazo}`, o `{ok: false, error}` si no se pasó por preparar |
-| 5 · salida | `POST /api/agente/salida` | **formulario** `mensaje_id` (el de entrada), `codigo`, `respuesta` | `{texto_final, avisar_vendedor, vendedor: {nombre, correo}, correo: {asunto, html}}` |
+| 5 · salida | `POST /api/agente/salida` | **formulario** `mensaje_id` (el de entrada), `codigo`, `respuesta` y, del agente sin herramientas, `intencion`, `acciones` (texto con la lista JSON), `resumen_conversacion`, `objeciones` | `{texto_final, avisar_vendedor, vendedor: {nombre, correo}, correo: {asunto, html}}` |
 
 Las violaciones de reglas de negocio (por ejemplo, la cotización ya confirmada o no vinculada) responden **409** con un mensaje que el agente puede repetir.
+
+`contexto_json` es un **texto** con un JSON: `codigo`, `cliente` (nombre de pila), `segmento`, `vehiculo`, `estado_conversacion`, `vendedor`, `en_horario`, `hoy`, `items`, `total`, `vigencia_hasta`, `promociones`, `notas` y hasta 5 `alternativas`. El agente puede citar cualquier monto que aparezca ahí.
+
+### Intenciones del agente sin herramientas
+| `intencion` | Qué hace `salida` | `texto_final` |
+|---|---|---|
+| `modificar` | Aplica `acciones` con las mismas reglas de `modificar_carrito` | Texto de la IA + «Así queda tu cotización». Si algo se rechaza o `acciones` es inválida, se descarta el texto de la IA y se explica |
+| `quiere_comprar` | Prepara la compra (`confirmando`) | Texto de la IA + resumen oficial + «¿Confirmas la compra? Responde sí o no.» |
+| `confirma_compra` | Si está en `confirmando`: asigna vendedor y `avisar_vendedor: true`. Si no: igual que `quiere_comprar`, nunca compra | Solo texto de la API |
+| `consulta`, `no_confirma`, `pide_humano`, `fuera_de_tema` o cualquier otra | Anula una confirmación pendiente: el «sí» solo vale justo después del resumen | Texto de la IA |
+
+`acciones` solo se lee con `modificar`. Los rechazos de negocio llegan al cliente en `texto_final`, no como 409; el 409 queda para una cotización que no existe o no está vinculada.
 
 ### Reglas que aplica la API
 - **Vinculación:** el primer mensaje con `COT-XXXXX` vincula el número una sola vez. Otro número que use el mismo código recibe un texto fijo. Los mensajes sin código usan la última cotización vinculada a ese número.
 - **Textos fijos (no gastan IA):** cuando no hay código o el código no existe; cuando el código ya está vinculado a otro número; cuando la cotización sigue en revisión (bandeja) o ya está cerrada («ya fue atendida por …»); con mensajes de más de 1.000 caracteres; y desde el mensaje 40 del día del mismo número.
-- **Duplicados:** el mismo `mensaje_id` de Meta → `modo: duplicado`. La misma salida repetida devuelve el mismo texto y no vuelve a avisar al vendedor.
+- **Duplicados:** el mismo `mensaje_id` de Meta → `modo: duplicado`. La misma salida repetida (incluso a la vez) devuelve el mismo texto, no repite el cambio del carrito y no vuelve a avisar al vendedor.
 - **Precios:** salen del mismo motor de la web (descuento de segmento, ofertas y piso de margen). Cada cambio recalcula el total y renueva la vigencia. Cambiar el carrito anula una confirmación pendiente.
 - **Revisión de montos:** si `respuesta` trae un monto o porcentaje que la API no entregó en esa conversación, `texto_final` se reemplaza por el resumen oficial y el mensaje queda con `requiere_revision = 1` (evidencia para la nota de IA).
 - **Vendedor:** se asigna en orden de llegada (`ultima_asignacion`, `FOR UPDATE SKIP LOCKED`) entre los activos. `avisar_vendedor` sale `true` una sola vez.
@@ -47,4 +61,5 @@ Las violaciones de reglas de negocio (por ejemplo, la cotización ya confirmada 
 - En la bandeja, cada solicitud trae `codigo`, `estado_conversacion` y `vendedor`.
 
 ## Instrucciones del agente
-[docs/prompts/agente_v1.md](prompts/agente_v1.md), con ajustes a los nombres de campo de esta API (`plazo`).
+- Sin herramientas (el de la guía): [docs/prompts/agente_v2.md](prompts/agente_v2.md).
+- Con herramientas: [docs/prompts/agente_v1.md](prompts/agente_v1.md), con ajustes a los nombres de campo de esta API (`plazo`).
