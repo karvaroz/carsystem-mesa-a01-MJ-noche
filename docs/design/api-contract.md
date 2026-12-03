@@ -88,7 +88,7 @@ Los enlaces de los correos usan `APP_URL`. Payloads de cada `tipo`: [docs/make-c
 
 ## Agente de WhatsApp (2026-12-01)
 
-`POST /api/solicitudes` devuelve además `codigo` (COT-XXXXX) y, con precio, `whatsapp_url`. Los endpoints `/api/agente/*`, `/api/vendedores` y la reasignación de vendedor están en [docs/make-agente.md](../make-agente.md).
+`POST /api/solicitudes` devuelve además `codigo` (COT-XXXXX) y, con precio, `whatsapp_url`. Los endpoints `/api/agente/*`, `/api/vendedores` y la reasignación de vendedor están en [docs/make-agente.md](../make-agente.md); los cambios del 2026-12-03 están al final de este documento.
 
 **2026-12-02 (agente sin herramientas):** `POST /api/agente/entrada` agrega `contexto_json` y `POST /api/agente/salida` acepta `intencion`, `acciones`, `resumen_conversacion` y `objeciones` (opcionales). Sin ellos responde como antes. Sin cambios de esquema.
 
@@ -150,3 +150,25 @@ Respuesta de `GET /api/marketing`:
 **Cálculo del precio.** `cotizar()` calcula el tramo una vez por cotización con las referencias elegibles; lo usan la respuesta automática de la web, el pedido del personal, la confirmación de la bandeja y el agente de WhatsApp. Cada alternativa del agente se cotiza por separado.
 
 **Agente de WhatsApp.** `preparar_compra` conserva precios, total y vigencia si la cotización está vigente. `confirmar_compra` rechaza una cotización vencida con `{"ok": false, "error": …}`; el agente vuelve a mostrar el resumen con el total nuevo y pide otra confirmación. La lista de porcentajes oficiales se reemplaza en cada consulta. Las líneas se rotulan «Descuento N %», «Descuento ajustado» (el piso limitó el precio) o «Precio cotizado» (el cálculo de hoy no explica el precio guardado); el cliente nunca recibe «Precio mínimo».
+
+## Vendedores y conversaciones de WhatsApp (2026-12-03)
+
+Parte 1 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7 (APR-TABLAS-01). Sin cambios de esquema: la versión sigue en 8.
+
+| Método y ruta | Rol | Cambio |
+|---|---|---|
+| `GET /api/solicitudes/{id}/conversacion` | **gerencia** | Nuevo, solo lectura. → `{resumen, objeciones, mensajes: [{id, rol, texto, corregido, creado_en}]}`. `resumen` y `objeciones` pueden ser nulos; `rol` es `cliente` o `agente`; `corregido` es 1 si el sistema reemplazó el texto de la IA, y 0 si no. Trae los 200 mensajes más recientes, del más antiguo al más nuevo; sin mensajes, la lista va vacía. Nunca incluye `wa_id`. 404 si la solicitud no existe; 409 si está cerrada: «Esta solicitud ya está cerrada: su conversación no se muestra.» |
+| `PATCH /api/solicitudes/{id}/vendedor` | **gerencia** | `{vendedor_id}` → `{id, vendedor_id}`, como antes. Ahora solo cambia el vendedor de una compra confirmada y abierta, y solo por uno activo; los errores están abajo |
+| `GET /api/bandeja` | asesor, gerencia | Cada fila agrega `vendedor_id` (nulo si no hay) y `tiene_conversacion`: 1 si la solicitud está abierta y tiene mensajes de WhatsApp; si no, 0 |
+
+`GET /api/vendedores` y `PATCH /api/vendedores/{id}` no cambian. En las rutas de gerencia, sin sesión 401; asesor 403.
+
+Errores de `PATCH /api/solicitudes/{id}/vendedor`, en el orden en que se comprueban:
+
+| Código | Cuándo | Mensaje |
+|---|---|---|
+| 404 | La solicitud no existe | «Solicitud no encontrada.» |
+| 409 | Está cerrada (`ganada` o `perdida`) | «Esta solicitud ya está cerrada.» |
+| 409 | `estado_conversacion` no es `compra_confirmada` | «El cliente todavía no confirma la compra. El vendedor se asigna en ese momento.» |
+| 422 | El vendedor no existe | «Vendedor no encontrado.» |
+| 409 | El vendedor está inactivo | «Ese vendedor está inactivo. Elija otro.» |

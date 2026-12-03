@@ -19,7 +19,9 @@
 | Botón flotante de WhatsApp | en `/`, `/repuesto/` y `/solicitud/` | público (oculto con sesión del equipo) | `GET /api/contacto` | Sin número o si la API falla, no sale · con una cotización con precio en esa pestaña, abre el chat con su código; si no, «Hola, quiero cotizar un repuesto» | — |
 | Baja | `/baja?token=` | público | `POST /api/seguimiento/baja` | — · — · "Enlace inválido o vencido" · "Listo, no te escribiremos más" | — |
 | Login | `/login` | público | `POST /api/auth/login` | — · — · "Usuario o contraseña incorrectos" (mismo mensaje para ambos casos) · redirige a bandeja | Bloqueo tras intentos fallidos |
-| Bandeja | `/bandeja` | asesor, gerencia | `GET /api/bandeja`, `PATCH …/borrador`, `POST …/confirmar`, `/api/imagenes` (fotos de la solicitud; en *Cerradas*, «Ver fotos» solo para gerencia: ver y eliminar) | "Cargando" · "Sin solicitudes pendientes" · "Gemini no disponible: escribe la respuesta tú" · "Precio enviado" · "Compra confirmada por WhatsApp" (va primero en *Por cerrar*), con código de cotización y vendedor | El borrador no puede quedar vacío al confirmar |
+| Bandeja | `/bandeja` | asesor, gerencia | `GET /api/bandeja`, `PATCH …/borrador`, `POST …/confirmar`, `/api/imagenes` (fotos de la solicitud; en *Cerradas*, «Ver fotos» solo para gerencia: ver y eliminar) | "Cargando" · "Sin solicitudes pendientes" · "Gemini no disponible: escribe la respuesta tú" · "Precio enviado" · "Compra confirmada por WhatsApp" (va primero en *Por cerrar*), con código de cotización y vendedor | El borrador no puede quedar vacío al confirmar. Solo gerencia ve «Ver conversación» (en *Requieren acción* y *Por cerrar*, si hay mensajes) y «Cambiar vendedor» (si la compra está confirmada por WhatsApp y sin cerrar) |
+| Cambiar vendedor | diálogo en bandeja | gerencia | `GET /api/vendedores`, `PATCH /api/solicitudes/{id}/vendedor` | … · «No hay otro vendedor activo.» con enlace a *Vendedores* · el mensaje de la API queda en el diálogo · «#{id}: ahora la atiende {nombre}.» y se recarga la bandeja | Ofrece los vendedores activos, sin el actual. «Cambiar» se habilita al elegir uno. Avisa que la aplicación no le informa al nuevo vendedor |
+| Conversación | diálogo en bandeja | gerencia | `GET /api/solicitudes/{id}/conversacion` | … · «Aún no hay mensajes.» · error con reintento · resumen de la IA y objeciones, si existen, y los mensajes en orden, con «Cliente» o «Agente» y la hora | Solo lectura, sin el número de WhatsApp. «Corregido por el sistema» marca los mensajes del agente que la API reemplazó. Con 200 mensajes: «Se muestran los 200 mensajes más recientes.» La lista se recorre con teclado |
 | Cierre | modal en bandeja | asesor, gerencia | `POST …/cierre` | — · — · "No hay existencias suficientes" (409) · "Cerrada" | Motivo obligatorio si es perdida (lista cerrada) |
 | Registrar pedido | `/cotizar` | asesor, gerencia | `GET /api/clientes`, `POST /api/solicitudes/equipo` | … · «No está registrado» · … · precio en pantalla, o «Quedó en la bandeja» | Cliente, repuesto, canal y autorización Ley 1581 obligatorios |
 | Existencias | `/existencias` | asesor, gerencia | `GET /api/existencias` | … · — · … · tabla con reorden resaltado | — |
@@ -27,6 +29,7 @@
 | RFM | `/gerencia/rfm` | gerencia | `GET /api/rfm` | … | — |
 | Clientes | `/gerencia/clientes` | gerencia | `GET, POST, PUT /api/clientes` | … · «Ningún cliente coincide» · … · «Cliente creado» o «Cliente actualizado» | Al crear, autorización Ley 1581 obligatoria; cambiar el tipo pide confirmación |
 | Campañas | `/gerencia/campanas` | gerencia | `/api/campanas` | … · — · … · código y enlace para copiar | Fecha final ≥ inicial; inversión ≥ 0 |
+| Vendedores | `/gerencia/vendedores/` | gerencia | `GET /api/vendedores`, `PATCH /api/vendedores/{id}` | … · «No hay vendedores cargados» · error con reintento; sin permiso para el asesor · «{nombre} ya no recibe compras.» o «{nombre} vuelve a recibir compras.» | Desactivar pide confirmación y dice que las compras nuevas irán a los demás activos; si es el único activo, avisa que el agente no podrá confirmar compras por WhatsApp. Activar no pide confirmación. No se crean ni se borran vendedores |
 | Preguntas de la IA | `/gerencia/conocimiento` | gerencia | `/api/conocimiento` | … · «Aún no hay preguntas» · … · «Pregunta actualizada» | Sin precios ni descuentos |
 | Usuarios | `/gerencia/usuarios` | gerencia | `/api/usuarios` | … | Contraseña con la política de [DD-07] |
 | Auditoría | `/gerencia/auditoria` | gerencia | `GET /api/auditoria` | … | — |
@@ -36,6 +39,16 @@
 | Cambiar mi contraseña | `/cuenta` | asesor, gerencia | `POST /api/auth/contrasena` | … · … · … · "Contraseña actualizada" | Contraseña con la política de [DD-07] |
 
 Un asesor que abre una ruta de `/gerencia/*` recibe 403 de la API; la interfaz muestra "No tienes permiso".
+
+## Menú *Gerencia*
+
+Solo lo ve gerencia. Los enlaces van en grupos con título y un separador entre grupos:
+
+| Grupo | Enlaces, en orden |
+|---|---|
+| Resultados | Resultados, Indicadores, Marketing |
+| Ventas | Precios y reglas, Clientes, Cartera RFM, Campañas, Vendedores |
+| Sistema | Preguntas de la IA, Usuarios, Auditoría |
 
 ## Página Marketing (`/marketing/`, DESIGN-MKT-01 §5)
 
