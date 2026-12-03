@@ -36,3 +36,19 @@ export function busquedaConVehiculo(search: string, v: Vehiculo): string {
   const s = q.toString()
   return s ? "?" + s : ""
 }
+
+export const mismoVehiculo = (a: Vehiculo, b: Vehiculo) => a.marca === b.marca && a.linea === b.linea && a.anio === b.anio
+
+/** Lista de vehículos de la API: "cargando" mientras llega, "fallo" si no se pudo cargar. */
+export type ListaVehiculos = Vehiculos | "cargando" | "fallo"
+
+/** Qué vehículo consultar según lo que dice la dirección. `vehiculo` null = esperar a la lista;
+ *  `limpiar` = la dirección trae valores inválidos que conviene quitar (solo con la lista cargada: sin ella se deja intacta). */
+export function resolverVehiculo(lista: ListaVehiculos, pedido: Vehiculo): { vehiculo: Vehiculo | null; limpiar: boolean } {
+  const vacio = { marca: "", linea: "", anio: "" }
+  if (!pedido.marca && !pedido.linea && !pedido.anio) return { vehiculo: vacio, limpiar: false }
+  if (lista === "cargando") return { vehiculo: null, limpiar: false }
+  if (lista === "fallo") return { vehiculo: vacio, limpiar: false }
+  const vehiculo = vehiculoValido(lista, pedido)
+  return { vehiculo, limpiar: !mismoVehiculo(vehiculo, pedido) }
+}

@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Suspense, useEffect, useMemo, useState } from "react"
 import type { DriveStep } from "driver.js"
 
 import { useAvisos } from "@/components/avisos"
@@ -11,7 +11,7 @@ import { Portada } from "@/components/fotos"
 import { useGuia } from "@/components/guia"
 import { api, ApiError, pesos, type Producto } from "@/lib/api"
 import { agregar, recordarCampana } from "@/lib/cotizacion"
-import { busquedaConVehiculo, listaAnios, vehiculoValido, type Vehiculo, type Vehiculos } from "@/lib/vehiculo"
+import { busquedaConVehiculo, listaAnios, mismoVehiculo, resolverVehiculo, type ListaVehiculos, type Vehiculo, type Vehiculos } from "@/lib/vehiculo"
 import { cn } from "@/lib/utils"
 
 type Orden = "recomendados" | "menor" | "mayor" | "nombre"
@@ -55,12 +55,22 @@ function CatalogoContenido() {
   const mostrar = avisos.info
   const params = useSearchParams()
   const campana = params.get("c")
-  // La búsqueda de la dirección se lee una sola vez, al abrir: después la dirección la escribe esta página.
-  const direccionInicial = useRef(params)
   useEffect(() => { if (campana) recordarCampana(campana) }, [campana])
   const iniciarGuia = useGuia(PASOS, "carsystem_guia_catalogo")
 
-  const [vehiculos, setVehiculos] = useState<Vehiculos>([])
+  // La dirección (?marca=&linea=&anio=) es la fuente del vehículo pedido: la búsqueda solo la escribe,
+  // y un efecto consulta lo que ella dice. Así «Volver», los enlaces del encabezado y la recarga repiten la búsqueda.
+  const pm = params.get("marca") ?? ""
+  const pl = params.get("linea") ?? ""
+  const pa = params.get("anio") ?? ""
+  const [vehiculos, setVehiculos] = useState<ListaVehiculos>("cargando")
+  const [intentoLista, setIntentoLista] = useState(0)
+  const [reconsulta, setReconsulta] = useState(0)
+  const { vehiculo: pedido, limpiar: limpiarDireccion } = resolverVehiculo(vehiculos, { marca: pm, linea: pl, anio: pa })
+  const vm = pedido?.marca
+  const vl = pedido?.linea
+  const va = pedido?.anio
+
   const [marca, setMarca] = useState("")
   const [linea, setLinea] = useState("")
   const [anio, setAnio] = useState("")
@@ -74,51 +84,65 @@ function CatalogoContenido() {
   const [orden, setOrden] = useState<Orden>("recomendados")
   const [error, setError] = useState("")
 
-  // Consulta sin cambios de estado síncronos: se puede llamar desde el efecto inicial.
-  // Solo cuenta la respuesta de la última búsqueda: una más lenta que llega tarde no pisa a la nueva.
-  const ultimaBusqueda = useRef(0)
-  const consultar = useCallback(async (v: Vehiculo) => {
-    const id = ++ultimaBusqueda.current
-    try {
-      const p = new URLSearchParams(Object.entries(v).filter(([, x]) => x))
-      const lista = await api<Producto[]>("GET", "/api/catalogo?" + p)
-      if (id !== ultimaBusqueda.current) return
-      setError("")
-      setProductos(lista)
-      setVehiculoAplicado(v)
-      // El vehículo queda en la dirección (sin agregar entradas al historial) para que «Volver» y recargar repitan la búsqueda.
-      const busqueda = busquedaConVehiculo(window.location.search, v)
-      if (busqueda !== window.location.search) window.history.replaceState(null, "", window.location.pathname + busqueda + window.location.hash)
-    } catch (e) {
-      if (id !== ultimaBusqueda.current) return
-      setError(e instanceof ApiError ? e.message : "No hay conexión con el servidor. Revise su conexión e intente de nuevo.")
-      setProductos([])
-    }
-  }, [])
-
-  const buscar = useCallback((v: Vehiculo) => {
+  // Si el vehículo pedido cambia (otra búsqueda, un enlace del encabezado, Atrás), los selectores y los resultados lo siguen.
+  const [visto, setVisto] = useState("")
+  const claveVista = pedido ? [vm, vl, va].join("|") : ""
+  if (pedido && claveVista !== visto) {
+    setVisto(claveVista)
+    setMarca(pedido.marca)
+    setLinea(pedido.linea)
+    setAnio(pedido.anio)
     setProductos(null)
-    return consultar(v)
-  }, [consultar])
+    setError("")
+  }
 
   useEffect(() => {
-    const d = direccionInicial.current
-    const pedido = { marca: d.get("marca") ?? "", linea: d.get("linea") ?? "", anio: d.get("anio") ?? "" }
-    const lista = api<Vehiculos>("GET", "/api/catalogo/vehiculos").catch(() => [] as Vehiculos)
-    lista.then(setVehiculos)
-    if (!pedido.marca && !pedido.linea && !pedido.anio) { consultar(pedido); return }
-    // Con vehículo en la dirección se espera la lista para validarlo y se pide ya filtrado, sin pasar por el catálogo completo.
-    lista.then((vs) => {
-      if (ultimaBusqueda.current) return // el cliente ya buscó mientras tanto
-      const v = vehiculoValido(vs, pedido)
-      setMarca(v.marca)
-      setLinea(v.linea)
-      setAnio(v.anio)
-      consultar(v)
-    })
-  }, [consultar])
+    let vigente = true
+    api<Vehiculos>("GET", "/api/catalogo/vehiculos")
+      .then((l) => { if (vigente) setVehiculos(l) })
+      .catch(() => { if (vigente) setVehiculos("fallo") })
+    return () => { vigente = false }
+  }, [intentoLista])
 
-  const lineas = vehiculos.find((v) => v.marca === marca)?.lineas ?? []
+  // Los valores inválidos de la dirección se quitan, sin añadir una entrada al historial.
+  useEffect(() => {
+    if (!limpiarDireccion) return
+    const busqueda = busquedaConVehiculo(window.location.search, { marca: vm ?? "", linea: vl ?? "", anio: va ?? "" })
+    if (busqueda !== window.location.search) window.history.replaceState(null, "", window.location.pathname + busqueda + window.location.hash)
+  }, [limpiarDireccion, vm, vl, va])
+
+  // Una consulta por vehículo pedido. Al cambiar el vehículo o salir de la página, la respuesta anterior se descarta.
+  useEffect(() => {
+    if (vm === undefined || vl === undefined || va === undefined) return
+    const v = { marca: vm, linea: vl, anio: va }
+    let vigente = true
+    const p = new URLSearchParams(Object.entries(v).filter(([, x]) => x))
+    api<Producto[]>("GET", "/api/catalogo?" + p)
+      .then((lista) => { if (!vigente) return; setError(""); setProductos(lista); setVehiculoAplicado(v) })
+      .catch((e) => {
+        if (!vigente) return
+        setError(e instanceof ApiError ? e.message : "No hay conexión con el servidor. Revise su conexión e intente de nuevo.")
+        setProductos([])
+        setVehiculoAplicado(v)
+      })
+    return () => { vigente = false }
+  }, [vm, vl, va, reconsulta])
+
+  // Buscar solo escribe el vehículo en la dirección (sin entrada nueva en el historial). Si no cambia el vehículo pedido, vuelve a consultar.
+  function buscar(d: Vehiculo) {
+    const busqueda = busquedaConVehiculo(window.location.search, d)
+    if (busqueda !== window.location.search) window.history.replaceState(null, "", window.location.pathname + busqueda + window.location.hash)
+    if (pedido && mismoVehiculo(pedido, d)) reintentar()
+  }
+
+  function reintentar() {
+    setProductos(null)
+    if (vehiculos === "fallo") { setVehiculos("cargando"); setIntentoLista((k) => k + 1) }
+    setReconsulta((k) => k + 1)
+  }
+
+  const listaVehiculos = vehiculos === "cargando" || vehiculos === "fallo" ? [] : vehiculos
+  const lineas = listaVehiculos.find((v) => v.marca === marca)?.lineas ?? []
   const rango = lineas.find((l) => l.linea === linea)
   const anios = listaAnios(rango)
 
@@ -188,13 +212,13 @@ function CatalogoContenido() {
           <h1 className="mb-2 text-2xl leading-tight font-bold tracking-tight sm:text-[30px]">Encuentre el repuesto<br />correcto para su vehículo.</h1>
           <p className="mb-5 text-sm text-[#c4d3df]">Busque por vehículo o referencia. Le ayudamos a confirmar la compatibilidad.</p>
 
-          <form id="buscador-vehiculo" onSubmit={(e) => { e.preventDefault(); buscar({ marca, linea, anio }).then(() => mostrar("Resultados actualizados")) }}
+          <form id="buscador-vehiculo" onSubmit={(e) => { e.preventDefault(); buscar({ marca, linea, anio }); mostrar("Resultados actualizados") }}
             className="grid max-w-[1000px] grid-cols-1 gap-1 rounded-2xl bg-white p-2 text-ink min-[430px]:grid-cols-2 min-[430px]:gap-2 lg:grid-cols-[1fr_1fr_1fr_1.35fr_auto] lg:p-3">
             <div className="flex flex-col gap-0.5 border-b border-[#edf0f3] px-3 py-1.5 lg:border-r lg:border-b-0">
               <label htmlFor="marca" className={etiqueta}>Marca</label>
               <select id="marca" className={control} value={marca} onChange={(e) => { setMarca(e.target.value); setLinea(""); setAnio("") }}>
                 <option value="">Seleccionar marca</option>
-                {vehiculos.map((v) => <option key={v.marca}>{v.marca}</option>)}
+                {listaVehiculos.map((v) => <option key={v.marca}>{v.marca}</option>)}
               </select>
             </div>
             <div className="flex flex-col gap-0.5 border-b border-[#edf0f3] px-3 py-1.5 lg:border-r lg:border-b-0">
@@ -283,7 +307,7 @@ function CatalogoContenido() {
           {error && (
             <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-white p-4 text-sm text-destructive">
               {error}
-              <button type="button" onClick={() => buscar(vehiculoAplicado)} className="rounded-lg border border-line px-3 py-2 font-semibold text-navy">Reintentar</button>
+              <button type="button" onClick={reintentar} className="rounded-lg border border-line px-3 py-2 font-semibold text-navy">Reintentar</button>
             </div>
           )}
           <div className="grid grid-cols-1 gap-3.5 min-[421px]:grid-cols-2 lg:grid-cols-3">

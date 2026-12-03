@@ -52,3 +52,23 @@ test("la búsqueda deja el vehículo en la dirección y conserva lo demás", () 
   assert.equal(busquedaConVehiculo("?marca=Mazda&anio=1800", vacio), "")
   assert.equal(busquedaConVehiculo("", vacio), "")
 })
+
+const { resolverVehiculo, mismoVehiculo } = await import("../lib/vehiculo.ts")
+test("sin vehículo en la dirección se consulta de inmediato, sin esperar la lista", () => {
+  for (const lista of ["cargando", "fallo", vehiculos]) assert.deepEqual(resolverVehiculo(lista, vacio), { vehiculo: vacio, limpiar: false })
+})
+test("con vehículo en la dirección se espera la lista", () => {
+  assert.deepEqual(resolverVehiculo("cargando", v("Mazda", "3", "2016")), { vehiculo: null, limpiar: false })
+})
+test("si la lista no cargó se pide el catálogo completo y la dirección se deja como está", () => {
+  assert.deepEqual(resolverVehiculo("fallo", v("Mazda", "3", "2016")), { vehiculo: vacio, limpiar: false })
+})
+test("con la lista, lo válido se usa y lo inválido se limpia de la dirección", () => {
+  assert.deepEqual(resolverVehiculo(vehiculos, v("Mazda", "3", "2016")), { vehiculo: v("Mazda", "3", "2016"), limpiar: false })
+  assert.deepEqual(resolverVehiculo(vehiculos, v("Mazda", "3", "1800")), { vehiculo: v("Mazda", "3"), limpiar: true })
+  assert.deepEqual(resolverVehiculo(vehiculos, v("Tesla")), { vehiculo: vacio, limpiar: true })
+})
+test("mismoVehiculo compara los tres campos", () => {
+  assert.equal(mismoVehiculo(v("Mazda", "3"), v("Mazda", "3")), true)
+  assert.equal(mismoVehiculo(v("Mazda", "3"), v("Mazda", "3", "2016")), false)
+})
