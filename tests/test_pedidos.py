@@ -221,13 +221,19 @@ def test_el_pedido_se_cierra_con_sus_propias_unidades(cliente, cfg):
 
 
 def test_existencias_muestra_reservado(cliente, cfg):
+    # FR-102 tiene saldo 9 y mínimo 6: con 4 apartadas queda en 5 disponibles, pero el reorden sigue sobre el saldo.
     h = entrar(cliente, "asesor1")
-    antes = next(r for r in cliente.get("/api/existencias", headers=h).json() if r["sku"] == "FR-101")
-    assert antes["reservado"] == 0
-    insertar_pedido(conectar(cfg), cotizar(cliente, 5)["id"])
-    despues = next(r for r in cliente.get("/api/existencias", headers=h).json() if r["sku"] == "FR-101")
-    assert (despues["existencias"], despues["reservado"]) == (12, 5)
-    assert despues["reorden"] == antes["reorden"]
+    fila = lambda: next(r for r in cliente.get("/api/existencias", headers=h).json() if r["sku"] == "FR-102")
+    antes = fila()
+    assert (antes["existencias"], antes["reservado"], antes["reorden"]) == (9, 0, False)
+    conn = conectar(cfg)
+    conn.execute("UPDATE compatibilidades SET requiere_asesor = false WHERE sku = 'FR-102'")  # dato de prueba, como en el agente
+    r = cliente.post("/api/solicitudes", json=solicitud(items=[{"sku": "FR-102", "cantidad": 4}],
+                                                        vehiculo={"marca": "Renault", "linea": "Logan", "anio": 2015}))
+    assert r.json()["estado"] == "precio_enviado", r.text
+    insertar_pedido(conn, r.json()["id"])
+    despues = fila()
+    assert (despues["existencias"], despues["reservado"], despues["reorden"]) == (9, 4, False)
 
 
 @pytest.mark.parametrize("reservado, confirmado", [("1 day", False), ("-1 minute", False), ("-1 minute", True)])
@@ -250,3 +256,33 @@ def test_disponible_para_no_baja_de_cero_y_reservado_no_se_recorta(cliente, cfg)
     conn.execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, nota) VALUES ('FR-101', 'garantia', -10, 'prueba')")
     assert reservado_por_otros(conn, "FR-101", 0) == 5
     assert disponible_para(conn, "FR-101", 0) == 0
+
+
+def agregar_item(conn, sid, sku, cantidad):
+    conn.execute("INSERT INTO solicitud_items (solicitud_id, sku, cantidad, precio_unitario) VALUES (?, ?, ?, 50000)",
+                 (sid, sku, cantidad))
+
+
+def test_reservado_por_otros_solo_cuenta_el_sku_pedido(cliente, cfg):
+    from app.reglas.pedidos import reservado_por_otros
+    conn = conectar(cfg)
+    sid = cotizar(cliente, 2)["id"]
+    agregar_item(conn, sid, "FI-601", 3)
+    insertar_pedido(conn, sid)
+    assert reservado_por_otros(conn, "FR-101", 0) == 2
+    assert reservado_por_otros(conn, "FI-601", 0) == 3
+    assert reservado_por_otros(conn, "FR-102", 0) == 0
+
+
+@pytest.mark.parametrize("resultado, motivo", [("ganada", None), ("perdida", "Precio")])
+def test_una_solicitud_cerrada_ya_no_aparta(cliente, cfg, resultado, motivo):
+    from app.reglas.pedidos import reservado_por_otros
+    conn = conectar(cfg)
+    sid = cotizar(cliente, 2)["id"]
+    insertar_pedido(conn, sid)
+    assert reservado_por_otros(conn, "FR-101", 0) == 2
+    h = entrar(cliente, "asesor1")
+    r = cliente.post(f"/api/solicitudes/{sid}/cierre", json={"resultado": resultado, "motivo": motivo}, headers=h)
+    assert r.status_code == 201, r.text
+    assert reservado_por_otros(conn, "FR-101", 0) == 0
+    assert disponible(conn)[1] == 0

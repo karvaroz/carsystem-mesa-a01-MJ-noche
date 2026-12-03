@@ -22,8 +22,8 @@
 
 | Método y ruta | Rol | Tablas | Entrada → Salida | Requisitos |
 |---|---|---|---|---|
-| `GET /api/catalogo?marca&linea&anio&q` | público | productos, compatibilidades, saldo_actual | Filtros → lista `{sku, producto, categoria, precio_cop, disponible: bool, requiere_asesor}` (sin cantidades exactas) | R1-05, R5-03 |
-| `GET /api/catalogo/{sku}` | público | productos, compatibilidades, saldo_actual | → ficha con compatibilidades, `especificacion` (puede ser null), `referencia_fabricante` y `garantia_meses`. En cada compatibilidad, `marca` y `linea` llegan como `''` cuando no aplican y `requiere_asesor` como 0/1. Sin proveedor, costo ni cantidades. 404 si el SKU no existe | R1-05 |
+| `GET /api/catalogo?marca&linea&anio&q` | público | productos, compatibilidades, disponible_actual | Filtros → lista `{sku, producto, categoria, precio_cop, disponible: bool, requiere_asesor}` (sin cantidades exactas) | R1-05, R5-03 |
+| `GET /api/catalogo/{sku}` | público | productos, compatibilidades, disponible_actual | → ficha con compatibilidades, `especificacion` (puede ser null), `referencia_fabricante` y `garantia_meses`. En cada compatibilidad, `marca` y `linea` llegan como `''` cuando no aplican y `requiere_asesor` como 0/1. Sin proveedor, costo ni cantidades. 404 si el SKU no existe | R1-05 |
 | `POST /api/solicitudes` | público | clientes, solicitudes, solicitud_items, campanas | `{nombre, correo, tipo_cliente, canal, items:[{sku,cantidad}], vehiculo{marca,linea,anio}, mensaje, acepta_ley_1581: true, autoriza_seguimiento, campana?}` (`campana`: `CMP-01` o `WA-CMP01`; un código desconocido se ignora) → 201 `{id, estado, precio?, vigencia_hasta?}` | R1-06, R1-07, NEG-01, SEC-05 |
 | `POST /api/solicitudes/equipo` | asesor, gerencia | clientes, solicitudes, solicitud_items | Como `POST /api/solicitudes`, con `cliente_id` de un cliente conocido **o** `nombre` y `tipo_cliente`; `canal` obligatorio y `correo` opcional. El precio usa el tipo registrado del cliente. Sin correo no hay envío ni seguimiento | R1-06, KPI-04 |
 | `POST /api/seguimiento/baja` | público (token firmado del correo) | solicitudes | `{token}` → 200 | SEC-11 |
@@ -32,7 +32,7 @@
 | `GET /api/bandeja?estado` | asesor, gerencia | solicitudes, solicitud_items, clientes | → lista con urgencia, borrador y antigüedad | R1-08 |
 | `PATCH /api/solicitudes/{id}/borrador` | asesor, gerencia | solicitudes, auditoria | `{borrador}` → 200 | R1-08 |
 | `POST /api/solicitudes/{id}/confirmar` | asesor, gerencia | solicitudes, reglas_precio, auditoria | → 200 `{precio, vigencia_hasta}`; precio calculado por la API; llama a Make | R1-08, BR-01 |
-| `POST /api/solicitudes/{id}/cierre` | asesor, gerencia | cierres, movimientos_stock, solicitud_items, auditoria | `{resultado, motivo?, items_adicionales?}` → 201; 409 si no alcanzan las existencias | R1-09, NEG-14, KPI-06 |
+| `POST /api/solicitudes/{id}/cierre` | asesor, gerencia | cierres, movimientos_stock, solicitud_items, auditoria | `{resultado, motivo?, items_adicionales?}` → 201; 409 si no alcanzan las existencias, sin contar las unidades que otros pedidos web tienen apartadas (el mensaje dice cuántas) | R1-09, NEG-14, KPI-06 |
 | `GET /api/existencias` | asesor, gerencia | existencias, disponible_actual | → saldo, `reservado` (unidades apartadas por pedidos web activos), mínimo y bandera de reorden (sobre el saldo) | NEG-14 |
 | `PUT /api/productos/{sku}/precio` | **gerencia** | productos, auditoria | `{precio_cop}` → 200 | SEC-02 |
 | `GET/POST/PUT /api/reglas-precio` | **gerencia** | reglas_precio, auditoria | CRUD de reglas | NEG-11, NEG-12, SEC-02 |

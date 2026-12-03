@@ -143,10 +143,11 @@ def _promociones(conn, cfg, s, items) -> list[dict]:
 def ver_cotizacion(conn, cfg, codigo: str) -> dict:
     s = _solicitud(conn, codigo)
     items = filas(conn.execute(
-        "SELECT i.sku, p.nombre AS producto, p.categoria, i.cantidad, COALESCE(sa.disponible, 0)::BIGINT AS existencias,"
-        " p.precio_cop AS precio_lista, i.precio_unitario, i.regla, (i.cantidad * i.precio_unitario)::BIGINT AS subtotal,"
-        " i.origen FROM solicitud_items i JOIN productos p ON p.sku = i.sku LEFT JOIN disponible_actual sa ON sa.sku = i.sku"
+        "SELECT i.sku, p.nombre AS producto, p.categoria, i.cantidad, p.precio_cop AS precio_lista,"
+        " i.precio_unitario, i.regla, (i.cantidad * i.precio_unitario)::BIGINT AS subtotal, i.origen FROM solicitud_items i JOIN productos p ON p.sku = i.sku"
         " WHERE i.solicitud_id = ? ORDER BY i.item_id", (s["id"],)).fetchall())
+    for i in items:  # lo que este cliente puede comprar: las unidades que aparta su propio pedido cuentan como suyas
+        i["existencias"] = disponible_para(conn, i["sku"], s["id"])
     promos = _promociones(conn, cfg, s, items)
     pct = [descuento_para(conn, s["segmento"], i["sku"]) for i in items] + [p["pct"] for p in promos]
     dinero = ([s["valor_cotizado"]] + [i["precio_unitario"] for i in items] + [i["subtotal"] for i in items]

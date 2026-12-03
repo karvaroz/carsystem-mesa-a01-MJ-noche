@@ -554,3 +554,32 @@ def test_agente_no_ofrece_lo_apartado(api, cfg_agente):
               '[{"tipo":"agregar","sku":"FI-601","cantidad":1}]')
     assert "ya lo agregué" not in t["texto_final"] and "FI-601" in t["texto_final"]
     assert api.get(f"/api/agente/cotizacion/{con_disco['codigo']}", headers=H).json()["total"] == antes
+
+
+def _apartar(cfg_agente, sid):
+    conn = conectar(cfg_agente)
+    conn.execute("INSERT INTO pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta)"
+                 " VALUES (?, 'recoger', '3001112233', 100000, now(), now() + interval '1 day')", (sid,))
+
+
+def test_el_cliente_ve_como_disponibles_sus_propias_unidades_apartadas(api, cfg_agente):
+    propia = cotizacion(api, items=[{"sku": "FI-601", "cantidad": 15}])
+    ajena = cotizacion(api, correo="ajena@example.com")
+    _apartar(cfg_agente, propia["id"])
+    mensaje(api, propia["codigo"])
+    mensaje(api, ajena["codigo"], wa=WA_2)
+    ver = lambda cot: api.get(f"/api/agente/cotizacion/{cot['codigo']}", headers=H).json()["items"][0]["existencias"]
+    assert ver(propia) == 15 and ver(ajena) == 0
+    assert isinstance(ver(propia), int)
+    for cot, wa, esperado in ((propia, WA_1, 15), (ajena, WA_2, 0)):
+        ctx = json.loads(mensaje(api, cot["codigo"], wa=wa)["contexto_json"])
+        assert [i["existencias"] for i in ctx["items"]] == [esperado]
+
+
+def test_modificar_carrito_no_cuenta_el_apartado_de_la_propia_cotizacion(api, cfg_agente):
+    propia = cotizacion(api, items=[{"sku": "FI-601", "cantidad": 15}])
+    _apartar(cfg_agente, propia["id"])
+    mensaje(api, propia["codigo"])
+    r = api.post(f"/api/agente/carrito/{propia['codigo']}", headers=H,
+                 json={"acciones": [{"tipo": "cambiar_cantidad", "sku": "FI-601", "cantidad": 14}]}).json()
+    assert r["ok"] and not r["rechazos"], r
