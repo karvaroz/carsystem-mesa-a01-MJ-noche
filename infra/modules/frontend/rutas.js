@@ -8,7 +8,7 @@
 // Al agregar una página hay que aplicar Terraform ANTES de publicar el frontend.
 var PAGINAS = [
   "/", "/baja", "/bandeja", "/cotizar", "/cuenta", "/existencias", "/gerencia", "/gerencia/auditoria",
-  "/gerencia/campanas", "/gerencia/clientes", "/gerencia/conocimiento", "/gerencia/precios",
+  "/gerencia/campanas", "/gerencia/clientes", "/gerencia/conocimiento", "/gerencia/listas", "/gerencia/precios",
   "/gerencia/productos", "/gerencia/rfm", "/gerencia/usuarios", "/gerencia/vendedores", "/indicadores", "/login", "/marketing",
   "/olvide", "/pedido", "/pqr", "/repuesto", "/restablecer", "/solicitud"
 ];

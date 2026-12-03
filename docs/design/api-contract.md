@@ -161,7 +161,7 @@ Rutas que cambian:
 
 ## Descuento por volumen y página Marketing (2026-12-02)
 
-Esquema v8 ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [DESIGN-MKT-01](DESIGN-MKT-01.md) §6 y §7). La aplicación exigía la versión 8 (hoy exige la 11, que incluye la v9 y la v10 de abajo y la del pedido web).
+Esquema v8 ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [DESIGN-MKT-01](DESIGN-MKT-01.md) §6 y §7). La aplicación exigía la versión 8 (hoy exige la 12, que incluye la v9, la v10 y la v11 de abajo y la del pedido web).
 
 | Método y ruta | Rol | Cambio |
 |---|---|---|
@@ -191,7 +191,7 @@ Respuesta de `GET /api/marketing`:
 
 ## Productos (2026-12-03)
 
-Esquema v9 ([ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md), [DESIGN-PROD-01](DESIGN-PROD-01.md) §6, con los cambios de su §14). La aplicación exigía la versión 9 (hoy exige la 11). Las rutas de `/api/productos` y `/api/proveedores` son solo para **gerencia**: sin sesión 401, asesor 403. `/api/imagenes` conserva sus permisos: su `GET` y las fotos de solicitudes también las puede usar un asesor. Los modelos Pydantic de `app/api/productos.py` son la fuente del contrato.
+Esquema v9 ([ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md), [DESIGN-PROD-01](DESIGN-PROD-01.md) §6, con los cambios de su §14). La aplicación exigía la versión 9 (hoy exige la 12). Las rutas de `/api/productos` y `/api/proveedores` son solo para **gerencia**: sin sesión 401, asesor 403. `/api/imagenes` conserva sus permisos: su `GET` y las fotos de solicitudes también las puede usar un asesor. Los modelos Pydantic de `app/api/productos.py` son la fuente del contrato.
 
 | Método y ruta | Cambio |
 |---|---|
@@ -240,7 +240,7 @@ Errores de `PATCH /api/solicitudes/{id}/vendedor`, en el orden en que se comprue
 
 ## PQR (2026-12-03)
 
-Parte 2 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7 (APR-TABLAS-01). Esquema v10: la aplicación exigía la versión 10 (hoy, la 11 del pedido web, que la incluye).
+Parte 2 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7 (APR-TABLAS-01). Esquema v10. La aplicación exigía la versión 10 (hoy exige la 12).
 
 | Método y ruta | Rol | Tablas | Entrada → Salida |
 |---|---|---|---|
@@ -303,3 +303,36 @@ Orden: primero las abiertas, por `fecha`, de la más antigua a la más reciente;
 | 409 | Reabrir una abierta | «Esta PQR ya está abierta.» |
 
 **Auditoría.** Un evento por acción (`crear_pqr`, `editar_pqr`, `cerrar_pqr`, `reabrir_pqr`), con el código visible. Según la acción, guarda tipo, estado, referencia, responsable (su código) y la histórica que continúa; si cambió la descripción, solo `"corregida"`. Nunca guarda el texto de la descripción o de la respuesta, ni nombres. Guardar sin cambios no deja evento. Si se crea un cliente, queda además `crear_cliente`.
+
+## Proveedores y festivos (2026-12-03)
+
+Parte 3 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, primera mitad, con los cambios de su §15 (APR-TABLAS-01). Esquema v11: la aplicación exigía la versión 11 (hoy, la 12 del pedido web, que la incluye). Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403. Los modelos Pydantic de `app/api/listas.py` son la fuente del contrato.
+
+| Método y ruta | Tablas | Entrada → Salida |
+|---|---|---|
+| `GET /api/festivos` | festivos | → `{hoy, sin_cargar, festivos: [{fecha, nombre, editable}]}`, por fecha. `hoy` es el día en Bogotá. `sin_cargar` es el año siguiente si no tiene ningún festivo; si no, nulo. `editable` es 1 en las fechas desde mañana y 0 en las demás |
+| `POST /api/festivos` | festivos, auditoria | `{fecha, nombre}` → 201 `{fecha}` |
+| `PUT /api/festivos/{fecha}` | festivos, auditoria | `{fecha, nombre}` → `{fecha}`. La fecha de la ruta es la actual; la del cuerpo, la que queda |
+| `DELETE /api/festivos/{fecha}` | festivos, auditoria | → 204 |
+| `GET /api/proveedores/referencias` | proveedores, productos | → `[{id, nombre, referencias: [sku]}]`, por nombre |
+| `POST /api/proveedores` | proveedores, auditoria | `{nombre}` → 201 `{id, nombre}` |
+| `PUT /api/proveedores/{id}` | proveedores, auditoria | `{nombre}` → `{id, nombre}`. Los productos que lo usan muestran el nombre nuevo |
+
+`GET /api/proveedores` no cambia: devuelve solo los nombres, para el formulario de *Productos*. Un proveedor no se borra.
+
+**Validación.** `fecha` es `AAAA-MM-DD`, desde mañana (en Bogotá) hasta el 31 de diciembre de dos años después del actual. `nombre`: de 3 a 80 caracteres en un festivo y de 2 a 80 en un proveedor, sin saltos de línea ni caracteres de control o invisibles.
+
+**Errores**
+
+| Código | Cuándo | Mensaje |
+|---|---|---|
+| 422 | La fecha nueva es hoy o ya pasó | «Solo se registran festivos desde mañana.» |
+| 422 | La fecha está demasiado lejos | «Revise el año de la fecha.» |
+| 409 | Ya hay un festivo en esa fecha | «Ya hay un festivo el {d} de {mes}: {nombre}.» |
+| 409 | Editar o eliminar uno de hoy o pasado | «Este festivo ya pasó o es hoy: no se cambia, porque ya afectó plazos e indicadores.» |
+| 404 | El festivo o el proveedor no existe | «Festivo no encontrado.» o «Proveedor no encontrado.» |
+| 409 | Otro proveedor ya tiene ese nombre, sin distinguir mayúsculas. También si dos personas lo agregan a la vez | «Ya existe el proveedor {nombre guardado}.» Cambiar solo las mayúsculas de su propio nombre sí se permite |
+
+**Efecto de los festivos.** Un festivo cuenta como domingo: cerrado todo el día. Lo usan `plazo`, `llamar_antes_de` y `en_horario` del agente de WhatsApp, el correo al vendedor, `plazo` y `reservado_hasta` del pedido web y `horas_habiles` de KPI-01 en `GET /api/kpi`. Los campos de esas respuestas no cambian. `reservado_hasta` se guarda al crear el pedido: agregar o quitar un festivo después no cambia las reservas que ya existen.
+
+**Auditoría.** Un evento por acción (`crear_festivo`, `editar_festivo`, `eliminar_festivo`, `crear_proveedor`, `editar_proveedor`), con el valor anterior y el nuevo. Guardar sin cambios no escribe nada.

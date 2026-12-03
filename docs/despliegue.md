@@ -222,8 +222,71 @@ El orden importa: con la imagen nueva y la base en una versión anterior a la 7,
 4. **Desplegar** la aplicación (Actions → *Desplegar*) y esperar a que quede en verde. Si falla, vea «Si *Desplegar* falla». La interfaz se publica antes que la API: hasta que termine el reemplazo, el catálogo se ve sin fotos. Si los servidores aún no tienen los cambios de gerencia (PR 17), tampoco funcionan durante ese rato *Cerradas*, la revisión del precio antes de enviar ni *Resultados*.
 5. **Probar:** suba una foto en *Precios y reglas* → *Fotos*, véala en el catálogo sin sesión y elimínela.
 
+## Publicar todo lo pendiente
+*Desplegar* publica siempre **todo** lo que hay en `main`, y la API no arranca con una base menor que la versión que exige ese `main`. Qué guía seguir depende de una sola cosa: si el pedido web ya está fusionado. Actualice su copia (`git switch main && git pull`) y mire `ls db/migraciones`:
+
+| Su `main` | Pedido web | Siga |
+|---|---|---|
+| Tiene `v12.sql` | Ya está dentro: **toda publicación lo incluye** | «Publicar el pedido web». Sirve desde cualquier versión de la base y termina en la 12 |
+| Llega hasta `v11.sql` | No está | «Publicar hasta la v11, sin el pedido web». Termina en la 11 |
+
+**Si quiere los festivos antes que el pedido web, publique antes de fusionarlo.** El 8 de diciembre de 2026 es festivo: hasta que se publique la v11, el agente de WhatsApp promete llamar ese día en 15 minutos. El orden es: publique `main` hasta la v11, compruebe, fusione el pedido web y después publíquelo con su guía.
+
+**Una vez fusionado, no se puede publicar nada sin él.** Un *Desplegar* nuevo toma siempre el `main` de ese momento. Migrar desde una copia anterior tampoco sirve: la base quedaría en la 11 y la API de `main`, que exige la 12, no arrancaría. La única salida es revertir la fusión con un PR y esperar el CI en verde. Por eso, fusiónelo solo cuando estén completas las «Decisiones del dueño antes de empezar» de su guía.
+
+## Publicar hasta la v11, sin el pedido web
+**Solo si su `main` no tiene `db/migraciones/v12.sql`.** Si la tiene, el pedido web ya está incluido: siga «Publicar el pedido web». Cómo elegir: «Publicar todo lo pendiente», arriba.
+
+Diseño: [DESIGN-TABLAS-01](design/DESIGN-TABLAS-01.md), partes 1, 2 y 3 (primera mitad), y [DESIGN-PROD-01](design/DESIGN-PROD-01.md). Los pasos los ejecuta la dueña, en este orden: ningún agente fusiona, migra producción, aplica Terraform ni despliega (GOV-AUTH-006). La aprobación APR-TABLAS-01 no los autoriza. Nada de esta sección se ha ejecutado en AWS.
+
+**Esta sección publica todo lo que tenía `main` desde la v8 antes del pedido web:** Vendedores, Productos (migración v9), PQR (migración v10) y Proveedores y festivos (migración v11). *Desplegar* publica siempre todo `main` y la API de ese `main` no arranca con una base menor que la 11, así que las cuatro salen juntas. Los detalles de Productos (mensajes normales, cuándo detenerse y comprobaciones) están en «Publicar la página Productos».
+
+### Antes de empezar
+1. **Código.** Su copia local está en `main`, con el CI en verde. `ls db/migraciones` incluye `v9.sql`, `v10.sql` y `v11.sql`, y `MIGRACIONES` en `app/db/conexion.py` va de 4 a 11 sin saltos. **Si ya hay una `v12.sql`, deténgase y siga «Publicar el pedido web».**
+2. **Conexión.** Túnel, `DATABASE_URL_ADMIN`, `DATABASE_URL` y la función `consulta`, como en los puntos 2 y 3 de «Antes de empezar» de «Publicar el descuento por volumen y la página Marketing».
+3. **Versión de producción.**
+   ```sql
+   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';
+   ```
+   - **8:** siga. El paso 2 aplica la v9, la v10 y la v11 en una sola transacción.
+   - **9 o 10:** siga. El paso 2 aplica solo las que falten.
+   - **Menor que 8:** deténgase y pregunte. `cargar` aplicaría también la v8, que cambia precios. Los cuidados están en «Si la producción está por debajo de la versión 8», en «Publicar el pedido web»; con este `main`, la versión final es 11.
+   - **11:** las migraciones ya se aplicaron. Haga las comprobaciones del paso 2 y siga con el paso 3.
+   - **Mayor que 11, o un error:** deténgase y pregunte. Puede ser otra base.
+
+### Pasos
+1. **Respaldo.** Anote el SHA que funciona («Despliegue de rutina») y ejecute `python -m scripts.respaldo`. No migre sin respaldo.
+2. **Migraciones v9, v10 y v11,** en la misma terminal: `python -m app.db.cargar`. La v9 agrega dos permisos y dos triggers; la v10, la tabla `pqr`, vacía, con sus permisos; la v11, el permiso de cambiar el nombre de un proveedor, los de agregar, cambiar y borrar festivos, y un trigger de auditoría en `festivos`. No cambian filas y la aplicación anterior sigue funcionando. Qué mensajes son normales y cuándo detenerse: paso 2 de «Publicar la página Productos». Compruebe:
+   ```sql
+   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';            -- 11
+   SELECT has_table_privilege('carsystem_api', 'carsystem.pqr', 'INSERT'),
+          has_table_privilege('carsystem_api', 'carsystem.pqr', 'DELETE');      -- True | False
+   SELECT has_column_privilege('carsystem_api', 'carsystem.proveedores', 'nombre', 'UPDATE'),
+          has_column_privilege('carsystem_api', 'carsystem.proveedores', 'proveedor_id', 'UPDATE'),
+          has_table_privilege('carsystem_api', 'carsystem.festivos', 'INSERT'),
+          has_table_privilege('carsystem_api', 'carsystem.festivos', 'UPDATE'),
+          has_table_privilege('carsystem_api', 'carsystem.festivos', 'DELETE'); -- True | False | True | True | True
+   SELECT COUNT(*) FROM pg_trigger
+   WHERE tgname = 'auditar' AND tgrelid = 'carsystem.festivos'::regclass;       -- 1
+   ```
+   y el SQL de ese mismo paso 2 de Productos: `True | True | False | False` y dos triggers (esa sección habla de la versión que exige el código: con este `main`, la 11). El último `False` es correcto también con la v11: la API puede cambiar el nombre de un proveedor, no la fila entera. Si algo no coincide, deténgase. Al terminar, `unset DATABASE_URL_ADMIN DATABASE_URL` y cierre el túnel.
+3. **Terraform** (en `infra/prod`): `terraform plan -out plan.bin`, léalo entero, `terraform apply plan.bin` y `rm plan.bin`. Publica las rutas `/pqr`, `/gerencia/productos`, `/gerencia/vendedores` y `/gerencia/listas` en la función `carsystem-rutas`; sin este paso, esas páginas responden «Página no encontrada». No aplique si el plan borra o reemplaza algo o toca RDS.
+4. **Desplegar** la aplicación y la interfaz, como en «Despliegue de rutina». La interfaz se publica antes que los servidores: hasta que termine el reemplazo, *PQR* y *Proveedores y festivos* muestran un error, *Productos* se ve incompleta (no cree ni edite productos) y «Ver conversación» no aparece.
+5. **Comprobar.**
+   - **PQR:** `curl -s -o /dev/null -w '%{http_code}\n' https://<dominio>.cloudfront.net/api/pqr` responde 401 (sin sesión). Con un asesor y con gerencia, *PQR* abre y, con el estado «Todas», muestra las 10 históricas. No registre una PQR de prueba: no se puede borrar, solo cerrar.
+   - **Productos:** la lista «Cómo comprobarlo, con *Desplegar* en verde» de su sección, incluidas la foto real y Make.
+   - **Vendedores:** el punto 3 de «Publicar la página Vendedores y las conversaciones de WhatsApp».
+   - **Proveedores y festivos:** `curl -s -o /dev/null -w '%{http_code}\n' https://<dominio>.cloudfront.net/api/festivos` responde 401 (sin sesión); si responde 404, todavía atiende la versión anterior. Con gerencia, *Gerencia › Proveedores y festivos* muestra los festivos, y en la pestaña *Proveedores*, cada uno con sus referencias. Con un asesor, la página dice que no está disponible para su rol.
+   - **Cargue los festivos que falten.** La base trae los de julio a diciembre de 2026, hasta el 25 de diciembre, y la página avisa «Faltan los festivos de 2027…» hasta que haya uno de ese año. El aviso desaparece con el primero: cárguelos todos. Un festivo se registra a más tardar el día anterior.
+
+**Qué cambia para los clientes y los indicadores:** desde que los servidores usan la versión nueva, en un festivo el agente de WhatsApp promete llamar el siguiente día de atención, no en 15 minutos. El 8 de diciembre de 2026 es festivo y ya está en la base: si esta versión no se publica antes, ese día el agente promete llamar en 15 minutos. Las horas hábiles de KPI-01 pueden bajar, porque ya no cuentan los festivos, tampoco los pasados; las horas corridas no cambian.
+
+**Para revertir,** publique la versión anterior (nivel 1 de «Revertir», en la sección de Productos). Funciona con la base en la versión 11, y los permisos y el trigger de la v11 pueden quedarse: la versión anterior no los usa. Vuelve a prometer llamadas en festivos; los festivos y los nombres de proveedor ya cambiados se conservan. La tabla `pqr` queda sin uso y **no se borra**: las PQR registradas no se ven hasta volver a la versión nueva. Un respaldo con PQR registradas solo se restaura con código que incluya la v10.
+
+**Después, para publicar el pedido web:** fusiónelo en `main` y siga «Publicar el pedido web» desde la fila de la versión 11. Solo aplica la v12.
+
 ## Publicar la página Vendedores y las conversaciones de WhatsApp
-Por sí sola no cambia la base, pero `main` ya incluye las migraciones v9 (*Productos*), v10 (*PQR*) y v11 (pedido web) y *Desplegar* publica todo `main`: la API nueva no arranca con una base menor que la 11. Siga los pasos de «Publicar el pedido web», que publican todo a la vez, y haga también la comprobación del punto 3 de aquí.
+Por sí sola no cambia la base, pero *Desplegar* publica todo `main`, que ya incluye las migraciones v9 (*Productos*), v10 (*PQR*), v11 (*Proveedores y festivos*) y v12 (pedido web): la API nueva no arranca con una base menor que la 12. Empiece por «Publicar todo lo pendiente», que dice qué guía seguir para publicar todo a la vez, y haga también la comprobación del punto 3 de aquí.
 1. **Terraform** (en `infra/prod`): `terraform plan -out plan.bin`, léalo entero, `terraform apply plan.bin` y `rm plan.bin`. Publica la ruta `/gerencia/vendedores`; sin este paso, la página responde «Página no encontrada».
 2. **Desplegar,** como en «Despliegue de rutina». Mientras se reemplazan los servidores, la interfaz nueva trabaja con la API anterior: «Ver conversación» no aparece hasta que terminen.
 3. **Comprobar** con un usuario de gerencia: *Gerencia › Vendedores* muestra los vendedores, y la bandeja muestra «Ver conversación» en una solicitud abierta con mensajes. Con un asesor, la página dice que no está disponible para su rol.
@@ -241,10 +304,11 @@ Decisión: [ADR-009](architecture/decisions/ADR-009-pedido-web.md). Diseño: [pe
 | v8 | Descuento por volumen y *Marketing* | **Cambia precios** | «Publicar el descuento por volumen y la página Marketing» |
 | v9 | *Productos* | Dos permisos y dos triggers | «Publicar la página Productos» |
 | v10 | *PQR* | Tabla `pqr`, vacía | «Publicar la página PQR» |
-| v11 | Pedido web | Tabla `pedidos` y vista `disponible_actual` | Esta |
+| v11 | *Proveedores y festivos* | Permisos y un trigger | «Publicar hasta la v11, sin el pedido web» |
+| v12 | Pedido web | Tabla `pedidos` y vista `disponible_actual` | Esta |
 | — | *Vendedores* y conversaciones de WhatsApp | Nada | «Publicar la página Vendedores…» |
 
-Todo se hace **una sola vez**, en el orden de los pasos: un respaldo, una migración, un Terraform y un *Desplegar*. La aplicación nueva no arranca con una base menor que la 11; la anterior sí funciona con la base en 11.
+Todo se hace **una sola vez**, en el orden de los pasos: un respaldo, una migración, un Terraform y un *Desplegar*. La aplicación nueva no arranca con una base menor que la 12; la anterior sí funciona con la base en 12.
 
 Las consultas SQL, la salida de `--probar` y la restauración con el código anterior se ensayaron el 2026-12-03 en copias locales con datos sintéticos y un superusuario. Lo que depende de AWS, GitHub, Make o WhatsApp **no se ha ejecutado**.
 
@@ -255,41 +319,43 @@ No empiece si falta alguna:
 - [ ] **Archivos de `respaldos/`:** quién los borra y en qué plazo. Desde esta versión traen teléfonos y direcciones en texto legible, y nada los borra solo.
 - [ ] **Riesgos residuales** TH-15, TH-16, TH-19 y TH-20 ([modelo de amenazas](security/threat-model.md)): aceptados, con nombre y fecha.
 - [ ] **Procedimiento de crédito (SR-34):** el personal lo conoce. Antes de confirmar un pedido web de un cliente con crédito, o de cerrarlo como venta, llama a un contacto que ya estaba en los registros de la empresa, **nunca al teléfono del pedido**, o exige pago de contado.
-- [ ] **Festivos:** mientras el trabajo de festivos no esté incluido, una reserva sin confirmar puede vencer en un festivo, por ejemplo el 2026-12-08 (PD-03). El pedido sigue en la bandeja y se puede confirmar si hay unidades.
-- [ ] **Aviso al personal:** no cerrar pedidos web, ni registrar PQR, ni crear o editar productos, desde que empieza *Desplegar* hasta que quede en verde y recarguen la página. El servidor anterior no comprueba que el total sea el que aceptó el cliente.
+- [ ] **Festivos cargados.** La reserva sin confirmar dura hasta el cierre del siguiente día de atención y salta los domingos y los festivos registrados (PD-03): un pedido del lunes 2026-12-07 aparta hasta el miércoles 9, a las 6:00 p. m. Uno que falte cuenta como día normal, y registrarlo después no cambia las reservas que ya existen. La base trae los de 2026; los de 2027 se cargan en *Proveedores y festivos* al terminar el paso 6.
+- [ ] **Aviso al personal:** no cerrar pedidos web, ni registrar PQR, ni crear o editar productos, proveedores o festivos, desde que empieza *Desplegar* hasta que quede en verde y recarguen la página. El servidor anterior no comprueba que el total sea el que aceptó el cliente.
 
 ### Pasos
-1. **Código y conexión.** Haga «Antes de empezar» de la sección siguiente (Marketing): `main` con el CI en verde, túnel, las dos variables, la función `consulta` y la lectura de la versión y del margen. Las paradas sobre el **margen** valen aquí: si la base está en una versión menor que 8, esta publicación también cambia precios. Para la **versión** no use la lista de esa sección, sino esta comparación con la que exige el código (al escribir esta guía, **11**):
+1. **Código y conexión.** Haga «Antes de empezar» de la sección siguiente (Marketing): `main` con el CI en verde, túnel, las dos variables, la función `consulta` y la lectura de la versión y del margen. Las paradas sobre el **margen** valen aquí: si la base está en una versión menor que 8, esta publicación también cambia precios. Para la **versión** no use la lista de esa sección, sino esta comparación con la que exige el código (al escribir esta guía, **12**):
    ```bash
    python -c 'from app.db.conexion import VERSION; print(VERSION)'
    ```
-   **Si da más de 11 o `ls db/migraciones` muestra una `v12.sql`, esta guía quedó atrás: deténgase y siga la de esa versión.** `MIGRACIONES`, en el mismo archivo, va de 4 a 11 sin saltos.
+   **Si da más de 12 o `ls db/migraciones` muestra una `v13.sql`, esta guía quedó atrás: deténgase y siga la de esa versión. Si da 11, su `main` no tiene el pedido web: siga «Publicar hasta la v11, sin el pedido web».** `MIGRACIONES`, en el mismo archivo, va de 4 a 12 sin saltos.
    Mire también qué hay en la base. El número solo no basta:
    ```sql
    SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'carsystem'
                   AND table_name = 'reglas_precio' AND column_name = 'subtotal_minimo_cop') AS volumen,
           has_table_privilege('carsystem_api', 'carsystem.compatibilidades', 'DELETE') AS productos,
+          has_table_privilege('carsystem_api', 'carsystem.festivos', 'INSERT') AS festivos,
           EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'carsystem'
                   AND table_name = 'pedidos' AND column_name = 'nombres_productos') AS nombres,
           to_regclass('carsystem.pqr') AS pqr, to_regclass('carsystem.pedidos') AS pedidos;
    ```
-   Compare los seis datos con esta tabla:
+   Compare los siete datos con esta tabla:
 
-   | Versión | `volumen` | `productos` | `pqr` | `pedidos` | `nombres` | Qué hacer |
-   |---|---|---|---|---|---|---|
-   | Menor que 8 | `False` | `False` | `None` | `None` | `False` | Siga, y haga además «Si la producción está por debajo de la versión 8», abajo: **cambian precios** |
-   | 8 | `True` | `False` | `None` | `None` | `False` | Siga: el paso 3 aplica la v9, la v10 y la v11 |
-   | 9 | `True` | `True` | `None` | `None` | `False` | Siga: el paso 3 aplica la v10 y la v11 |
-   | 10 | `True` | `True` | `carsystem.pqr` | `None` | `False` | Siga: el paso 3 aplica solo la v11 |
-   | 11 | `True` | `True` | `carsystem.pqr` | `carsystem.pedidos` | `True` | Las migraciones ya se aplicaron. Haga las comprobaciones del paso 3 y siga con el 4 |
+   | Versión | `volumen` | `productos` | `pqr` | `festivos` | `pedidos` | `nombres` | Qué hacer |
+   |---|---|---|---|---|---|---|---|
+   | Menor que 8 | `False` | `False` | `None` | `False` | `None` | `False` | Siga, y haga además «Si la producción está por debajo de la versión 8», abajo: **cambian precios** |
+   | 8 | `True` | `False` | `None` | `False` | `None` | `False` | Siga: el paso 3 aplica de la v9 a la v12 |
+   | 9 | `True` | `True` | `None` | `False` | `None` | `False` | Siga: el paso 3 aplica la v10, la v11 y la v12 |
+   | 10 | `True` | `True` | `carsystem.pqr` | `False` | `None` | `False` | Siga: el paso 3 aplica la v11 y la v12 |
+   | 11 | `True` | `True` | `carsystem.pqr` | `True` | `None` | `False` | Siga: el paso 3 aplica solo la v12 |
+   | 12 | `True` | `True` | `carsystem.pqr` | `True` | `carsystem.pedidos` | `True` | Las migraciones ya se aplicaron. Haga las comprobaciones del paso 3 y siga con el 4 |
 
-   **Con cualquier otra combinación, deténgase y pregunte.** `cargar` solo mira el número y no aplicaría la migración que falta: por ejemplo, con 11 y `nombres` en `False`, con 11 y `pedidos` en `None`, o con 8 o más y `volumen` en `False`. También deténgase si la versión es mayor que la del código o sale un error como «relation … does not exist»: puede ser otra base.
+   **Con cualquier otra combinación, deténgase y pregunte.** `cargar` solo mira el número y no aplicaría la migración que falta: por ejemplo, con 12 y `nombres` o `festivos` en `False`, con 12 y `pedidos` en `None`, o con 8 o más y `volumen` en `False`. También deténgase si la versión es mayor que la del código o sale un error como «relation … does not exist»: puede ser otra base.
 
-   **`pedidos` en `carsystem.pedidos` y `nombres` en `False`** es una base **de desarrollo** que ya tenía los pedidos web de esta rama, con cualquier versión (9, 10 u 11) y con *Productos* y *PQR* o sin ellos. `cargar` no la arregla: la tabla ya existe, así que no recibe la columna nueva, y los pedidos fallarían.
+   **`pedidos` en `carsystem.pedidos` en una fila que no es la de la versión 12** es una base **de desarrollo** que ya tenía los pedidos web de esta rama, cuando su migración se llamaba v9, v10 o v11. Puede decir 9, 10 u 11, o 12 si alguien ya ejecutó `cargar`, y le falta algo de *Productos*, *PQR*, *Proveedores y festivos* o la columna de los nombres. `cargar` no la arregla: no aplica las migraciones con un número que la base ya pasó, y la tabla que ya existe no recibe la columna nueva.
    - **Si es de desarrollo,** créela de nuevo: borre esa base y cárguela vacía, como en «Ejecución local». Se pierde lo que tenía.
    - **Si es la de producción, deténgase y pregunte:** nunca la cree de nuevo. Producción no ha tenido la tabla `pedidos`, así que ese estado significa que algo no es lo que parece: otra base, o un cambio que nadie registró.
 2. **Respaldo.** Anote el SHA que funciona («Despliegue de rutina») y siga el paso 1 de «Publicar el descuento por volumen…», con sus paradas. No migre sin respaldo.
-3. **Migraciones: v8 (marketing), v9 (productos), v10 (PQR) y v11 (pedido web).** Un solo comando aplica las que falten, en ese orden y en una sola transacción:
+3. **Migraciones: v8 (marketing), v9 (productos), v10 (PQR), v11 (proveedores y festivos) y v12 (pedido web).** Un solo comando aplica las que falten, en ese orden y en una sola transacción:
    ```bash
    python -m app.db.cargar
    ```
@@ -311,15 +377,15 @@ No empiece si falta alguna:
    SELECT pg_get_userbyid(defaclrole) AS rol, defaclnamespace::regnamespace AS esquema, defaclobjtype AS tipo, defaclacl AS permisos
    FROM pg_default_acl;
    ```
-   - La versión es la que exige el código (11), existen las dos tablas y la vista, y `nombres` es `True` (la columna `pedidos.nombres_productos`). **Deténgase** si falta algo, aunque el número esté bien.
+   - La versión es la que exige el código (12), existen las dos tablas y la vista, y `nombres` es `True` (la columna `pedidos.nombres_productos`). **Deténgase** si falta algo, aunque el número esté bien.
    - `triggers` es 0: con el de auditoría, el teléfono y la dirección quedarían copiados en una tabla que no se puede borrar. **Deténgase** si hay alguno.
    - En `pedidos`, `carsystem_api` tiene `INSERT, SELECT, UPDATE`, sin `DELETE`. El único otro rol es el dueño.
    - `pg_default_acl` no da permisos sobre tablas nuevas (`tipo` = `r`) del esquema `carsystem`, ni para todos los esquemas (`esquema` = `-`). **Deténgase** si aparece alguno para un rol distinto del dueño: ese rol leería teléfonos y direcciones.
 
-   Haga también el SQL del paso 2 de «Publicar la página Productos»: los dos permisos y los dos triggers de la v9, y el de «Publicar la página PQR»: `True | False`. **Deténgase** si algo no coincide. Si la base estaba en una versión menor que 8, haga además las comprobaciones de precios del paso 2 de «Publicar el descuento por volumen…».
+   Haga también el SQL del paso 2 de «Publicar la página Productos»: los dos permisos y los dos triggers de la v9, el de «Publicar la página PQR»: `True | False`, y los dos de festivos y proveedores del paso 2 de «Publicar hasta la v11, sin el pedido web»: `True | False | True | True | True` y 1. **Deténgase** si algo no coincide. Si la base estaba en una versión menor que 8, haga además las comprobaciones de precios del paso 2 de «Publicar el descuento por volumen…».
 
    **Al terminar, cierre la conexión:** ejecute `unset DATABASE_URL_ADMIN DATABASE_URL` y cierre el túnel (Ctrl+C). El túnel pasa por un servidor que *Desplegar* reemplaza (y Terraform también, si cambia la plantilla de lanzamiento): se cortaría solo. Para el SQL del paso 8 se prepara otra vez («Volver a preparar la conexión», abajo).
-4. **Terraform** (en `infra/prod`), **antes de publicar la interfaz**: `terraform plan -out plan.bin`, léalo entero, `terraform apply plan.bin` y `rm plan.bin`. Debe cambiar la función `carsystem-rutas` de CloudFront, con `/pedido` y las demás páginas que falten: `/pqr`, `/gerencia/productos`, `/gerencia/vendedores` y `/marketing`. Sin este paso, los enlaces de los pedidos y esas páginas muestran «Página no encontrada». **No aplique y pregunte** si el plan borra o reemplaza algo o toca RDS. Qué más es normal y cuándo no aplicar: paso 3 de la sección siguiente.
+4. **Terraform** (en `infra/prod`), **antes de publicar la interfaz**: `terraform plan -out plan.bin`, léalo entero, `terraform apply plan.bin` y `rm plan.bin`. Debe cambiar la función `carsystem-rutas` de CloudFront, con `/pedido` y las demás páginas que falten: `/pqr`, `/gerencia/productos`, `/gerencia/vendedores`, `/gerencia/listas` y `/marketing`. Sin este paso, los enlaces de los pedidos y esas páginas muestran «Página no encontrada». **No aplique y pregunte** si el plan borra o reemplaza algo o toca RDS. Qué más es normal y cuándo no aplicar: paso 3 de la sección siguiente.
    - **IPv6 en la entrada:** debe estar apagado. El código no lo enciende (`is_ipv6_enabled` no aparece en `infra/`). Compruébelo en la distribución: `aws cloudfront get-distribution-config --id <CLOUDFRONT_ID> --query DistributionConfig.IsIPV6Enabled` responde `false`. Si responde `true`, revise BR-20 antes de seguir: el límite diario cuenta redes /64, y quien tenga una red mayor obtiene muchas.
    - **`SECRET_KEY`:** todos los servidores usan el mismo valor, el de `/carsystem/prod/app/SECRET_KEY`. No lo cambie durante la publicación: los enlaces ya enviados dejarían de servir, y con dos valores a la vez fallarían según el servidor que responda.
 5. **Make, antes de *Desplegar*** ([make-correos.md](make-correos.md)). La API nueva usa estas rutas desde el primer pedido, y Make responde 200 aunque falte una:
@@ -346,12 +412,12 @@ No empiece si falta alguna:
    - Repita el primer `curl` sin cambiar `ID`: no debe llegar otro correo.
 
    Deje esa terminal abierta para el paso 7 o ejecute `unset URL_MAKE CORREO ID`.
-6. **Desplegar** (Actions → *Desplegar*, sobre `main`) y esperar a que quede en verde. Publica la interfaz, con la página `/pedido/`, y después los servidores: así la página existe antes de que la API nueva envíe el primer enlace. Mientras se reemplazan, las dos versiones responden a la vez: **nadie cierra pedidos web**. La bandeja nueva funciona con la API anterior, pero no muestra pedidos hasta que termine. Durante esos minutos también valen los avisos del paso 4 de «Publicar la página Productos» y, si *Marketing* no estaba publicada, los del paso 4 de su sección: **nadie crea ni edita productos ni reglas de precio** hasta que termine y recargue la página. *PQR* muestra un error y «Ver conversación» no aparece hasta entonces.
+6. **Desplegar** (Actions → *Desplegar*, sobre `main`) y esperar a que quede en verde. Publica la interfaz, con la página `/pedido/`, y después los servidores: así la página existe antes de que la API nueva envíe el primer enlace. Mientras se reemplazan, las dos versiones responden a la vez: **nadie cierra pedidos web**. La bandeja nueva funciona con la API anterior, pero no muestra pedidos hasta que termine. Durante esos minutos también valen los avisos del paso 4 de «Publicar la página Productos» y, si *Marketing* no estaba publicada, los del paso 4 de su sección: **nadie crea ni edita productos ni reglas de precio** hasta que termine y recargue la página. *PQR* y *Proveedores y festivos* muestran un error y «Ver conversación» no aparece hasta entonces.
    **Si queda en rojo,** siga «Si *Desplegar* falla».
    **Cómo comprobarlo, con *Desplegar* en verde:**
    - `curl -s -o /dev/null -w '%{http_code}\n' https://<dominio>.cloudfront.net/pedido/` responde 200.
    - `curl -s https://<dominio>.cloudfront.net/api/pedido` responde «Este enlace no es válido.» Si dice otra cosa, todavía atiende la versión anterior.
-   - Las listas «Cómo comprobarlo, con *Desplegar* en verde» de las páginas que se publican por primera vez: *Productos* (paso 4 de su sección), *PQR* («Comprobar», en la suya), *Vendedores* (punto 3 de la suya) y *Marketing* (paso 4 de la suya).
+   - Las listas «Cómo comprobarlo, con *Desplegar* en verde» de las páginas que se publican por primera vez: *Productos* (paso 4 de su sección), *PQR* («Comprobar», en la suya), *Proveedores y festivos* (paso 5 de «Publicar hasta la v11, sin el pedido web», con la carga de los festivos que falten), *Vendedores* (punto 3 de la suya) y *Marketing* (paso 4 de la suya).
 7. **Make, después de *Desplegar*:** agregue el botón «Confirmar pedido» al correo `respuesta`, solo si `pedido_url` trae un valor. La API anterior no lo enviaba: puesto antes, el botón habría quedado sin enlace.
    **Cómo comprobarlo,** en la terminal del paso 5 (si la cerró, repita las tres primeras líneas): llegan dos correos, uno con el botón y otro sin él. Para repetirla, use otros números negativos. Al final se borran las variables:
    ```bash
@@ -361,7 +427,7 @@ No empiece si falta alguna:
    unset URL_MAKE CORREO ID MOTIVO CASO
    ```
 8. **Prueba con pedidos reales.** Primero haga «Volver a preparar la conexión» (abajo): los servidores son otros. Use una referencia con varias unidades y un correo suyo. Aparta unidades y cuenta en los indicadores.
-   - **Antes de dar por terminada la publicación,** complete las listas del paso 6: la de *Productos* (paso 4 de su sección, con la foto real), la de *PQR*, la de *Vendedores* y, **si la base estaba por debajo de la 8**, la de *Marketing* (paso 4 de «Publicar el descuento por volumen…»): `/api/marketing`, las reglas y el margen en *Precios y reglas*, y el pedido de 2 MO-202 por $831.600. Solo entonces avise que ya se pueden registrar PQR y crear y editar productos y reglas de precio, con la página recargada.
+   - **Antes de dar por terminada la publicación,** complete las listas del paso 6: la de *Productos* (paso 4 de su sección, con la foto real), la de *PQR*, la de *Proveedores y festivos*, la de *Vendedores* y, **si la base estaba por debajo de la 8**, la de *Marketing* (paso 4 de «Publicar el descuento por volumen…»): `/api/marketing`, las reglas y el margen en *Precios y reglas*, y el pedido de 2 MO-202 por $831.600. Solo entonces avise que ya se pueden registrar PQR y crear y editar productos y reglas de precio, con la página recargada.
    - Pida un precio en la web y confirme el pedido. Llegan el correo al cliente y el aviso al personal.
    - En la bandeja sale primero, con «Pedido web» y «teléfono sin verificar». Confírmelo: pasa a *Por cerrar*, y *Existencias* muestra las unidades reservadas.
    - Abra el enlace del cliente varias veces: siempre responde. Si a veces dice «Este enlace no es válido», los servidores tienen distinta `SECRET_KEY`.
@@ -404,7 +470,7 @@ Al terminar, `unset DATABASE_URL_ADMIN DATABASE_URL` y Ctrl+C en el túnel.
 6. **Después del paso 6:** la lista «Cómo comprobarlo, con *Desplegar* en verde» de ese mismo paso 4, completa.
 
 ### Volver a la versión anterior al pedido web
-La versión anterior funciona con la base migrada: no deshaga las migraciones ni borre la tabla. La base se queda en 11. Pero **no muestra los pedidos, no respeta sus reservas, no abre los enlaces de los clientes y no borra los datos de entrega.**
+La versión anterior funciona con la base migrada: no deshaga las migraciones ni borre la tabla. La base se queda en 12. Pero **no muestra los pedidos, no respeta sus reservas, no abre los enlaces de los clientes y no borra los datos de entrega.**
 
 1. **Atienda los pedidos abiertos antes de volver.** Mientras la bandeja nueva funcione, hable con cada cliente y cierre la solicitud: como venta si ya se entregó, o como perdida si no. **Si el cliente tiene crédito, no llame al teléfono del pedido** (SR-34): hable con un contacto que ya esté en los registros de la empresa, o exija pago de contado antes de entregar. Si no alcanza a cerrar alguno, avísele al cliente y anote dónde corresponda el número de la solicitud: en la versión anterior sale como una cotización más, y otra persona puede vender sus unidades. Esta consulta los lista sin datos de contacto, y dice quién tiene crédito. Prepare antes la conexión («Volver a preparar la conexión», arriba):
    ```sql
@@ -414,7 +480,7 @@ La versión anterior funciona con la base migrada: no deshaga las migraciones ni
    ```
    **Guarde los números.** Los pedidos que entren después se atienden en el paso 4.
 2. **En Make,** quite el botón «Confirmar pedido» del correo `respuesta`. Los correos ya enviados conservan un enlace que dejará de abrir.
-3. **Publique la versión anterior** con los niveles 2 y 3 de «Revertir» (sección siguiente). Los precios no cambian con esto: si también quiere los anteriores, haga el nivel 1. Si esa versión tampoco incluía *Productos*, desaparece la página, pero los productos creados siguen en el catálogo; sus permisos pueden quedarse («Revertir» de su sección). Si tampoco incluía *PQR*, las PQR registradas no se ven hasta publicar de nuevo esta versión; la tabla `pqr` **no se borra**.
+3. **Publique la versión anterior** con los niveles 2 y 3 de «Revertir» (sección siguiente). Los precios no cambian con esto: si también quiere los anteriores, haga el nivel 1. Si esa versión tampoco incluía *Productos*, desaparece la página, pero los productos creados siguen en el catálogo; sus permisos pueden quedarse («Revertir» de su sección). Si tampoco incluía *PQR*, las PQR registradas no se ven hasta publicar de nuevo esta versión; la tabla `pqr` **no se borra**. Si tampoco incluía *Proveedores y festivos*, el agente vuelve a prometer llamadas en festivos; los que se registraron se conservan.
 4. **Atienda los pedidos que llegaron durante el regreso.** Pueden entrar hasta que se apague el último servidor nuevo, y la bandeja anterior no muestra su teléfono ni su dirección.
    - Prepare la conexión otra vez: el paso 3 reemplazó los servidores. Repita la consulta del paso 1 y separe los números que no estaban.
    - **Con crédito (`dias_credito` mayor que 0):** no necesita el teléfono del pedido. Hable con un contacto que ya esté en los registros de la empresa.
@@ -441,7 +507,7 @@ La versión anterior funciona con la base migrada: no deshaga las migraciones ni
 **Respaldos.** Un respaldo con pedidos **no** se restaura con el código anterior: falla con `syntax error` en `INSERT INTO "pedidos" ()` y no queda nada a medias. Restáurelo con el código que incluye el pedido web. Esto se suma a la nota de [ADR-010](architecture/decisions/ADR-010-volumen-y-margen.md) sobre la v8. Al revés sí funciona: un respaldo anterior se restaura con el código nuevo y queda con la tabla `pedidos` vacía. Restaurar un respaldo trae de vuelta datos de entrega ya borrados; esta versión los borra otra vez en su primera pasada.
 
 ## Publicar el descuento por volumen y la página Marketing
-**`main` ya incluye *Productos* (v9), *PQR* (v10) y el pedido web (v11): siga «Publicar el pedido web»** y use esta sección solo donde aquella la cita. El mismo `cargar` aplica todas las migraciones que falten y la base queda en la versión que exige el código, hoy la 11, no en la 8.
+**`main` ya incluye *Productos* (v9), *PQR* (v10), *Proveedores y festivos* (v11) y el pedido web (v12): siga «Publicar el pedido web»** y use esta sección solo donde aquella la cita. El mismo `cargar` aplica todas las migraciones que falten y la base queda en la versión que exige el código, hoy la 12, no en la 8.
 
 Decisión: [ADR-010](architecture/decisions/ADR-010-volumen-y-margen.md). Diseño: [DESIGN-MKT-01](design/DESIGN-MKT-01.md). Los pasos los ejecuta el dueño, uno después de otro y el mismo día: ningún agente migra producción, aplica Terraform ni despliega (GOV-AUTH-006). La aprobación APR-MKT-01 no los autoriza.
 
@@ -477,10 +543,10 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
    FROM carsystem.reglas_precio WHERE tipo = 'margen_minimo' ORDER BY vigente_desde;
    ```
    **Versión.** Es desconocida hasta que la lea.
-   - **7:** siga. El paso 2 deja la versión en la que exige el código (hoy, **11**), no en 8.
+   - **7:** siga. El paso 2 deja la versión en la que exige el código (hoy, **12**), no en 8.
    - **Menor que 7:** el paso 2 aplica también las migraciones que falten (v6 y v7 llevan las fotos y las campañas). Siga además «Activar las fotos en un entorno ya desplegado».
-   - **8, con código que exige una versión mayor (hoy `main` exige la 11):** la v8 ya se aplicó, pero **no siga con el paso 3 ni lance *Desplegar***: la aplicación nueva no arranca con la base en 8. Siga «Publicar el pedido web»; su Terraform y su *Desplegar* publican también *Marketing*. Si *Marketing* aún no estaba publicada, haga al final además la lista «Cómo comprobarlo, con *Desplegar* en verde» del paso 4 de esta sección.
-   - **9, 10 u 11:** siga «Publicar el pedido web», que dice qué comprobar en cada caso.
+   - **8, con código que exige una versión mayor (hoy `main` exige la 12):** la v8 ya se aplicó, pero **no siga con el paso 3 ni lance *Desplegar***: la aplicación nueva no arranca con la base en 8. Siga «Publicar el pedido web»; su Terraform y su *Desplegar* publican también *Marketing*. Si *Marketing* aún no estaba publicada, haga al final además la lista «Cómo comprobarlo, con *Desplegar* en verde» del paso 4 de esta sección.
+   - **De la 9 a la 12:** siga «Publicar el pedido web», que dice qué comprobar en cada caso.
    - **Mayor que la que exige el código, o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
 
    **Margen.** Rige la regla activa con el `vigente_desde` más reciente que ya empezó y no ha terminado. Es la que vuelve a regir si revierte.
@@ -509,7 +575,7 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
 
    En una base local donde sí es superusuario, `--probar` compara los conteos. Con un respaldo de la versión 7 el resultado correcto es como este, porque restaurar aplica las migraciones que faltan: la v8 agrega cuatro reglas y su auditoría, y la del pedido web, una tabla vacía. Cada migración posterior puede agregar más líneas:
    ```
-   Prueba de restauración: OK, no falta ninguna fila. El respaldo es de la versión 7 y la copia quedó en la 11: las migraciones agregaron
+   Prueba de restauración: OK, no falta ninguna fila. El respaldo es de la versión 7 y la copia quedó en la 12: las migraciones agregaron
      auditoria: 4 más (36 → 40)
      pedidos: tabla nueva, 0 filas
      pqr: tabla nueva, 0 filas
@@ -598,7 +664,7 @@ La aplicación anterior funciona con la base en la versión 8 o mayor y no aplic
 **Respaldos.** Un respaldo tomado después de la v8 **no** se restaura con código anterior a la v8: falla con `reglas_precio_tipo_check` y no queda nada a medias. Restáurelo con el código de `main` que incluye `db/migraciones/v8.sql`. Al revés sí funciona: un respaldo anterior a la v8 se restaura con el código nuevo y queda en la versión que exige ese código, con las reglas nuevas.
 
 ## Publicar la página Productos
-**`main` ya incluye también *PQR* (v10) y el pedido web (v11): siga «Publicar el pedido web»,** que publica todo a la vez, y use esta sección solo donde aquella la cita y para revertir. Los números de las migraciones ya están resueltos: *Productos* es la **v9**, *PQR* la **v10** y el pedido web, la **v11**.
+**`main` ya incluye también *PQR* (v10), *Proveedores y festivos* (v11) y el pedido web (v12): siga «Publicar el pedido web»,** que publica todo a la vez, y use esta sección solo donde aquella la cita y para revertir. Los números de las migraciones ya están resueltos: *Productos* es la **v9**, *PQR* la **v10**, *Proveedores y festivos* la **v11** y el pedido web, la **v12**.
 
 Decisión: [ADR-011](architecture/decisions/ADR-011-alta-de-productos.md). Diseño: [DESIGN-PROD-01](design/DESIGN-PROD-01.md). Los pasos los ejecuta el dueño, uno después de otro y el mismo día: ningún agente fusiona, migra producción, aplica Terraform ni despliega (GOV-AUTH-006). La aprobación APR-PROD-01 no los autoriza.
 
@@ -610,14 +676,14 @@ Los comandos y el SQL se ensayaron el 2026-12-03 en una base local desechable (P
 3. **Versión de producción.** Es desconocida hasta que la lea. Qué hacer con cada una, y cuándo detenerse, está en la tabla del paso 1 de «Publicar el pedido web». Por debajo de la 8, el mismo comando aplica también la v8, que cambia precios.
 
 ### Pasos
-El orden es este: respaldo, migraciones, Terraform y *Desplegar*. **La aplicación nueva se niega a arrancar con una base menor que la que exige, hoy la 11** (`app/main.py` compara la versión de la base con `VERSION` y falla al iniciar). **La aplicación anterior sí funciona con la base en la 9, la 10 o la 11** (solo exige la 8; la v9 no cambia tablas ni filas, y la v10 y la v11 solo agregan). Por eso la migración va antes de *Desplegar*, y por eso se puede migrar sin prisa por *Desplegar*.
+El orden es este: respaldo, migraciones, Terraform y *Desplegar*. **La aplicación nueva se niega a arrancar con una base menor que la que exige, hoy la 12** (`app/main.py` compara la versión de la base con `VERSION` y falla al iniciar). **La aplicación anterior sí funciona con la base en cualquiera de la 9 a la 12** (solo exige la 8; la v9 y la v11 no cambian tablas ni filas, y la v10 y la v12 solo agregan). Por eso la migración va antes de *Desplegar*, y por eso se puede migrar sin prisa por *Desplegar*.
 
 1. **Respaldo.** Anote el SHA que funciona («Despliegue de rutina») y ejecute:
    ```bash
    python -m scripts.respaldo
    ```
    **Si sale bien** verá `Respaldo creado: …/respaldos/carsystem-AAAAMMDD-HHMMSS.json`; compruebe que el archivo pesa. Tiene datos de clientes: no lo comparta ni lo suba al repositorio. **Deténgase** si sale `Traceback` o el archivo no aparece: no migre sin respaldo. Para probar el archivo en una base local, o por qué no usar `--probar` contra producción, vea el paso 1 de «Publicar el descuento por volumen…».
-2. **Migración v9.** En la misma terminal (aplica también la v10, la v11 y las que falten):
+2. **Migración v9.** En la misma terminal (aplica también las demás que falten, hasta la v12):
    ```bash
    python -m app.db.cargar
    ```
@@ -641,19 +707,19 @@ El orden es este: respaldo, migraciones, Terraform y *Desplegar*. **La aplicaci�
    SELECT tgrelid::regclass AS tabla FROM pg_trigger
    WHERE tgname = 'auditar' AND tgrelid IN ('carsystem.proveedores'::regclass, 'carsystem.compatibilidades'::regclass) ORDER BY 1;
    ```
-   El resultado correcto es: la versión que exige el código (hoy, `11`); `True | True | False | False`; y dos triggers, `carsystem.compatibilidades` y `carsystem.proveedores`. **Deténgase** si la versión es menor que la que exige el código o cualquier otro valor es distinto: no siga con el paso 3.
+   El resultado correcto es: la versión que exige el código (hoy, `12`); `True | True | False | False`; y dos triggers, `carsystem.compatibilidades` y `carsystem.proveedores`. **Deténgase** si la versión es menor que la que exige el código o cualquier otro valor es distinto: no siga con el paso 3.
 
    **Qué cambia desde este paso, aunque la aplicación anterior siga activa:** nada que se vea. Los permisos nuevos no los usa la aplicación anterior.
 
    **Al terminar las comprobaciones**, ejecute `unset DATABASE_URL_ADMIN DATABASE_URL` y cierre el túnel (Ctrl+C).
 3. **Terraform** (en `infra/prod`): `terraform plan -out plan.bin`, léalo entero, `terraform apply plan.bin` y `rm plan.bin`. Publica la ruta `/gerencia/productos` en la función `carsystem-rutas` de CloudFront (`infra/modules/frontend/rutas.js`); sin este paso, `/gerencia/productos/` responde «Página no encontrada».
    **Si sale bien**, el plan cambia la función `carsystem-rutas` y el `apply` termina en `Apply complete!`.
-   **Es normal** que también traiga cambios de otros PR ya fusionados que aún no se hayan aplicado, los mismos de la publicación anterior: las rutas `/pedido`, `/pqr`, `/gerencia/vendedores` y `/marketing` (si no las aplicó), la alarma de créditos excedentes de CPU y el presupuesto sin créditos.
+   **Es normal** que también traiga cambios de otros PR ya fusionados que aún no se hayan aplicado, los mismos de la publicación anterior: las rutas `/pedido`, `/pqr`, `/gerencia/vendedores`, `/gerencia/listas` y `/marketing` (si no las aplicó), la alarma de créditos excedentes de CPU y el presupuesto sin créditos.
    **No aplique y pregunte** si el plan borra o reemplaza algo, si toca RDS o si cambia algo que no esté en esta lista. Si cambia la plantilla de lanzamiento, faltaba aplicar lo de las fotos: los servidores se reemplazan y hay que esperar `Successful`, como en el paso 3 de «Activar las fotos en un entorno ya desplegado».
 4. **Desplegar** (Actions → *Desplegar* → Run workflow, sobre `main`, con el CI en verde). Espere a que quede en verde: el reemplazo de los servidores puede tardar hasta 30 minutos.
    **Si sale bien**, el último paso dice `Los servidores ya usan la versión nueva.`
    **Es normal durante esos minutos:** la interfaz se publica antes que los servidores, así que la interfaz nueva trabaja con la API anterior. En *Productos*, la lista se ve, pero sin categoría ni marca, y **todas las filas dicen «Sin fotos»**, aunque tengan fotos, porque la API anterior no envía esos datos. **Editar** muestra un error y **Nuevo producto** avisa que no se cargaron los proveedores y, al guardar, la API anterior lo rechaza: no se crea nada. No cree ni edite productos hasta que termine y recargue la página. Lo guardado no se daña. Estas descripciones salen de leer el código, no de ver la pantalla.
-   **Si queda en rojo,** no lo repita a ciegas: siga «Si *Desplegar* falla». Si los servidores nuevos no llegan a estar sanos, compruebe primero la versión de la base con el SQL del paso 2: el servidor nuevo no arranca con una base menor que 11.
+   **Si queda en rojo,** no lo repita a ciegas: siga «Si *Desplegar* falla». Si los servidores nuevos no llegan a estar sanos, compruebe primero la versión de la base con el SQL del paso 2: el servidor nuevo no arranca con una base menor que 12.
 
    **Cómo comprobarlo, con *Desplegar* en verde:**
    - `curl -s -o /dev/null -w '%{http_code}\n' https://<dominio>.cloudfront.net/api/proveedores` responde 401 (sin sesión). Es el resultado correcto. Si responde 404, todavía atiende la versión anterior, que no tiene esa ruta.
@@ -666,7 +732,7 @@ El orden es este: respaldo, migraciones, Terraform y *Desplegar*. **La aplicaci�
 ### Revertir
 El producto creado por error no se puede ocultar ni borrar desde la aplicación: se corrige con **Editar** (menos el SKU). Revertir la publicación no borra los productos ya creados; la aplicación anterior los muestra.
 
-**1. Servidores e interfaz.** *Desplegar* publica la imagen y la interfaz del mismo commit, así que repetir el despliegue anterior devuelve las dos. En GitHub: Actions → *Desplegar* → abra la ejecución en verde del SHA que anotó → «Re-run all jobs». GitHub usa el commit de esa ejecución, no el `main` actual, y lo permite hasta 30 días después de la ejecución original. La aplicación anterior funciona con la base en la 9, la 10 o la 11. La ruta de CloudFront puede quedarse. **Si la versión que publica es anterior al pedido web, siga «Volver a la versión anterior al pedido web»:** hay pedidos abiertos y datos de entrega que atender. **Sin probar en este repositorio.**
+**1. Servidores e interfaz.** *Desplegar* publica la imagen y la interfaz del mismo commit, así que repetir el despliegue anterior devuelve las dos. En GitHub: Actions → *Desplegar* → abra la ejecución en verde del SHA que anotó → «Re-run all jobs». GitHub usa el commit de esa ejecución, no el `main` actual, y lo permite hasta 30 días después de la ejecución original. La aplicación anterior funciona con la base en cualquiera de la 9 a la 12. La ruta de CloudFront puede quedarse. **Si la versión que publica es anterior al pedido web, siga «Volver a la versión anterior al pedido web»:** hay pedidos abiertos y datos de entrega que atender. **Sin probar en este repositorio.**
 - **Si sale bien** queda en verde, *Productos* desaparece del menú *Gerencia* y `/api/proveedores` responde 404 (con el `curl` de «Cómo comprobarlo»).
 - Si no permite repetirla, revierta la fusión en `main` con un PR, espere el CI en verde y lance *Desplegar*.
 - Para publicar otra vez la versión nueva, lance *Desplegar* sobre `main` con el cambio incluido (y, si retiró los permisos con el nivel 2, restáurelos antes: vea abajo).
@@ -682,7 +748,7 @@ DROP TRIGGER IF EXISTS auditar ON compatibilidades;
 COMMIT;
 ```
 - **Si sale bien** verá `REVOKE` dos veces y `DROP TRIGGER` dos veces. Repetirlo da el mismo resultado: es seguro.
-- **Compruebe** con el SQL del paso 2: `False | False | False | False` y ningún trigger. **La versión no cambia (9, 10 u 11): es correcto** y no hay que bajarla. `python -m app.db.cargar` **no** vuelve a aplicar la v9 con la base en 9 o más.
+- **Compruebe** con el SQL del paso 2: `False | False | False | False` y ningún trigger. **La versión no cambia (9 o mayor): es correcto** y no hay que bajarla. `python -m app.db.cargar` **no** vuelve a aplicar la v9 con la base en 9 o más.
 - Las filas de auditoría que los triggers ya escribieron se conservan.
 - **Antes de volver a publicar la versión nueva, restaure los permisos y los triggers.** Con la base en 9 o más y sin ellos, la aplicación arranca, pero falla («Ocurrió un error») al crear un proveedor nuevo o al quitar un vehículo de un producto. Con el túnel y `consulta` preparados, ejecute el archivo de la migración, que es idempotente, y repita el SQL del paso 2 (debe dar `True | True | False | False` y los dos triggers):
   ```bash
@@ -696,7 +762,7 @@ COMMIT;
 No oculta ni borra productos, no reordena fotos (la primera que se sube es la portada) y no cambia el SKU ni el precio de lista (se cambia en *Precios y reglas*). Si dos personas editan el mismo producto a la vez, queda el último guardado. Un producto con el precio exactamente en el mínimo puede cotizarse hasta 100 pesos por encima de su precio de lista, porque el piso de la cotización se redondea hacia arriba a la centena.
 
 ## Publicar la página PQR
-**`main` ya incluye también el pedido web (v11): siga «Publicar el pedido web»,** que publica a la vez *Vendedores*, *Productos*, *PQR* y el pedido, y use esta sección solo donde aquella la cita y para revertir. Diseño: [DESIGN-TABLAS-01](design/DESIGN-TABLAS-01.md), parte 2. Los pasos los ejecuta la dueña: ningún agente fusiona, migra producción, aplica Terraform ni despliega (GOV-AUTH-006). La aprobación APR-TABLAS-01 no los autoriza. Nada de esta sección se ha ejecutado en AWS.
+**`main` ya incluye también *Proveedores y festivos* (v11) y el pedido web (v12): siga «Publicar el pedido web»,** que publica todo a la vez, y use esta sección solo donde aquella la cita y para revertir. Diseño: [DESIGN-TABLAS-01](design/DESIGN-TABLAS-01.md), parte 2. Los pasos los ejecuta la dueña: ningún agente fusiona, migra producción, aplica Terraform ni despliega (GOV-AUTH-006). La aprobación APR-TABLAS-01 no los autoriza. Nada de esta sección se ha ejecutado en AWS.
 
 **Migración v10.** Agrega la tabla `pqr`, vacía, con sus permisos. No cambia filas y la aplicación anterior sigue funcionando. Compruébela después del paso 3 de «Publicar el pedido web»:
 ```sql
@@ -712,7 +778,7 @@ Si no coincide, deténgase.
 - Con un asesor y con gerencia, *PQR* abre y, con el estado «Todas», muestra las 10 históricas. No registre una PQR de prueba: no se puede borrar, solo cerrar.
 - **Avise al personal:** no escriba en una PQR el teléfono, la dirección ni las notas de entrega de un pedido web. El pedido los borra a los 30 días del cierre; una PQR no se borra.
 
-**Para revertir,** publique la versión anterior (nivel 1 de «Revertir», en la sección de Productos). **Si es anterior al pedido web, siga «Volver a la versión anterior al pedido web».** Funciona con la base en la versión 10 u 11. La tabla `pqr` queda sin uso y **no se borra**: las PQR registradas no se ven hasta volver a la versión nueva. Un respaldo con PQR registradas solo se restaura con código que incluya la v10.
+**Para revertir,** publique la versión anterior (nivel 1 de «Revertir», en la sección de Productos). **Si es anterior al pedido web, siga «Volver a la versión anterior al pedido web».** Funciona con la base en la versión 10 o mayor. La tabla `pqr` queda sin uso y **no se borra**: las PQR registradas no se ven hasta volver a la versión nueva. Un respaldo con PQR registradas solo se restaura con código que incluya la v10.
 
 ## Retiro (después de la calificación)
 1. Copia local de la base: `python -m scripts.respaldo` con `DATABASE_URL_ADMIN` apuntando a RDS por el túnel (misma URL del paso 9.4; deja un JSON en `respaldos/`; para comprobarlo, restáurelo en una base local: paso 1 de «Publicar el descuento por volumen y la página Marketing»).
@@ -748,4 +814,5 @@ Abre http://127.0.0.1:8080. Con `DATABASE_URL` en `.env` el backend usa Supabase
 7. **Migración v8 (descuento por volumen y margen, ADR-010).** Lea antes «Publicar el descuento por volumen y la página Marketing»: cambia precios.
 8. **Migración v9 (alta y edición de productos, ADR-011).** El mismo comando la aplica. Solo agrega dos permisos y dos triggers de auditoría. Lea antes «Publicar la página Productos».
 9. **Migración v10 (PQR).** Solo agrega la tabla `pqr`. Lea antes «Publicar la página PQR».
-10. **Migración v11 (pedido web, ADR-009).** La versión actual exige la 11: el mismo comando aplica las que falten, en orden. Lea antes «Publicar el pedido web».
+10. **Migración v11 (proveedores y festivos).** Solo agrega permisos y un trigger de auditoría. Lea antes «Publicar todo lo pendiente».
+11. **Migración v12 (pedido web, ADR-009).** La versión actual exige la 12: el mismo comando aplica las que falten, en orden. Lea antes «Publicar el pedido web».

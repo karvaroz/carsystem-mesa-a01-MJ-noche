@@ -1,5 +1,5 @@
 """Piezas del agente de WhatsApp sin base de datos: montos, códigos, horario y correo al vendedor."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -69,39 +69,85 @@ def _utc(y, mo, d, h, mi):
     return datetime(y, mo, d, h, mi, tzinfo=timezone.utc)
 
 
+NADA = frozenset()
+DIC_8 = frozenset({date(2026, 12, 8)})
+
+
 def test_en_horario_llama_en_15_minutos():
     martes_10am = _utc(2026, 12, 1, 15, 0)  # 10:00 Bogotá
-    assert horario.en_horario(martes_10am)
-    assert horario.llamar_antes_de(martes_10am).strftime("%H:%M") == "10:15"
-    assert horario.texto_plazo(martes_10am) == "en los próximos 15 minutos"
+    assert horario.en_horario(martes_10am, NADA)
+    assert horario.llamar_antes_de(martes_10am, NADA).strftime("%H:%M") == "10:15"
+    assert horario.texto_plazo(martes_10am, NADA) == "en los próximos 15 minutos"
 
 
 def test_fuera_de_horario_va_a_la_siguiente_apertura():
     martes_9pm = _utc(2026, 12, 2, 2, 0)  # martes 21:00 Bogotá
-    assert not horario.en_horario(martes_9pm)
-    assert horario.llamar_antes_de(martes_9pm).strftime("%a %H:%M") == "Wed 07:30"
-    assert horario.texto_plazo(martes_9pm) == "mañana desde las 7:30 a. m."
+    assert not horario.en_horario(martes_9pm, NADA)
+    assert horario.llamar_antes_de(martes_9pm, NADA).strftime("%a %H:%M") == "Wed 07:30"
+    assert horario.texto_plazo(martes_9pm, NADA) == "mañana desde las 7:30 a. m."
 
 
 def test_sabado_tarde_pasa_al_lunes():
     sabado_2pm = _utc(2026, 12, 5, 19, 0)  # sábado 14:00 Bogotá (cierra 13:00)
-    assert horario.llamar_antes_de(sabado_2pm).strftime("%a %H:%M") == "Mon 07:30"
-    assert horario.texto_plazo(sabado_2pm) == "el lunes desde las 7:30 a. m."
+    assert horario.llamar_antes_de(sabado_2pm, NADA).strftime("%a %H:%M") == "Mon 07:30"
+    assert horario.texto_plazo(sabado_2pm, NADA) == "el lunes desde las 7:30 a. m."
 
 
-@pytest.mark.parametrize("pedido, hasta", [
-    ("2026-12-02T10:00", "2026-12-03T18:00"),   # miércoles → jueves
-    ("2026-12-04T17:00", "2026-12-05T13:00"),   # viernes → sábado
-    ("2026-12-05T12:00", "2026-12-07T18:00"),   # sábado → lunes
-    ("2026-12-06T09:00", "2026-12-07T18:00")])  # domingo → lunes
-def test_cierre_siguiente_dia(pedido, hasta):
+def test_un_festivo_es_como_un_domingo():  # CA-10
+    martes_festivo_10am = _utc(2026, 12, 8, 15, 0)
+    assert not horario.en_horario(martes_festivo_10am, DIC_8) and horario.en_horario(martes_festivo_10am, NADA)
+    assert horario.llamar_antes_de(martes_festivo_10am, DIC_8).isoformat() == "2026-12-09T07:30:00-05:00"
+    assert horario.texto_plazo(martes_festivo_10am, DIC_8) == "mañana desde las 7:30 a. m."
+
+
+def test_la_vispera_despues_de_cerrar_salta_el_festivo():
+    lunes_7pm = _utc(2026, 12, 8, 0, 0)
+    assert horario.texto_plazo(lunes_7pm, DIC_8) == "el miércoles desde las 7:30 a. m."
+
+
+def test_sabado_tarde_con_lunes_festivo_pasa_al_martes():
+    sabado_2pm = _utc(2026, 10, 10, 19, 0)
+    assert horario.texto_plazo(sabado_2pm, frozenset({date(2026, 10, 12)})) == "el martes desde las 7:30 a. m."
+
+
+def test_un_cierre_largo_dice_la_fecha():
+    cerrado = frozenset(date(2026, 12, d) for d in range(14, 20))  # lunes 14 a sábado 19
+    assert horario.texto_plazo(_utc(2026, 12, 14, 15, 0), cerrado) == "el lunes 21 de diciembre desde las 7:30 a. m."
+
+
+def _fechas(*dias):
+    return frozenset(date.fromisoformat(d) for d in dias)
+
+
+@pytest.mark.parametrize("pedido, hasta, festivos", [
+    ("2026-12-02T10:00", "2026-12-03T18:00", NADA),   # miércoles → jueves
+    ("2026-12-04T17:00", "2026-12-05T13:00", NADA),   # viernes → sábado
+    ("2026-12-05T12:00", "2026-12-07T18:00", NADA),   # sábado → lunes
+    ("2026-12-06T09:00", "2026-12-07T18:00", NADA),   # domingo → lunes
+    ("2026-12-07T10:00", "2026-12-09T18:00", DIC_8),  # lunes, víspera de festivo → miércoles
+    ("2026-12-07T20:00", "2026-12-09T18:00", DIC_8),  # lo mismo, después de cerrar
+    ("2026-12-08T10:00", "2026-12-09T18:00", DIC_8),  # el festivo mismo → miércoles
+    ("2026-12-09T10:00", "2026-12-10T18:00", DIC_8),  # un festivo pasado no cuenta
+    ("2026-10-10T12:00", "2026-10-13T18:00", _fechas("2026-10-12")),  # sábado; domingo y lunes festivo, cerrados → martes
+    ("2026-10-11T12:00", "2026-10-13T18:00", _fechas("2026-10-12")),  # el domingo pegado al festivo → martes
+    ("2026-12-23T10:00", "2026-12-26T13:00", _fechas("2026-12-24", "2026-12-25")),  # dos festivos seguidos → sábado, hasta la 1
+    ("2026-12-24T10:00", "2026-12-28T18:00", _fechas("2026-12-25", "2026-12-26"))])  # dos festivos y un domingo → lunes
+def test_cierre_siguiente_dia(pedido, hasta, festivos):
     bogota = lambda t: datetime.fromisoformat(t).replace(tzinfo=horario.BOGOTA)
-    assert horario.cierre_siguiente_dia(bogota(pedido)) == bogota(hasta)
+    assert horario.cierre_siguiente_dia(bogota(pedido), festivos) == bogota(hasta)
 
 
 def test_cierre_siguiente_dia_cuenta_los_dias_de_bogota():
     miercoles_9pm = _utc(2026, 12, 3, 2, 0)  # en UTC ya es jueves; en Bogotá sigue siendo miércoles
-    assert horario.cierre_siguiente_dia(miercoles_9pm) == _utc(2026, 12, 3, 23, 0)
+    assert horario.cierre_siguiente_dia(miercoles_9pm, NADA) == _utc(2026, 12, 3, 23, 0)
+    lunes_9pm = _utc(2026, 12, 8, 2, 0)  # en UTC ya es el festivo
+    assert horario.cierre_siguiente_dia(lunes_9pm, DIC_8) == _utc(2026, 12, 9, 23, 0)
+
+
+def test_los_festivos_son_obligatorios():
+    for f in (horario.cierre_siguiente_dia, horario.texto_plazo, horario.llamar_antes_de, horario.siguiente_apertura, horario.en_horario):
+        with pytest.raises(TypeError):
+            f(_utc(2026, 12, 1, 15, 0))
 
 
 # ---------- Correo al vendedor ----------

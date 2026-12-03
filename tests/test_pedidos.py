@@ -1,9 +1,10 @@
-"""Pedido web (docs/design/pedido-web.md): tabla y vista de v11, unidades apartadas y pedido con enlace firmado."""
+"""Pedido web (docs/design/pedido-web.md): tabla y vista de v12, unidades apartadas y pedido con enlace firmado."""
 import dataclasses
 import json
 import logging
 import threading
 import time
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -20,7 +21,7 @@ from tests.conftest import entrar, solicitud
 from tests.test_multiproceso import clave_limite, crear_recordatorio_vencido
 
 ENVIAR = make.enviar  # el real: la prueba que usa el cliente lo reemplaza con `enviados`
-V11 = Path(__file__).resolve().parents[1] / "db" / "migraciones" / "v11.sql"
+V12 = Path(__file__).resolve().parents[1] / "db" / "migraciones" / "v12.sql"
 CON_2_PCT = 125_400  # FR-101 ($128.000) con el tramo de volumen del 2 %, desde 8 unidades ($1.024.000)
 
 
@@ -166,22 +167,22 @@ def test_pedidos_no_tiene_trigger_de_auditoria(cfg):
     assert conn.execute("SELECT 1 FROM pg_trigger WHERE tgrelid = 'carsystem.pedidos'::regclass AND NOT tgisinternal").fetchone() is None
 
 
-def test_v11_se_aplica_sobre_una_base_en_v10(cfg):
+def test_v12_se_aplica_sobre_una_base_en_v11(cfg):
     from app.db.conexion import preparar_base, version_esquema
     conn = conectar(cfg, cfg.database_url_admin)
     conn.execute("DROP VIEW disponible_actual")
     conn.execute("DROP TABLE pedidos")
-    conn.execute("UPDATE meta SET valor = '10' WHERE clave = 'version_esquema'")
+    conn.execute("UPDATE meta SET valor = '11' WHERE clave = 'version_esquema'")
     assert preparar_base(conn) is False
-    assert version_esquema(conn) == 11
+    assert version_esquema(conn) == 12
     assert conn.execute("SELECT count(*) FROM pedidos").fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM disponible_actual").fetchone()[0] > 0
 
 
-def test_v11_se_puede_aplicar_dos_veces(cfg):
+def test_v12_se_puede_aplicar_dos_veces(cfg):
     with psycopg.connect(cfg.database_url_admin, autocommit=True) as c:
-        c.execute(V11.read_text(encoding="utf-8"))
-        c.execute(V11.read_text(encoding="utf-8"))
+        c.execute(V12.read_text(encoding="utf-8"))
+        c.execute(V12.read_text(encoding="utf-8"))
 
 
 def test_los_nombres_de_los_productos_son_obligatorios(cliente, cfg):
@@ -1404,6 +1405,78 @@ def test_un_conteo_bajo_no_deja_entregar_lo_confirmado_por_otro(cliente, cfg):
     conectar(cfg).execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, nota) VALUES ('FR-101', 'garantia', -3, 'prueba')")
     h = entrar(cliente, "asesor1")
     assert [marca(ganar(cliente, h, x, DE_SOBRA)) for x in (a, b)] == [None, None]  # 9 − 5 del otro < 5
+
+
+# ---------- La reserva y el plazo saltan los festivos (PD-03) ----------
+
+def poner_reloj(monkeypatch, bogota: str) -> None:
+    """La hora que leen el pedido, su plazo y la página de festivos. La base y la vigencia siguen con la real."""
+    from app.agente import horario
+    from app.api import listas
+    from app.api import pedidos as api_pedidos
+    from app.reglas import pedidos
+
+    momento = datetime.fromisoformat(bogota).replace(tzinfo=horario.BOGOTA)
+
+    class Reloj(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return momento.astimezone(tz)
+
+    monkeypatch.setattr(pedidos, "datetime", Reloj)
+    monkeypatch.setattr(api_pedidos, "datetime", Reloj)
+    monkeypatch.setattr(listas, "_reloj", lambda: momento.astimezone(timezone.utc))
+
+
+@pytest.mark.parametrize("ahora, plazo", [
+    ("2026-12-07T10:00", "en los próximos 15 minutos"),          # lunes: el martes 8 es festivo
+    ("2026-12-07T19:00", "el miércoles desde las 7:30 a. m."),
+    ("2026-12-08T10:00", "mañana desde las 7:30 a. m.")])        # el festivo mismo
+def test_un_pedido_junto_a_un_festivo_aparta_hasta_el_miercoles(cliente, enviados, monkeypatch, ahora, plazo):
+    """Con los festivos que trae la base, no con unos de la prueba."""
+    poner_reloj(monkeypatch, ahora)
+    cot = cotizar(cliente)
+    enviados.clear()
+    r = pedir(cliente, cot)
+    assert r.status_code == 201, r.text
+    assert r.json()["pedido"]["reservado_hasta"] == "2026-12-09T23:00:00Z" and r.json()["plazo"] == plazo  # miércoles, 6 p. m.
+    assert [d["plazo"] for tipo, d in enviados if tipo == "pedido"] == [plazo]
+
+
+def test_un_festivo_registrado_despues_no_cambia_las_reservas_que_ya_existen(cliente, monkeypatch):
+    """La fecha prometida se guarda con el pedido: agregar o quitar un festivo solo cuenta para los pedidos siguientes."""
+    poner_reloj(monkeypatch, "2026-12-09T10:00")
+    hasta = lambda c: cliente.get("/api/pedido", headers=enlace(c)).json()["pedido"]["reservado_hasta"]
+    antes, despues, al_final = cotizaciones(cliente, 3)
+    assert pedir(cliente, antes).status_code == 201 and hasta(antes) == "2026-12-10T23:00:00Z"
+    h = entrar(cliente, "gerente1")
+    assert cliente.post("/api/festivos", json={"fecha": "2026-12-10", "nombre": "Día cívico"}, headers=h).status_code == 201
+    assert hasta(antes) == "2026-12-10T23:00:00Z"  # vence en el festivo: el pedido sigue en la bandeja
+    assert antes["id"] in [f["id"] for f in cliente.get("/api/bandeja").json()]
+    assert pedir(cliente, despues).status_code == 201 and hasta(despues) == "2026-12-11T23:00:00Z"
+    assert cliente.delete("/api/festivos/2026-12-10", headers=h).status_code == 204
+    assert hasta(despues) == "2026-12-11T23:00:00Z"
+    assert pedir(cliente, al_final).status_code == 201 and hasta(al_final) == "2026-12-10T23:00:00Z"
+
+
+def test_los_festivos_de_la_reserva_se_leen_dentro_de_la_transaccion(cliente, cfg, monkeypatch):
+    """Con el bloqueo global tomado, el mismo que toma gerencia para cambiar un festivo."""
+    from app.agente import horario
+    from app.api.pedidos import PedidoIn
+    from app.reglas import pedidos
+
+    cot, leer, estados = cotizar(cliente), horario.festivos_de, []
+
+    def anotar(conn):
+        estados.append(conn._conn.info.transaction_status)
+        otro = conectar(cfg)
+        assert otro.execute("SELECT pg_try_advisory_lock(?)", (_BLOQUEO_ESCRITURA,)).fetchone()[0] == 0
+        otro.close()
+        return leer(conn)
+
+    monkeypatch.setattr(horario, "festivos_de", anotar)
+    assert pedidos.crear(conectar(cfg), cot["id"], PedidoIn(**cuerpo()), "203.0.113.9") is True
+    assert estados == [psycopg.pq.TransactionStatus.INTRANS]
 
 
 # ---------- Una PQR sobre una venta que fue un pedido web ----------

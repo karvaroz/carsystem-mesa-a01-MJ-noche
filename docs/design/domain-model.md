@@ -12,7 +12,7 @@ Marcas: **[H]** hecho verificado en las fuentes · **[S]** supuesto · **[D]** d
 |---|---|---|---|
 | `cliente` | Talleres y particulares [H: CLI-01 segmento] | Ninguna | Buscar en el catálogo, enviar una solicitud, darse de baja del seguimiento |
 | `asesor` | Área comercial (E02–E05) [H: 01-nuestra-empresa] | Usuario y contraseña | Ver la bandeja, editar y confirmar borradores, cerrar solicitudes; registrar, actualizar y cerrar PQR |
-| `gerencia` | Gerencia (E01) [H] | Usuario y contraseña | Todo lo del asesor, más cambiar precios y reglas, ver RFM, gestionar usuarios, ver auditoría y reabrir PQR |
+| `gerencia` | Gerencia (E01) [H] | Usuario y contraseña | Todo lo del asesor, más cambiar precios y reglas, ver RFM, gestionar usuarios, mantener proveedores y festivos, ver auditoría y reabrir PQR |
 | `sistema` | Procesos internos de la API | — | Calcular precios, llamar a Gemini y a Make, programar recordatorios |
 | `powerbi` | Power BI Desktop | Ninguna o token de solo lectura [DD-11] | Leer `/api/kpi` |
 
@@ -24,13 +24,14 @@ La coordinación comercial autoriza hoy los descuentos a talleres [H: 03-operaci
 |---|---|---|---|
 | Producto | Una referencia del catálogo: SKU, nombre, categoría, precio de lista con IVA, marca, garantía y proveedor. Las 12 iniciales vienen de la carga; desde v9 gerencia agrega más y corrige sus datos (el SKU no cambia, el precio se cambia en *Precios y reglas*). No se oculta ni se borra | gerencia | `productos.csv` [H] y la página *Productos* ([DESIGN-PROD-01](DESIGN-PROD-01.md)) |
 | Compatibilidad | SKU ↔ (marca, línea, año desde/hasta, motor, nota), normalizada a mano desde el texto libre. Desde v9 gerencia la escribe en el formulario del producto; «requiere asesor» lo calcula la API (falta marca, línea o algún año) | gerencia | Derivada de `productos.compatibilidad` [S: normalización manual] |
-| Proveedor | Nombre comercial de quien surte el producto; se escribe en el formulario de producto y solo lo ve gerencia. No se edita ni se borra desde la aplicación | gerencia | Tabla de v3; desde v9 la API puede crear proveedores (ADR-011) |
+| Proveedor | Nombre comercial de quien surte el producto; se agrega en el formulario de producto o en *Proveedores y festivos* y solo lo ve gerencia. Su nombre se corrige y cambia en todos sus productos; no se repite (sin distinguir mayúsculas) y nunca se borra | gerencia | Tabla de v3; desde v9 la API puede crear proveedores (ADR-011) y desde v11, cambiar su nombre |
+| Festivo | Fecha y nombre de un día en que no se atiende, completo. Solo se agregan, corrigen y borran fechas desde mañana (Bogotá): las demás ya afectaron plazos e indicadores | gerencia | Tabla de v3, con los de julio a diciembre de 2026; desde v11 se mantiene en *Proveedores y festivos* ([DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §5.3) |
 | Existencia | Saldo por SKU: mínimo, tiempo de reposición, costo promedio | sistema (por movimientos) | `inventario.csv`, saldo inicial = `stock_fisico` [H + K-5] |
 | MovimientoStock | Entrada, salida por venta o ajuste; el saldo se calcula, no se edita | sistema / gerencia (ajuste) | Propuesta §4.5 [H] |
 | Cliente | Ficha: segmento, condición de pago, autorización de datos | sistema (al crear la solicitud), gerencia | `clientes.csv` [H] |
 | Solicitud | Pedido de precio de un cliente por un canal, con su reloj | cliente (crea) · asesor (avanza) | Nueva |
 | SolicitudItem | Cada referencia pedida o añadida (venta cruzada) | cliente / asesor | Nueva (RD-16) |
-| Pedido | La decisión de compra del cliente en la web sobre una cotización con precio: entrega, contacto, total aceptado y hasta cuándo se apartan las unidades ([pedido-web.md](pedido-web.md)) | cliente (crea, con su enlace) | v11 |
+| Pedido | La decisión de compra del cliente en la web sobre una cotización con precio: entrega, contacto, total aceptado y hasta cuándo se apartan las unidades ([pedido-web.md](pedido-web.md)) | cliente (crea, con su enlace) | v12 |
 | Cierre | Resultado final: ganada (con venta) o perdida (con motivo) | asesor | Nueva |
 | Recordatorio | Mensaje de seguimiento, con versión A/B y resultado | sistema | Nueva (T-19) |
 | Campaña | Código de campaña, inversión y métricas | gerencia | `campanas.csv` [H] |
@@ -92,11 +93,11 @@ stateDiagram-v2
 | BR-06 | Seguimiento solo con autorización separada; máximo 2 recordatorios; baja en cualquier momento; plazo configurable (2 min para el jurado) | SEC-11, R4-02 · plazo de producción [DD-06] |
 | BR-07 | A Gemini solo van texto de la solicitud, vehículo y referencias; nunca teléfono, correo ni nombre | SEC-05, SEC-12 |
 | BR-08 | Solo gerencia cambia precios, reglas y usuarios y ve RFM | SEC-02, SEC-13 |
-| BR-09 | Tiempos en UTC; se reportan en horas corridas y, aparte, en horas hábiles (lun–vie 7:30–18:00, sáb 7:30–13:00) | RD-14, RD-15 [H: PDF p. 3] |
+| BR-09 | Tiempos en UTC; se reportan en horas corridas y, aparte, en horas hábiles (lun–vie 7:30–18:00, sáb 7:30–13:00). Un festivo cuenta como domingo: cerrado todo el día. El plazo de llamada que prometen el agente de WhatsApp y el pedido web usa el mismo horario | RD-14, RD-15 [H: PDF p. 3] · festivos: APR-TABLAS-01 (D5 y D6) |
 | BR-10 | Alerta de ROAS solo para campañas de pauta (inversión > 0) bajo el umbral | NEG-03, RD-13 · umbral [DD-05] |
 | BR-11 | Solo se pide en la web una cotización en `precio_enviado`, vigente y sin compra confirmada por WhatsApp. Al revés, con pedido web el agente de WhatsApp no la modifica, prepara ni confirma | RP-01, RP-07 |
 | BR-12 | Disponible = saldo − reservado, nunca menos de 0. Reservado: los pedidos abiertos que están confirmados o cuya `reservado_hasta` no ha pasado | RP-03 |
-| BR-13 | La reserva sin confirmar dura hasta el cierre del siguiente día de atención. Al vencer libera las unidades, pero no cancela el pedido | RP-03 · PD-03 |
+| BR-13 | La reserva sin confirmar dura hasta el cierre del siguiente día de atención: salta domingos y los festivos registrados al hacer el pedido. Al vencer libera las unidades, pero no cancela el pedido | RP-03 · PD-03 |
 | BR-14 | Confirmar un pedido revisa **siempre** las unidades de todos sus productos, aunque la reserva siga activa: hacen falta saldo − lo apartado por **otros pedidos confirmados**. Lo que apartan otros pedidos sin confirmar no lo impide. Si no alcanza, 409 con el producto y las unidades que quedan | RP-06 · decisión del dueño, 2026-12-02 |
 | BR-15 | Cerrar una venta, propia o de mostrador, no puede usar unidades apartadas por **otros** pedidos confirmados. Las de pedidos sin confirmar, solo con BR-19, salvo para entregar las unidades de un pedido propio ya confirmado | RP-06 |
 | BR-16 | Al crear el pedido se cancelan los recordatorios pendientes; cada uno se vuelve a revisar justo antes de enviarlo | RP-01 |
@@ -127,6 +128,10 @@ stateDiagram-v2
 | Dos personas continúan la misma PQR histórica a la vez | Se crea una sola; la otra persona recibe 409 con el código de la creada |
 | Una persona cierra una PQR mientras otra la edita | La edición recibe 409 y no cambia nada |
 | Dos personas editan la misma PQR abierta | Vale lo que guarda la última, como en clientes y campañas |
+| Compra confirmada la víspera de un festivo, después de cerrar | El agente promete el siguiente día de atención después del festivo, con su nombre («el miércoles desde las 7:30 a. m.»). Si faltan 7 días o más, agrega la fecha |
+| Se agrega o se quita un festivo con pedidos web ya hechos | Sus reservas no cambian: la fecha prometida se guarda con el pedido. Solo cuenta para los pedidos siguientes. Si una vence en ese festivo, el pedido sigue en la bandeja y se puede confirmar si hay unidades |
+| Nadie cargó los festivos del año siguiente | La página lo avisa; esos días cuentan como de atención normal |
+| Dos personas agregan el mismo proveedor a la vez, con distintas mayúsculas | Se crea uno; la otra persona recibe 409 |
 | Recordatorio para un cliente que se dio de baja | No se envía (verificación al momento del envío) |
 
 ## 6. Comprobación cruzada (ARC-DES-011)

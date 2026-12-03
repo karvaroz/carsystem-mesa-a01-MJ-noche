@@ -112,7 +112,7 @@ def crear_pedido(datos: PedidoIn, request: Request, response: Response, sid: int
     ip = ip_cliente(request, cfg)
     if not request.app.state.limitador.permitir(f"ped:{ip}", cfg.limite_solicitudes_10min, 600):
         raise HTTPException(429, "Demasiados intentos. Intente más tarde.")
-    plazo = horario.texto_plazo(datetime.now(timezone.utc))
+    plazo = horario.texto_plazo(datetime.now(timezone.utc), horario.festivos_de(conn))
     creado = pedidos.crear(conn, sid, datos, conexion_de(ip))
     try:
         respuesta = pedidos.vista(conn, sid)

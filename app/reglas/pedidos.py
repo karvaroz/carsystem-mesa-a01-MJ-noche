@@ -1,7 +1,7 @@
 """Pedido web: unidades apartadas, creación y confirmación del pedido (docs/design/pedido-web.md BR-11 a BR-16 y BR-19 a BR-21).
 
 Una reserva está activa mientras la solicitud siga en precio_enviado y el pedido esté confirmado o su reservado_hasta no haya
-pasado. reserva_activa es la única definición en Python; la vista disponible_actual (db/migraciones/v11.sql) dice lo mismo en SQL
+pasado. reserva_activa es la única definición en Python; la vista disponible_actual (db/migraciones/v12.sql) dice lo mismo en SQL
 y tests/test_pedidos.py comprueba que coinciden. El saldo (movimientos_stock) no cambia: el reorden sigue usándolo."""
 from datetime import datetime, timezone
 
@@ -218,7 +218,7 @@ def crear(conn, solicitud_id: int, datos, conexion: str) -> bool:
             " reservado_hasta, nombres_productos) VALUES (?, ?, ?, ?, ?, ?, ?, now(), ?, (SELECT jsonb_object_agg(i.sku, p.nombre)"
             " FROM solicitud_items i JOIN productos p ON p.sku = i.sku WHERE i.solicitud_id = ?))",
             (solicitud_id, datos.entrega, datos.telefono, datos.municipio, datos.direccion, datos.notas, s["total"],
-             horario.cierre_siguiente_dia(datetime.now(timezone.utc)), solicitud_id))
+             horario.cierre_siguiente_dia(datetime.now(timezone.utc), horario.festivos_de(conn)), solicitud_id))
         _anotar_en_el_dia(conn, conexion)
         conn.execute("UPDATE recordatorios SET cancelado = true WHERE solicitud_id = ? AND enviado_en IS NULL", (solicitud_id,))
         auditar(conn, None, "pedido_web", "solicitudes", solicitud_id, None, {"entrega": datos.entrega})  # sin datos personales

@@ -202,7 +202,7 @@ def test_respaldo_anterior_a_v4_se_restaura(cliente, cfg, tmp_path, base_vacia):
     respaldo.restaurar(copia, cfg, base_vacia)
     destino = conectar(cfg, base_vacia)
     assert destino.execute("SELECT DISTINCT origen FROM solicitud_items").fetchall() == [{"origen": "web"}]
-    assert destino.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "11"
+    assert destino.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "12"
 
 
 def test_las_migraciones_van_seguidas_hasta_la_version():
@@ -237,10 +237,10 @@ def consulta_de_la_guia(conn) -> tuple:
     conn.execute("SET search_path TO public")  # la función `consulta` de la guía no fija esquema
     f = conn.execute(guia[guia.rindex("```sql", 0, fin) + 6:guia.index(";", fin)]).fetchone()
     conn.execute("SET search_path TO carsystem, pg_temp")
-    return bool(f["volumen"]), bool(f["productos"]), f["pqr"], f["pedidos"], bool(f["nombres"])
+    return bool(f["volumen"]), bool(f["productos"]), f["pqr"], bool(f["festivos"]), f["pedidos"], bool(f["nombres"])
 
 
-COMPLETA = (True, True, "carsystem.pqr", "carsystem.pedidos", True)
+COMPLETA = (True, True, "carsystem.pqr", True, "carsystem.pedidos", True)
 
 
 def la_guia_dice(conn) -> str | None:
@@ -250,7 +250,7 @@ def la_guia_dice(conn) -> str | None:
 
     guia = (RAIZ / "docs" / "despliegue.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1].split("\n2. **Respaldo.**")[0]
     tabla = [[celda.strip(" `") for celda in linea.strip().strip("|").split("|")] for linea in guia.splitlines() if linea.startswith("   |")]
-    assert tabla[0] == ["Versión", "volumen", "productos", "pqr", "pedidos", "nombres", "Qué hacer"] and len(tabla) == 7
+    assert tabla[0] == ["Versión", "volumen", "productos", "pqr", "festivos", "pedidos", "nombres", "Qué hacer"] and len(tabla) == 8
     assert "**Con cualquier otra combinación, deténgase y pregunte.**" in guia
     version = version_esquema(conn)
     leido = ["Menor que 8" if version < 8 else str(version), *map(str, consulta_de_la_guia(conn))]
@@ -258,7 +258,7 @@ def la_guia_dice(conn) -> str | None:
 
 
 def productos_de_v9(conn) -> tuple:
-    """Los dos permisos y los triggers de la v9 de Productos: una base en 11 sin ellos no podría editar productos."""
+    """Los dos permisos y los triggers de la v9 de Productos: una base en 12 sin ellos no podría editar productos."""
     return tuple(conn.execute(
         "SELECT has_column_privilege('carsystem_api', 'carsystem.proveedores', 'nombre', 'INSERT') AS a,"
         " has_table_privilege('carsystem_api', 'carsystem.compatibilidades', 'DELETE') AS b, (SELECT COUNT(*) FROM pg_trigger"
@@ -266,10 +266,21 @@ def productos_de_v9(conn) -> tuple:
     ).fetchone().values())
 
 
-def efectos_de_v8_a_v11(conn) -> None:
+def listas_de_v11(conn) -> tuple:
+    """Cambiar el nombre de un proveedor (no la fila entera), los tres permisos de festivos y su trigger de auditoría."""
+    return tuple(conn.execute(
+        "SELECT has_column_privilege('carsystem_api', 'carsystem.proveedores', 'nombre', 'UPDATE') AS a,"
+        " has_column_privilege('carsystem_api', 'carsystem.proveedores', 'proveedor_id', 'UPDATE') AS b,"
+        " has_table_privilege('carsystem_api', 'carsystem.festivos', 'INSERT') AS c,"
+        " has_table_privilege('carsystem_api', 'carsystem.festivos', 'UPDATE') AS d,"
+        " has_table_privilege('carsystem_api', 'carsystem.festivos', 'DELETE') AS e, (SELECT COUNT(*) FROM pg_trigger"
+        " WHERE tgname = 'auditar' AND tgrelid = 'carsystem.festivos'::regclass) AS f").fetchone().values())
+
+
+def efectos_de_v8_a_v12(conn) -> None:
     from app.db.conexion import version_esquema
 
-    assert version_esquema(conn) == 11
+    assert version_esquema(conn) == 12
     tramos = conn.execute("SELECT subtotal_minimo_cop, porcentaje FROM reglas_precio WHERE tipo = 'volumen' AND activo ORDER BY 1").fetchall()
     assert [tuple(t.values()) for t in tramos] == [(500_000, 1), (1_000_000, 2), (2_000_000, 3)]
     assert conn.execute("SELECT COUNT(*) FROM reglas_precio WHERE tipo = 'margen_minimo' AND porcentaje = 36.99").fetchone()[0] == 1
@@ -293,10 +304,11 @@ def efectos_de_v8_a_v11(conn) -> None:
     reglas_pqr = {f[0] for f in conn.execute("SELECT conname FROM pg_constraint WHERE conrelid = 'carsystem.pqr'::regclass").fetchall()}
     assert {"pqr_hist_unica", "pqr_cierre_completo"} <= reglas_pqr
     assert conn.execute("SELECT COUNT(*) FROM hist_pqr").fetchone()[0] == 10
-    assert productos_de_v9(conn) == (1, 1, 2)
+    assert productos_de_v9(conn) == (1, 1, 2) and listas_de_v11(conn) == (1, 0, 1, 1, 1, 1)
+    assert conn.execute("SELECT nombre FROM festivos WHERE fecha = '2026-12-08'").fetchone()[0] == "Inmaculada Concepción"
 
 
-@pytest.mark.parametrize("version", [6, 7, 8, 9, 10])
+@pytest.mark.parametrize("version", [6, 7, 8, 9, 10, 11])
 def test_una_base_anterior_recibe_lo_que_falta_en_orden(cfg, base_vacia, monkeypatch, version):
     from app.db.conexion import preparar_base
 
@@ -304,39 +316,42 @@ def test_una_base_anterior_recibe_lo_que_falta_en_orden(cfg, base_vacia, monkeyp
     tabla = lambda: conn.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'pedidos'").fetchone()
     volumen = lambda: conn.execute("SELECT 1 FROM information_schema.columns WHERE column_name = 'subtotal_minimo_cop'").fetchone()
     assert tabla() is None and (volumen() is None) == (version < 8) and productos_de_v9(conn) == ((1, 1, 2) if version >= 9 else (0, 0, 0))
-    assert consulta_de_la_guia(conn) == (version >= 8, version >= 9, "carsystem.pqr" if version >= 10 else None, None, False)
+    assert listas_de_v11(conn) == ((1, 0, 1, 1, 1, 1) if version >= 11 else (0, 0, 0, 0, 0, 0))
+    assert consulta_de_la_guia(conn) == (version >= 8, version >= 9, "carsystem.pqr" if version >= 10 else None, version >= 11, None, False)
     assert la_guia_dice(conn).startswith("Siga")
     assert preparar_base(conn) is False
-    efectos_de_v8_a_v11(conn)
+    efectos_de_v8_a_v12(conn)
     reglas = conn.execute("SELECT COUNT(*) FROM reglas_precio").fetchone()[0]
     assert preparar_base(conn) is False  # repetirlo no cambia nada
-    efectos_de_v8_a_v11(conn)
+    efectos_de_v8_a_v12(conn)
     assert conn.execute("SELECT COUNT(*) FROM reglas_precio").fetchone()[0] == reglas
     assert consulta_de_la_guia(conn) == COMPLETA and la_guia_dice(conn).startswith("Las migraciones ya se aplicaron")
 
 
 @pytest.mark.parametrize("cargar_antes", [False, True])
-@pytest.mark.parametrize("base, dice", [(8, "9"), (8, "10"), (9, "10"), (10, "11")])
-def test_una_base_de_desarrollo_de_la_rama_se_reconoce_y_se_crea_de_nuevo(cfg, base_vacia, monkeypatch, base, dice, cargar_antes):
-    """El pedido web se llamó v9 y después v10 mientras se desarrolló, y su tabla no tenía nombres_productos. (8, "9"): pedidos sin los
-    permisos de Productos ni PQR; (8, "10"): la misma después de otro `cargar` de la rama; (9, "10"): pedidos con Productos y sin PQR;
-    (10, "11"): todo, salvo la columna. CREATE TABLE IF NOT EXISTS no la agrega: ninguna se arregla con `cargar`."""
+@pytest.mark.parametrize("base, dice, nombres", [(8, "9", False), (8, "10", False), (9, "10", False), (10, "11", False), (10, "11", True)])
+def test_una_base_de_desarrollo_de_la_rama_se_reconoce_y_se_crea_de_nuevo(cfg, base_vacia, monkeypatch, base, dice, nombres, cargar_antes):
+    """El pedido web se llamó v9, v10 y v11 mientras se desarrolló, y al principio su tabla no tenía nombres_productos. (8, "9"): pedidos
+    sin los permisos de Productos ni PQR; (8, "10"): la misma después de otro `cargar` de la rama; (9, "10"): pedidos con Productos y sin
+    PQR; (10, "11"): pedidos sin Proveedores y festivos, con la columna o sin ella. Ninguna se arregla con `cargar`: CREATE TABLE IF NOT
+    EXISTS no agrega la columna, y las migraciones con un número que la base ya pasó no se aplican."""
     from app.db.conexion import RAIZ_DB, preparar_base, version_esquema
 
-    hoy = (RAIZ_DB / "migraciones" / "v11.sql").read_text(encoding="utf-8")
-    vieja = "".join(linea for linea in hoy.splitlines(keepends=True) if "nombres_productos" not in linea)
-    assert vieja.count("\n") == hoy.count("\n") - 1
+    hoy = (RAIZ_DB / "migraciones" / "v12.sql").read_text(encoding="utf-8")
+    vieja = hoy if nombres else "".join(linea for linea in hoy.splitlines(keepends=True) if "nombres_productos" not in linea)
+    assert vieja.count("\n") == hoy.count("\n") - (not nombres)
     conn = base_en(monkeypatch, cfg, base_vacia, base)
-    conn.executescript(vieja.replace("'11'", f"'{dice}'"))
+    conn.executescript(vieja.replace("'12'", f"'{dice}'"))
     assert version_esquema(conn) == int(dice)
-    assert consulta_de_la_guia(conn) == (True, base >= 9, "carsystem.pqr" if base >= 10 else None, "carsystem.pedidos", False)
+    assert consulta_de_la_guia(conn) == (True, base >= 9, "carsystem.pqr" if base >= 10 else None, False, "carsystem.pedidos", nombres)
     assert la_guia_dice(conn) is None
-    if cargar_antes:  # quien no leyó la guía: queda en 11 y sin la columna, y la guía también manda detenerse
+    if cargar_antes:  # quien no leyó la guía: queda en 12 con algo menos, y la guía también manda detenerse
         preparar_base(conn)
-        assert version_esquema(conn) == 11 and consulta_de_la_guia(conn)[3:] == ("carsystem.pedidos", False) and la_guia_dice(conn) is None
+        assert version_esquema(conn) == 12 and consulta_de_la_guia(conn) != COMPLETA and la_guia_dice(conn) is None
+        assert consulta_de_la_guia(conn)[4:] == ("carsystem.pedidos", nombres)
     conn.execute("DROP SCHEMA carsystem CASCADE")  # el remedio de la guía, solo en desarrollo
     assert preparar_base(conn) is True
-    efectos_de_v8_a_v11(conn)
+    efectos_de_v8_a_v12(conn)
     assert consulta_de_la_guia(conn) == COMPLETA and la_guia_dice(conn).startswith("Las migraciones ya se aplicaron")
 
 
@@ -350,7 +365,7 @@ def test_la_guia_manda_crear_de_nuevo_solo_las_bases_de_desarrollo():
     assert "nombres_productos" in comprobar
 
 
-@pytest.mark.parametrize("version", [6, 7, 8, 9, 10])
+@pytest.mark.parametrize("version", [6, 7, 8, 9, 10, 11])
 def test_un_respaldo_anterior_a_los_pedidos_se_restaura_con_lo_que_falta(cfg, base_vacia, tmp_path, monkeypatch, version):
     import dataclasses
 
@@ -363,7 +378,7 @@ def test_un_respaldo_anterior_a_los_pedidos_se_restaura_con_lo_que_falta(cfg, ba
     conn.execute("DROP SCHEMA carsystem CASCADE")
     conn.close()
     respaldo.restaurar(copia, cfg, base_vacia)
-    efectos_de_v8_a_v11(conectar(cfg, base_vacia))
+    efectos_de_v8_a_v12(conectar(cfg, base_vacia))
     bien, lineas = respaldo.comparar(antes, respaldo.conteos(cfg, base_vacia), version)
     assert bien and "  pedidos: tabla nueva, 0 filas" in lineas, lineas
     assert ("  pqr: tabla nueva, 0 filas" in lineas) == (version < 10), lineas
@@ -386,7 +401,7 @@ def test_respaldo_con_pedidos_y_tramos(cliente, cfg, tmp_path, base_vacia):
     assert cliente.post(f"/api/solicitudes/{cot['id']}/pedido/confirmar", headers=h).status_code == 200
     copia = respaldo.respaldar(cfg, tmp_path)
     respaldo.restaurar(copia, cfg, base_vacia)
-    assert respaldo.comparar(respaldo.conteos(cfg), respaldo.conteos(cfg, base_vacia), 11) == (True, ["OK, mismos conteos"])
+    assert respaldo.comparar(respaldo.conteos(cfg), respaldo.conteos(cfg, base_vacia), 12) == (True, ["OK, mismos conteos"])
     destino = conectar(cfg, base_vacia)
     for consulta in ("SELECT * FROM pedidos", "SELECT * FROM disponible_actual ORDER BY sku", "SELECT * FROM solicitud_items ORDER BY item_id",
                      "SELECT * FROM reglas_precio ORDER BY regla_id"):
@@ -397,9 +412,9 @@ def test_respaldo_con_pedidos_y_tramos(cliente, cfg, tmp_path, base_vacia):
 
 
 @pytest.mark.parametrize("origen, destino, version, ok, textos", [
-    ({"a": 2, "b": 5}, {"a": 2, "b": 5}, 10, True, ["mismos conteos"]),
-    ({"a": 2, "b": 5}, {"a": 2, "b": 6}, 10, False, ["b: 5 en la base, 6 en la copia"]),
-    ({"a": 2}, {"a": 2, "c": 0}, 10, False, ["c: no está en la base, 0 en la copia"]),
+    ({"a": 2, "b": 5}, {"a": 2, "b": 5}, 11, True, ["mismos conteos"]),
+    ({"a": 2, "b": 5}, {"a": 2, "b": 6}, 11, False, ["b: 5 en la base, 6 en la copia"]),
+    ({"a": 2}, {"a": 2, "c": 0}, 11, False, ["c: no está en la base, 0 en la copia"]),
     ({"a": 2, "b": 5}, {"a": 2, "b": 9}, 7, True, ["b: 4 más (5 → 9)", "migraciones"]),
     ({"a": 2, "b": 5}, {"a": 2, "b": 5, "c": 3}, 7, True, ["c: tabla nueva, 3 filas", "migraciones"]),
     ({"a": 2, "b": 5}, {"a": 2, "b": 5}, 7, True, ["mismos conteos"]),
@@ -410,13 +425,13 @@ def test_respaldo_con_pedidos_y_tramos(cliente, cfg, tmp_path, base_vacia):
 def test_comparar_conteos_del_respaldo(origen, destino, version, ok, textos):
     from scripts.respaldo import comparar
 
-    bien, lineas = comparar(origen, destino, version, 10)
+    bien, lineas = comparar(origen, destino, version, 11)
     assert bien is ok
     assert lineas[0].startswith("OK" if ok else "ERROR")
     assert all(t in "\n".join(lineas) for t in textos)
 
 
-@pytest.mark.parametrize("version, perder, codigo", [(11, False, 0), (7, False, 0), (7, True, 1)])
+@pytest.mark.parametrize("version, perder, codigo", [(12, False, 0), (7, False, 0), (7, True, 1)])
 def test_probar_respaldo_segun_la_version(cfg, tmp_path, monkeypatch, capsys, version, perder, codigo):
     """Un respaldo de la versión 7 gana al restaurarse las cuatro reglas de v8 y su auditoría: no es un error."""
     from scripts import respaldo
