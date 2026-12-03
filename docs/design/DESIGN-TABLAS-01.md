@@ -366,3 +366,4 @@ Las secciones 1 a 14 son las aprobadas. En las diferencias de esta tabla vale el
 |---|---|---|
 | 1 | Columna «Última asignación» y «Sin asignaciones» en Vendedores (5.1) | «Último turno» y «Sin turnos aún»: la fecha solo cambia con el turno automático del agente, no cuando gerencia cambia el vendedor a mano |
 | 1 | La conversación muestra los mensajes en orden (5.1) | Igual, y se abre en el mensaje más reciente |
+| 2 | La parte 2 espera a que la v9 de `feat/pedido-web` esté en `main` (6.1 y 10) | La tabla `pqr` sigue siendo la **v10**, pero la v9 es la de Productos, y `feat/pedido-web` toma la v11. PQR se construyó antes de que se fusionara ninguna de las dos (con el número provisional v11) y se fusiona antes que el pedido web. Decidido por la dueña el 2026-12-03. Las migraciones de las partes 3 y 4 se corren: v12 y v13 |
