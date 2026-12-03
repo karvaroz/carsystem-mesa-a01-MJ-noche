@@ -36,9 +36,9 @@ ORDER BY d.calidad_id"""
 
 
 class Resolucion(Estricto):
-    """Los dos campos son obligatorios: al deshacer, la nota va en null."""
+    """nota: qué se hizo. Al deshacer, la que se ve y se va a borrar."""
     resuelto: bool
-    nota: str | None = Field(min_length=5, max_length=300)
+    nota: str = Field(min_length=5, max_length=300)
 
     _control = field_validator("nota")(_sin_control)
 
@@ -50,20 +50,18 @@ def problemas(conn=Depends(obtener_conn), u=Depends(gerencia)):
 
 @router.patch("/calidad-datos/{pid}")
 def resolver(pid: int, datos: Resolucion, conn=Depends(obtener_conn), u=Depends(gerencia)):
-    """Deshacer borra la nota, y la auditoría no la tiene."""
-    if datos.resuelto and datos.nota is None:
-        raise HTTPException(422, "Escriba qué se hizo.")
-    if not datos.resuelto and datos.nota is not None:
-        raise HTTPException(422, "La nota solo va al marcarlo como resuelto.")
+    """Deshacer borra la nota, y la auditoría no la tiene: solo se borra si es la que la persona vio."""
     with transaccion(conn, usuario_id=u["id"]):
         # Fila bloqueada: si otra persona la cambió mientras tanto, se ve aquí y no se reemplaza su nota.
-        p = conn.execute("SELECT regla, resuelto_en FROM calidad_datos WHERE calidad_id = ? FOR UPDATE", (pid,)).fetchone()
+        p = conn.execute("SELECT regla, resuelto_en, nota_resolucion FROM calidad_datos WHERE calidad_id = ? FOR UPDATE", (pid,)).fetchone()
         if p is None:
             raise HTTPException(404, "Problema no encontrado.")
         if datos.resuelto and p["resuelto_en"]:
             raise HTTPException(409, "Otra persona ya lo marcó como resuelto.")
         if not datos.resuelto and not p["resuelto_en"]:
             raise HTTPException(409, "Este problema ya está pendiente.")
+        if not datos.resuelto and p["nota_resolucion"] != datos.nota:
+            raise HTTPException(409, "La nota cambió. Léala antes de deshacer.")
         if datos.resuelto:
             conn.execute("UPDATE calidad_datos SET resuelto_en = now(), resuelto_por = ?, nota_resolucion = ? WHERE calidad_id = ?",
                          (u["id"], datos.nota, pid))

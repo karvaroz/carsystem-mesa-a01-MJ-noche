@@ -58,7 +58,7 @@ export function PestanaProblemas({ r }: { r: Recurso<Problema[]> }) {
     titulo: "¿Deshacer la resolución?", descripcion: "Volverá a quedar pendiente y la nota se borrará.", accion: "Deshacer", peligro: true,
     alConfirmar: async () => {
       try {
-        await api("PATCH", `/api/calidad-datos/${p.id}`, { resuelto: false, nota: null })
+        await api("PATCH", `/api/calidad-datos/${p.id}`, { resuelto: false, nota: p.nota }) // la que se ve: si otra persona la cambió, no se borra
         avisos.exito("Problema pendiente otra vez.")
         r.recargar()
       } catch (e) {

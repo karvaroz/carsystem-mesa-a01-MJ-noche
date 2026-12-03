@@ -84,7 +84,7 @@ As in the [previous plan](2026-12-03-equipo-proceso.md): a disposable PostgreSQL
 | Route | Body | Answer |
 |---|---|---|
 | `GET /api/calidad-datos` | — | `[{id, regla, registro, detalle, resuelto_en, resuelto_por, nota}]`, by `id`. `resuelto_por` is the user name |
-| `PATCH /api/calidad-datos/{id}` | `{resuelto: true, nota}` with `nota` of 5 to 300, or `{resuelto: false, nota: null}`. Both required | `{id}` |
+| `PATCH /api/calidad-datos/{id}` | `{resuelto: true, nota}` with `nota` of 5 to 300, or `{resuelto: false, nota}` with the note that is seen and will be deleted. Both required | `{id}` |
 
 `registro`, according to `tabla`:
 
@@ -101,7 +101,7 @@ As in the [previous plan](2026-12-03-equipo-proceso.md): a disposable PostgreSQL
 | Unknown | 404 «Problema no encontrado.» |
 | Already resolved | 409 «Otra persona ya lo marcó como resuelto.» |
 | Already pending | 409 «Este problema ya está pendiente.» |
-| `resuelto: true` without a note, or `false` with one | 422 «Escriba qué se hizo.», «La nota solo va al marcarlo como resuelto.» |
+| Undoing with a note that is not the stored one | 409 «La nota cambió. Léala antes de deshacer.» |
 
 The row is locked with `FOR UPDATE` before checking its state. Undoing sets the three columns to null. The note uses `_sin_control`. Events `resolver_dato` and `reabrir_dato`, table `calidad_datos`, `registro_id` the id, with `{resuelto: false}` / `{regla, resuelto: true}` as before and after, and `{resuelto: true}` / `{regla, resuelto: false}` when undoing, so that the audit page names the problem in both.
 
@@ -114,7 +114,8 @@ The row is locked with `FOR UPDATE` before checking its state. Undoing sets the 
 | `test_lista_de_problemas` | 46, all pending. D-5 has 7 and D-6 has 16. `registro` of one of each kind: «Jhon Fredy Ospina» (44), the name of customer `C010` (1), «Descuentos por volumen para talleres» (36), «MO-201 · …» (38), «Promoción frenos, 2/7/2026» (30), «Cotización Q004» (5), «Contacto I0033» (12), «PQR-08» (28), «Correo ventas» (46) and null (4). A row added by the owner with an unknown customer shows its code |
 | `test_resolver_y_deshacer` (CA-12) | Resolve with a note: the list shows the note, the user and the date, and `detalle` is the same. Undo: the three are null again |
 | `test_resolver_dos_veces` | Two requests at once, with the row held by another connection until both wait (`_esperar_bloqueo`): `[200, 409]`, and the note is the one of the 200. Undoing a pending one → 409. Unknown → 404 |
-| `test_validaciones_de_resolucion` | 422 for each case above, 4 and 301 characters, a control character, a missing field and an extra one |
+| `test_deshacer_no_borra_una_nota_que_no_se_vio` | Undoing with an old note, after another person resolved it again, → 409, and the new note stays |
+| `test_validaciones_de_resolucion` | 422 without a note, with 4 and 301 characters, a control character, a missing field and an extra one |
 | `test_la_auditoria_no_guarda_la_nota` (SR-TAB-03) | With a unique word in the note, no `auditoria` row contains it, nor the problem's `detalle`. Exactly one event per action |
 
 - [ ] **Step 2: Run them.** Expected: they fail because of the missing columns and routes.
@@ -214,14 +215,14 @@ Environment: PostgreSQL 17 in disposable containers, Python packages from `requi
 
 | Check | Result |
 |---|---|
-| Backend, full suite | 720 passed on `f8bebb5` (11 new; 709 before) |
+| Backend, full suite | 720 passed on `f8bebb5` (11 new; 709 before). After the review fix, `test_diagnostico.py` again: 12 passed (1 more) |
 | New tests before the code | Failed for the expected reason: 7 of 7 in Task 1 (no columns, permission or route), 4 of 4 in Task 2 (no route) |
 | `eslint`, `tsc`, `verificar-out`; `node --test`; `rutas.test.mjs` | Pass; 99 passed (6 new); 8 passed |
 | Upgrade from the release in production (`eb7ec82`, version 8) | `python -m app.db.cargar` reaches version 13. The 46 problems stay, all pending, with the 9 interviews and the 22 posts |
 
-**Browser** (Chromium, on that upgraded database, 1366 and 375 px): 94 checks pass, counting both sizes. They cover everything in Task 5, Step 2, plus the focus after a row leaves its filter. No server errors. Not checked: a screen reader, a real phone.
+**Browser** (Chromium, on that upgraded database, 1366 and 375 px): 98 checks pass, counting both sizes, on the code after the review fix. They cover everything in Task 5, Step 2, plus the focus after a row leaves its filter. No server errors. Not checked: a screen reader, a real phone.
 
-**Different from the plan:** an empty note counts as too short, and that reason comes in `campos`; a post without a topic shows its code; the singular is «1 pendiente de 1».
+**Different from the plan:** a missing or empty note is reported in `campos`, like the other length errors; a post without a topic shows its code; the singular is «1 pendiente de 1».
 
 ### CA-13: where each of the 17 tables is seen
 
@@ -242,3 +243,15 @@ Environment: PostgreSQL 17 in disposable containers, Python packages from `requi
 | `prompts` | Empty, and nothing reads it. Its place is *Preguntas de la IA*, «Instrucciones de la IA», with the file in use |
 
 **Found, not part of this work:** on tablets from 768 to 834 px, *Marketing* measures 847 px and scrolls sideways, because of «Segmentos de clientes». It measures the same in `main`. Offered to the owner as a separate task.
+
+## Review (2026-12-03)
+
+Reviewer: an independent agent session, not an author, read only. Approval APR-TABLAS-01, TASK-TAB-04.
+
+| Commits | General pass | Security pass |
+|---|---|---|
+| `origin/main...4cfc074` | Approve, one non-blocking finding. It ran the migration from versions 8, 11 and 12 with a table owner that is not a superuser, and the SQL of «Publicar todo lo pendiente» after each one. The 16 titles match their records | No findings |
+
+| Finding | Answer |
+|---|---|
+| Undoing from an old list deleted a newer note by another person, which is not kept anywhere | Fixed: undoing sends the note that is seen, and answers 409 if it is no longer the stored one. The new test failed before the change |

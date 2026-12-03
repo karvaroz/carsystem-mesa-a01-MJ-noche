@@ -145,6 +145,7 @@ stateDiagram-v2
 | El responsable de una PQR abierta ya no trabaja en la empresa | Se ve «Inactivo». Se pueden corregir los demás datos sin cambiarlo; si se cambia, solo por alguien activo |
 | Se continúa una PQR histórica cuyo responsable está inactivo | La nueva empieza «Sin responsable» |
 | Dos personas marcan como resuelto el mismo problema de datos a la vez | Se guarda una nota; la otra persona recibe 409 y no pierde lo escrito |
+| Alguien deshace desde una lista vieja, y otra persona ya puso otra nota | 409: la nota nueva no se borra y la lista se actualiza |
 | Un problema de datos es de un registro sin nombre, o que ya no existe | Se ve con su código; si es de toda una tabla, «General». Nunca se omite |
 | Una publicación no trae los clics en el enlace (P13) | «Sin dato», no 0 |
 | Recordatorio para un cliente que se dio de baja | No se envía (verificación al momento del envío) |

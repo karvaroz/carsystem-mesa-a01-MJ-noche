@@ -376,7 +376,7 @@ Parte 4 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, con los cambios de su §
 | Método y ruta | Tablas | Entrada → Salida |
 |---|---|---|
 | `GET /api/calidad-datos` | calidad_datos, usuarios y las tablas de donde sale `registro` (abajo) | → `[{id, regla, registro, detalle, resuelto_en, resuelto_por, nota}]`, por `id`. Son los 46 problemas del diagnóstico, pendientes y resueltos. `regla` es el código, de `D-1` a `D-16`: el título lo pone la interfaz. `resuelto_por` es el nombre de usuario. Los tres últimos son nulos si está pendiente |
-| `PATCH /api/calidad-datos/{id}` | calidad_datos, auditoria | `{resuelto: true, nota}`, con `nota` de 5 a 300 caracteres, o `{resuelto: false, nota: null}` para deshacerlo. Los dos campos son obligatorios → `{id}` |
+| `PATCH /api/calidad-datos/{id}` | calidad_datos, auditoria | `{resuelto: true, nota}`, con `nota` de 5 a 300 caracteres, o `{resuelto: false, nota}` para deshacerlo, con la nota que se ve y se va a borrar. Los dos campos son obligatorios → `{id}` |
 | `GET /api/testimonios` | testimonios, empleados | → `[{id, persona, cargo, activo, fecha, tema, evidencias: [texto]}]`, por fecha y código. `evidencias` son códigos del expediente, como `COT-01`; puede ser una lista vacía |
 | `GET /api/publicaciones` | hist_publicaciones, campanas | → `[{id, fecha, red, formato, tema, texto, campana, pagada, alcance, interacciones, clics, mensajes}]`, primero las más recientes. `campana` es el nombre. `clics` es nulo si la publicación no trae ese dato: no es un 0 |
 | `GET /api/instrucciones-ia` | ninguna: lee el archivo | → `{archivo, texto}`: nombre, sin carpeta, y contenido del archivo con el que la IA sugiere respuestas en la bandeja (`PROMPT`, en `app/ia/gemini.py`). Se lee en cada petición |
@@ -400,10 +400,9 @@ Ninguna ruta crea ni borra problemas, ni cambia su regla, su registro o su detal
 | 404 | No existe el problema | «Problema no encontrado.» |
 | 409 | Ya está resuelto. La nota guardada no cambia | «Otra persona ya lo marcó como resuelto.» |
 | 409 | Se deshace uno pendiente | «Este problema ya está pendiente.» |
-| 422 | `resuelto: true` sin nota | «Escriba qué se hizo.» |
-| 422 | `resuelto: false` con nota | «La nota solo va al marcarlo como resuelto.» |
-| 422 | Nota de menos de 5 o más de 300 caracteres, con saltos de línea o caracteres de control o invisibles; falta un campo, o sobra uno | El de validación |
+| 409 | Se deshace con una nota que ya no es la guardada. No se borra nada | «La nota cambió. Léala antes de deshacer.» |
+| 422 | Sin nota, o nota de menos de 5 o más de 300 caracteres, con saltos de línea o caracteres de control o invisibles; falta un campo, o sobra uno | El de validación |
 
-**Dos personas a la vez.** La fila se bloquea antes de revisar su estado: si dos personas resuelven el mismo problema, se guarda una nota y la otra persona recibe el 409.
+**Dos personas a la vez.** La fila se bloquea antes de revisar su estado: si dos personas resuelven el mismo problema, se guarda una nota y la otra persona recibe el 409. Si alguien deshace desde una lista vieja, tampoco borra la nota nueva de otra persona.
 
 **Auditoría.** Un evento por acción, `resolver_dato` o `reabrir_dato`, con el número del problema, el código de la regla y si quedó resuelto, además de quién y cuándo. Nunca guarda el detalle ni la nota: pueden decir qué hace una persona con nombre, y la auditoría no se puede borrar. Por eso deshacer borra la nota del todo: no queda en ningún otro lugar de la aplicación.

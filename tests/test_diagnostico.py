@@ -53,8 +53,9 @@ def _resolver(c, h, pid, nota=NOTA):
     return c.patch(f"/api/calidad-datos/{pid}", headers=h, json={"resuelto": True, "nota": nota})
 
 
-def _deshacer(c, h, pid):
-    return c.patch(f"/api/calidad-datos/{pid}", headers=h, json={"resuelto": False, "nota": None})
+def _deshacer(c, h, pid, nota=NOTA):
+    """Con la nota que se ve en pantalla: es la que se va a borrar."""
+    return c.patch(f"/api/calidad-datos/{pid}", headers=h, json={"resuelto": False, "nota": nota})
 
 
 def test_lista_de_problemas(cliente, cfg):
@@ -117,13 +118,22 @@ def test_resolver_dos_veces(cliente, cfg):
     assert _auditadas(cfg) == eventos
 
 
+def test_deshacer_no_borra_una_nota_que_no_se_vio(cliente, cfg):
+    h = entrar(cliente, "gerente1")
+    assert _resolver(cliente, h, 5, "Nota vieja").status_code == 200
+    assert _deshacer(cliente, h, 5, "Nota vieja").status_code == 200
+    assert _resolver(cliente, h, 5, "Nota nueva").status_code == 200
+    antes, eventos = _problemas(cliente), _auditadas(cfg)
+    assert _error(_deshacer(cliente, h, 5, "Nota vieja"), 409) == "La nota cambió. Léala antes de deshacer."
+    assert _problemas(cliente) == antes and _auditadas(cfg) == eventos
+    assert _deshacer(cliente, h, 5, "Nota nueva").status_code == 200
+
+
 def test_validaciones_de_resolucion(cliente, cfg):
     h = entrar(cliente, "gerente1")
     antes, eventos = _problemas(cliente), _auditadas(cfg)
     enviar = lambda cuerpo: cliente.patch("/api/calidad-datos/1", headers=h, json=cuerpo)
-    assert _error(enviar({"resuelto": True, "nota": None}), 422) == "Escriba qué se hizo."
-    assert _error(enviar({"resuelto": False, "nota": NOTA}), 422) == "La nota solo va al marcarlo como resuelto."
-    for malo, campo in (({"nota": "Cuat"}, "nota"), ({"nota": "  Cuat  "}, "nota"), ({"nota": "x" * 301}, "nota"), ({"nota": "Uno\nDos"}, "nota"),
+    for malo, campo in (({"nota": None}, "nota"), ({"nota": "Cuat"}, "nota"), ({"nota": "  Cuat  "}, "nota"), ({"nota": "x" * 301}, "nota"), ({"nota": "Uno\nDos"}, "nota"),
                         ({"nota": "Uno‮Dos"}, "nota"), ({"resuelto": None}, "resuelto"), ({"detalle": "Otro"}, "detalle")):
         r = enviar({"resuelto": True, "nota": NOTA} | malo)
         assert r.status_code == 422 and set(r.json()["error"]["campos"]) == {campo}, malo
@@ -140,7 +150,7 @@ def test_la_auditoria_no_guarda_la_nota(cliente, cfg):  # SR-TAB-03
     detalle = _problemas(cliente)[44]["detalle"]
     ultimo = conectar(cfg).execute("SELECT MAX(auditoria_id) FROM auditoria").fetchone()[0]
     assert _resolver(cliente, h, 44, "Zutano ya usa el celular.").status_code == 200
-    assert _deshacer(cliente, h, 44).status_code == 200
+    assert _deshacer(cliente, h, 44, "Zutano ya usa el celular.").status_code == 200
     todo = conectar(cfg).execute("SELECT auditoria_id, accion, tabla, registro_id, antes, despues FROM auditoria ORDER BY auditoria_id").fetchall()
     for f in todo:
         texto = json.dumps([json.loads(f[c] or "null") for c in ("antes", "despues")], ensure_ascii=False)
