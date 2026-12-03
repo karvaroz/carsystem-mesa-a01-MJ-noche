@@ -178,14 +178,15 @@ class Reasignacion(BaseModel):
 @gestion.patch("/solicitudes/{sid}/vendedor")
 def reasignar(sid: int, datos: Reasignacion, conn=Depends(obtener_conn), u=Depends(gerencia)):
     with transaccion(conn, usuario_id=u["id"]):
-        antes = conn.execute("SELECT s.estado, w.estado AS conversacion, w.vendedor_id FROM solicitudes s"
-                             " LEFT JOIN conversaciones_whatsapp w ON w.solicitud_id = s.solicitud_id"
-                             " WHERE s.solicitud_id = ? FOR UPDATE OF s", (sid,)).fetchone()
-        if antes is None:
+        # Primero el bloqueo y después la conversación, en sentencias separadas (como _solicitud en app/agente/servicio.py):
+        # quien esperó el bloqueo lee el vendedor que dejó la otra persona, no el de antes.
+        s = conn.execute("SELECT estado FROM solicitudes WHERE solicitud_id = ? FOR UPDATE", (sid,)).fetchone()
+        if s is None:
             raise HTTPException(404, "Solicitud no encontrada.")
-        if antes["estado"] in ("ganada", "perdida"):
+        if s["estado"] in ("ganada", "perdida"):
             raise HTTPException(409, "Esta solicitud ya está cerrada.")
-        if antes["conversacion"] != "compra_confirmada":  # al confirmar, el agente asigna por turno y pisaría el cambio
+        antes = conn.execute("SELECT estado, vendedor_id FROM conversaciones_whatsapp WHERE solicitud_id = ?", (sid,)).fetchone()
+        if antes is None or antes["estado"] != "compra_confirmada":  # al confirmar, el agente asigna por turno y pisaría el cambio
             raise HTTPException(409, "El cliente todavía no confirma la compra. El vendedor se asigna en ese momento.")
         # FOR SHARE: nadie lo desactiva entre esta lectura y la asignación.
         vendedor = conn.execute("SELECT activo FROM vendedores WHERE vendedor_id = ? FOR SHARE", (datos.vendedor_id,)).fetchone()

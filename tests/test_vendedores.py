@@ -1,4 +1,6 @@
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 from app.db.conexion import conectar
 from tests.conftest import entrar
@@ -55,6 +57,62 @@ def test_no_se_asigna_un_vendedor_inactivo(api):
     r = api.patch(f"/api/solicitudes/{cot['id']}/vendedor", headers=h, json={"vendedor_id": beto})
     assert r.status_code == 409 and "inactivo" in r.json()["error"]["mensaje"]
     assert en_bandeja(api, cot["id"])["vendedor"] == "Ana Vendedora"
+
+
+def cambiar_durante(cfg, api, h, sid, vendedor_id, *cambios):
+    """Pide el cambio de vendedor mientras otra conexión tiene `cambios` sin confirmar; los confirma cuando PostgreSQL
+    dice que la petición está esperando ese bloqueo (o si terminó sin esperar). Devuelve (esperó, respuesta)."""
+    otra = conectar(cfg)
+    try:
+        otra.execute("BEGIN")
+        for consulta, params in cambios:
+            otra.execute(consulta, params)
+        with ThreadPoolExecutor(1) as hilo:
+            pedido = hilo.submit(api.patch, f"/api/solicitudes/{sid}/vendedor", headers=h, json={"vendedor_id": vendedor_id})
+            try:
+                espero, limite = False, time.monotonic() + 10
+                while not (espero or pedido.done()) and time.monotonic() < limite:
+                    espero = otra.execute("SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+                                          " LIMIT 1").fetchone() is not None
+                    time.sleep(0.01)
+            finally:
+                otra.execute("COMMIT")  # siempre: si no, el hilo no termina
+            return espero, pedido.result(10)
+    finally:
+        otra.close()
+
+
+def test_dos_cambios_a_la_vez_dejan_en_la_auditoria_el_vendedor_anterior_real(api, cfg_agente):
+    cot, h = comprar(api), entrar(api, "gerente1")
+    ana, beto = (v["id"] for v in api.get("/api/vendedores").json())
+    # La otra persona pasa la compra de Ana a Beto; esta la devuelve a Ana. Lo anterior a este cambio es Beto.
+    espero, r = cambiar_durante(
+        cfg_agente, api, h, cot["id"], ana,
+        ("SELECT 1 FROM solicitudes WHERE solicitud_id = ? FOR UPDATE", (cot["id"],)),
+        ("UPDATE conversaciones_whatsapp SET vendedor_id = ? WHERE solicitud_id = ?", (beto, cot["id"])),
+        ("UPDATE solicitudes SET actualizado_en = now() WHERE solicitud_id = ?", (cot["id"],)))
+    assert espero and r.status_code == 200, r.text
+    cambio, = api.get("/api/auditoria", params={"accion": "reasignar_vendedor"}).json()
+    assert (json.loads(cambio["antes"]), json.loads(cambio["despues"])) == ({"vendedor_id": beto}, {"vendedor_id": ana})
+
+
+def test_un_vendedor_que_se_desactiva_durante_el_cambio_no_se_asigna(api, cfg_agente):
+    cot, h = comprar(api), entrar(api, "gerente1")
+    beto = api.get("/api/vendedores").json()[1]["id"]
+    espero, r = cambiar_durante(cfg_agente, api, h, cot["id"], beto,
+                                ("UPDATE vendedores SET activo = false WHERE vendedor_id = ?", (beto,)))
+    assert r.status_code == 409 and "inactivo" in r.json()["error"]["mensaje"]
+    assert espero and en_bandeja(api, cot["id"])["vendedor"] == "Ana Vendedora"
+
+
+def test_una_solicitud_perdida_no_cambia_de_vendedor_ni_muestra_la_conversacion(api):
+    cot, h = comprar(api), entrar(api, "gerente1")
+    beto = api.get("/api/vendedores").json()[1]["id"]
+    assert api.post(f"/api/solicitudes/{cot['id']}/cierre", headers=h,
+                    json={"resultado": "perdida", "motivo": "Precio"}).status_code == 201
+    for r in (api.patch(f"/api/solicitudes/{cot['id']}/vendedor", headers=h, json={"vendedor_id": beto}),
+              api.get(f"/api/solicitudes/{cot['id']}/conversacion")):
+        assert r.status_code == 409 and "cerrada" in r.json()["error"]["mensaje"]
 
 
 def test_solo_gerencia_administra_vendedores(api):
@@ -115,3 +173,14 @@ def test_la_conversacion_solo_se_ve_abierta_y_por_gerencia(api):
     api.post(f"/api/solicitudes/{cot['id']}/cierre", headers=h, json={"resultado": "ganada"})
     r = api.get(ruta)
     assert r.status_code == 409 and "cerrada" in r.json()["error"]["mensaje"]
+
+
+def test_la_conversacion_trae_el_resumen_y_las_objeciones_de_la_ia(api):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    api.post(f"/api/agente/compra/{cot['codigo']}/preparar", headers=H)
+    assert api.post(f"/api/agente/compra/{cot['codigo']}/confirmar", headers=H,
+                    json={"resumen_conversacion": "Quiere el filtro hoy.", "objeciones": "Le pareció caro."}).json()["ok"] is True
+    entrar(api, "gerente1")
+    d = api.get(f"/api/solicitudes/{cot['id']}/conversacion").json()
+    assert (d["resumen"], d["objeciones"]) == ("Quiere el filtro hoy.", "Le pareció caro.")
