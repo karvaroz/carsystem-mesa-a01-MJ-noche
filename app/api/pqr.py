@@ -50,7 +50,8 @@ WITH casos AS (
   FROM hist_pqr h LEFT JOIN pqr n ON n.hist_pqr_id = h.pqr_id
 )
 SELECT x.id, x.codigo, x.historica, x.estado, x.tipo, x.canal, x.cliente_id, c.nombre AS cliente, x.solicitud_id, s.codigo AS venta,
-       x.sku, pr.nombre AS producto, x.descripcion, x.respuesta, x.responsable_id, e.nombre AS responsable, x.fecha,
+       x.sku, pr.nombre AS producto, x.descripcion, x.respuesta, x.responsable_id, e.nombre AS responsable,
+       e.activo AS responsable_activo, x.fecha,
        CASE WHEN x.abierta THEN (now() AT TIME ZONE 'America/Bogota')::date - x.fecha END AS dias_abierta,
        x.continua_en, x.continua_a, x.cerrada_en, us.usuario AS cerrada_por
 FROM casos x JOIN clientes c ON c.cliente_id = x.cliente_id
@@ -83,8 +84,8 @@ def lista(estado: Literal["abiertas", "cerradas"] | None = None, tipo: Tipo | No
 
 @router.get("/pqr/opciones")
 def opciones(cliente_id: str | None = Query(None, max_length=20), conn=Depends(obtener_conn), u=Depends(personal)):
-    """Para los formularios: responsables (solo código y nombre) y, con cliente, sus ventas ganadas en la aplicación."""
-    responsables = filas(conn.execute("SELECT empleado_id AS id, nombre FROM empleados ORDER BY nombre, empleado_id").fetchall())
+    """Para los formularios: responsables activos (solo código y nombre) y, con cliente, sus ventas ganadas en la aplicación."""
+    responsables = filas(conn.execute("SELECT empleado_id AS id, nombre FROM empleados WHERE activo ORDER BY nombre, empleado_id").fetchall())
     ventas = filas(conn.execute(
         "SELECT s.solicitud_id AS id, s.codigo, (ci.creado_en AT TIME ZONE 'America/Bogota')::date AS fecha,"
         " (SELECT string_agg(i.sku || ' × ' || i.cantidad, ', ' ORDER BY i.item_id) FROM solicitud_items i"
@@ -140,11 +141,16 @@ def _cliente(conn, datos: PqrNueva, usuario_id: int) -> str:
     return cid
 
 
-def _comprobar(conn, sku: str | None, responsable: str | None) -> None:
+def _comprobar(conn, sku: str | None, responsable: str | None, ya_estaba: str | None = None) -> None:
+    """A quien ya no trabaja en la empresa no se le asigna nada nuevo, pero una PQR que ya tenía se puede corregir sin cambiarlo."""
     if sku is not None and conn.execute("SELECT 1 FROM productos WHERE sku = ?", (sku,)).fetchone() is None:
         raise HTTPException(422, f"Referencia {sku} no existe.")
-    if responsable is not None and conn.execute("SELECT 1 FROM empleados WHERE empleado_id = ?", (responsable,)).fetchone() is None:
-        raise HTTPException(422, "Ese responsable no existe.")
+    if responsable is not None:
+        persona = conn.execute("SELECT activo FROM empleados WHERE empleado_id = ?", (responsable,)).fetchone()
+        if persona is None:
+            raise HTTPException(422, "Ese responsable no existe.")
+        if not persona["activo"] and responsable != ya_estaba:
+            raise HTTPException(422, "Esa persona está inactiva: elija otro responsable.")
 
 
 def _sin_continuar(conn, hist_pqr_id: str) -> None:
@@ -217,7 +223,7 @@ class PqrCambio(Estricto):
 def editar(pid: int, datos: PqrCambio, conn=Depends(obtener_conn), u=Depends(personal)):
     with transaccion(conn, usuario_id=u["id"]):
         antes = _bloquear(conn, pid, "Abierta")
-        _comprobar(conn, datos.sku, datos.responsable)
+        _comprobar(conn, datos.sku, datos.responsable, antes["responsable"])
         cambios = {k: v for k, v in datos.model_dump().items() if v != antes[k]}
         if cambios:
             conn.execute("UPDATE pqr SET tipo = ?, sku = ?, descripcion = ?, responsable = ?, actualizado_en = now(), actualizado_por = ?"

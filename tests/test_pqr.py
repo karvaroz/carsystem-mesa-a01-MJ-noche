@@ -266,8 +266,8 @@ def test_la_lista_junta_nuevas_e_historicas_en_orden(cliente):
     assert [f["codigo"] for f in _lista(cliente)][:4] == ["PQR-08", "PQR-07", p["codigo"], "PQR-09"]
     assert set(_lista(cliente)[2]) == set(filas[0]) == {
         "id", "codigo", "historica", "estado", "tipo", "canal", "cliente_id", "cliente", "solicitud_id", "venta", "sku", "producto",
-        "descripcion", "respuesta", "responsable_id", "responsable", "fecha", "dias_abierta", "continua_en", "continua_a",
-        "cerrada_en", "cerrada_por"}
+        "descripcion", "respuesta", "responsable_id", "responsable", "responsable_activo", "fecha", "dias_abierta", "continua_en",
+        "continua_a", "cerrada_en", "cerrada_por"}
     cliente.post(f"/api/pqr/{p['id']}/cerrar", headers=h, json={"respuesta": "Se entregó otra unidad"})
     assert [f["codigo"] for f in _lista(cliente)][:4] == ["PQR-08", "PQR-07", p["codigo"], "PQR-09"]  # ahora, la primera cerrada
 
@@ -356,6 +356,27 @@ def test_los_datos_que_no_existen_se_explican(cliente, cfg):
     for r in (cliente.patch("/api/pqr/999", headers=h, json=_cambio()), cliente.post("/api/pqr/999/reabrir", headers=h),
               cliente.post("/api/pqr/999/cerrar", headers=h, json={"respuesta": "Se entregó"})):
         assert _error(r, 404) == "PQR no encontrada."
+
+
+def test_un_responsable_inactivo(cliente, cfg):
+    h, inactiva = entrar(cliente, "asesor1"), "Esa persona está inactiva: elija otro responsable."
+    p, sin = _crear(cliente, h, responsable="E06"), _crear(cliente, h)
+    ruta, activo = f"/api/pqr/{p['id']}", lambda codigo: _fila(cliente, codigo)["responsable_activo"]
+    assert (activo(p["codigo"]), activo(sin["codigo"])) == (1, None)
+    conectar(cfg, cfg.database_url_admin).execute("UPDATE empleados SET activo = false WHERE empleado_id = 'E06'")
+    f = _fila(cliente, p["codigo"])
+    assert (f["responsable_id"], f["responsable"], f["responsable_activo"]) == ("E06", "Óscar Betancur", 0)
+    ofrecidos = {r["id"] for r in cliente.get("/api/pqr/opciones").json()["responsables"]}
+    assert len(ofrecidos) == 8 and "E06" not in ofrecidos
+    assert _error(cliente.post("/api/pqr", headers=h, json=_alta(responsable="E06")), 422) == inactiva
+    assert _error(cliente.patch(f"/api/pqr/{sin['id']}", headers=h, json=_cambio(responsable="E06")), 422) == inactiva
+    # Corregir otra cosa conservando a quien ya estaba sí se puede; quitarlo y volver a ponerlo, no.
+    assert cliente.patch(ruta, headers=h, json=_cambio(descripcion="Faltaron dos unidades", responsable="E06")).status_code == 200
+    f = _fila(cliente, p["codigo"])
+    assert (f["descripcion"], f["responsable_id"]) == ("Faltaron dos unidades", "E06")
+    assert cliente.patch(ruta, headers=h, json=_cambio(responsable="E02")).status_code == 200 and activo(p["codigo"]) == 1
+    assert _error(cliente.patch(ruta, headers=h, json=_cambio(responsable="E06")), 422) == inactiva
+    assert _fila(cliente, p["codigo"])["responsable_id"] == "E02"
 
 
 def test_sin_sesion_y_sin_token(cliente, cfg):
