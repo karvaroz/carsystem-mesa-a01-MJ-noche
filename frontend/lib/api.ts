@@ -106,7 +106,7 @@ export type ItemSolicitud = {
   reservado_otros_confirmado?: number
 }
 
-/** Pedido web como lo ve el personal en una solicitud abierta. El teléfono lo escribió quien tenía el enlace (SR-25). */
+/** Pedido web como lo ve el personal en una solicitud abierta. El teléfono lo escribió quien tenía el enlace (SR-34). */
 export type PedidoBandeja = {
   entrega: "recoger" | "domicilio"
   telefono: string | null

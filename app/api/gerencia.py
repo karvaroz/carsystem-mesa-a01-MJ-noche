@@ -26,8 +26,9 @@ class Estricto(BaseModel):
 @router.get("/productos")
 def productos(conn=Depends(obtener_conn), u=Depends(gerencia)):
     return filas(conn.execute(
-        "SELECT p.sku, p.nombre AS producto, p.precio_cop, e.costo_promedio_cop FROM productos p JOIN existencias e ON e.sku = p.sku"
-        " ORDER BY p.sku").fetchall())
+        "SELECT p.sku, p.nombre AS producto, p.categoria, p.marca, p.precio_cop, e.costo_promedio_cop,"
+        " (SELECT COUNT(*) FROM imagenes i WHERE i.entidad = 'productos' AND i.entidad_id = p.sku AND i.estado = 'activa') AS fotos"
+        " FROM productos p JOIN existencias e ON e.sku = p.sku ORDER BY p.sku").fetchall())
 
 
 class Precio(Estricto):

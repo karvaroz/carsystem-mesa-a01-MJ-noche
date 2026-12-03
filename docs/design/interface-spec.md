@@ -22,15 +22,16 @@
 | Baja | `/baja?token=` | público | `POST /api/seguimiento/baja` | — · — · "Enlace inválido o vencido" · "Listo, no te escribiremos más" | — |
 | Login | `/login` | público | `POST /api/auth/login` | — · — · "Usuario o contraseña incorrectos" (mismo mensaje para ambos casos) · redirige a bandeja | Bloqueo tras intentos fallidos |
 | Bandeja | `/bandeja` | asesor, gerencia | `GET /api/bandeja`, `PATCH …/borrador`, `POST …/confirmar`, `POST …/pedido/confirmar`, `/api/imagenes` (fotos de la solicitud; en *Cerradas*, «Ver fotos» solo para gerencia: ver y eliminar) | "Cargando" · "Sin solicitudes pendientes" · "Gemini no disponible: escribe la respuesta tú" · "Precio enviado" · "Compra confirmada por WhatsApp", con código de cotización y vendedor · con 100 filas: «Se muestran las primeras 100 solicitudes y puede haber más» | El borrador no puede quedar vacío al confirmar. Solo gerencia ve «Ver conversación» (en *Requieren acción* y *Por cerrar*, si hay mensajes) y «Cambiar vendedor» (si la compra está confirmada por WhatsApp y sin cerrar; nunca en un pedido web) |
-| Confirmar pedido | diálogo en bandeja | asesor, gerencia | `POST …/pedido/confirmar` | «Confirmando…» · — · el mensaje de la API queda en el diálogo, tal como llega y con el foco · «#{id}: pedido confirmado» y pasa a *Por cerrar* | Con crédito, el recordatorio de SR-25. Con la reserva vencida, lo dice |
+| Confirmar pedido | diálogo en bandeja | asesor, gerencia | `POST …/pedido/confirmar` | «Confirmando…» · — · el mensaje de la API queda en el diálogo, tal como llega y con el foco · «#{id}: pedido confirmado» y pasa a *Por cerrar* | Con crédito, el recordatorio de SR-34. Con la reserva vencida, lo dice |
 | Cambiar vendedor | diálogo en bandeja | gerencia | `GET /api/vendedores`, `PATCH /api/solicitudes/{id}/vendedor` | … · «No hay otro vendedor activo.» con enlace a *Vendedores* · el mensaje de la API queda en el diálogo · «#{id}: ahora la atiende {nombre}.» y se recarga la bandeja | Ofrece los vendedores activos, sin el actual. «Cambiar» se habilita al elegir uno. Avisa que la aplicación no le informa al nuevo vendedor |
 | Conversación | diálogo en bandeja | gerencia | `GET /api/solicitudes/{id}/conversacion` | … · «Aún no hay mensajes.» · error con reintento · resumen de la IA y objeciones, si existen, y los mensajes en orden, con «Cliente» o «Agente» y la hora | Solo lectura, sin el número de WhatsApp. «Corregido por el sistema» marca los mensajes del agente que la API reemplazó. Con 200 mensajes: «Se muestran los 200 mensajes más recientes.» La lista se recorre con teclado |
-| Cierre | modal en bandeja | asesor, gerencia | `POST …/cierre` | — · — · el mensaje de la API queda en el diálogo, tal como llega y con el foco (existencias, total cambiado) · "Cerrada" | Motivo obligatorio si es perdida (lista cerrada). Si la venta usaría unidades apartadas por pedidos sin confirmar, muestra el aviso de la API y la casilla «Acepto usar esas unidades», sin marcar; hasta marcarla no se puede registrar. Si la venta cambia o se cierra el diálogo, se pregunta otra vez. En un pedido web de un cliente con crédito, el recordatorio de SR-25 |
+| Cierre | modal en bandeja | asesor, gerencia | `POST …/cierre` | — · — · el mensaje de la API queda en el diálogo, tal como llega y con el foco (existencias, total cambiado) · "Cerrada" | Motivo obligatorio si es perdida (lista cerrada). Si la venta usaría unidades apartadas por pedidos sin confirmar, muestra el aviso de la API y la casilla «Acepto usar esas unidades», sin marcar; hasta marcarla no se puede registrar. Si la venta cambia o se cierra el diálogo, se pregunta otra vez. En un pedido web de un cliente con crédito, el recordatorio de SR-34 |
 | Registrar pedido | `/cotizar` | asesor, gerencia | `GET /api/clientes`, `POST /api/solicitudes/equipo` | … · «No está registrado» · … · precio en pantalla, o «Quedó en la bandeja» | Cliente, repuesto, canal y autorización Ley 1581 obligatorios |
 | Existencias | `/existencias` | asesor, gerencia | `GET /api/existencias` | … · — · … · tabla con reorden resaltado; debajo del saldo, «5 reservadas» si hay unidades apartadas por pedidos web | El CSV trae la columna «Reservado» |
 | Precios y reglas | `/gerencia/precios` | gerencia | `PUT /api/productos/{sku}/precio`, `/api/reglas-precio`, `GET /api/margen-minimo`, `/api/imagenes` (botón «Fotos» por referencia) | … · … · … · "Guardado"; un tramo repetido muestra en el formulario el mensaje de la API (409) | Precio > 0; porcentaje 0–100; el tipo «Volumen» pide «Pedido desde ($)» (1 a 2.000.000.000) y oculta segmento y SKU. El margen se muestra como «27 % del precio con IVA (36,99 % sobre el costo)», sin editarlo |
 | RFM | `/gerencia/rfm` | gerencia | `GET /api/rfm` | … | — |
 | Clientes | `/gerencia/clientes` | gerencia | `GET, POST, PUT /api/clientes` | … · «Ningún cliente coincide» · … · «Cliente creado» o «Cliente actualizado» | Al crear, autorización Ley 1581 obligatoria; cambiar el tipo pide confirmación. El correo se cambia o se quita sin mostrar el registrado (SR-18). Si no hubo respuesta al crear, pide buscar al cliente antes de reintentar |
+| Productos | `/gerencia/productos` | gerencia | `GET /api/productos`, `GET /api/productos/{sku}`, `POST` y `PUT /api/productos`, `GET /api/proveedores`, `GET /api/margen-minimo`, `GET /api/catalogo/vehiculos`, `/api/imagenes` | Tabla de carga · «Ningún producto coincide» · error con reintento; el asesor ve «sin permiso» · lista y aviso «FR-103 creado. Registre las unidades en Existencias…» | Ver «Página Productos» abajo |
 | Campañas | `/gerencia/campanas` | gerencia | `/api/campanas` | … · — · … · código y enlace para copiar | Fecha final ≥ inicial; inversión ≥ 0 |
 | Vendedores | `/gerencia/vendedores/` | gerencia | `GET /api/vendedores`, `PATCH /api/vendedores/{id}` | … · «No hay vendedores cargados» · error con reintento; sin permiso para el asesor · «{nombre} ya no recibe compras.» o «{nombre} vuelve a recibir compras.» | Desactivar pide confirmación y dice que las compras nuevas irán a los demás activos; si es el único activo, avisa que el agente no podrá confirmar compras por WhatsApp. Activar no pide confirmación. No se crean ni se borran vendedores |
 | Preguntas de la IA | `/gerencia/conocimiento` | gerencia | `/api/conocimiento` | … · «Aún no hay preguntas» · … · «Pregunta actualizada» | Sin precios ni descuentos |
@@ -68,7 +69,7 @@ Solo lo ve gerencia. Los enlaces van en grupos con título y un separador entre 
 | Grupo | Enlaces, en orden |
 |---|---|
 | Resultados | Resultados, Indicadores, Marketing |
-| Ventas | Precios y reglas, Clientes, Cartera RFM, Campañas, Vendedores |
+| Ventas | Productos, Precios y reglas, Clientes, Cartera RFM, Campañas, Vendedores |
 | Sistema | Preguntas de la IA, Usuarios, Auditoría |
 
 ## Página Marketing (`/marketing/`, DESIGN-MKT-01 §5)
@@ -83,6 +84,24 @@ Está en el menú *Gerencia* como «Marketing». Usa los componentes de las dem�
 6. **Pendiente de aprobar:** oferta de inauguración (con enlace a *Precios y reglas*), Carsystem Puntos y margen definitivo.
 
 Estados: cargando, error con reintento y sin permiso (el asesor ve «Esta sección no está disponible para su rol»; la API responde 403). El color siempre va con texto. El control deslizante tiene etiqueta, se maneja con teclado, con foco visible, y anuncia su valor, la inversión nueva y las ventas estimadas. En teléfono las tablas pasan a tarjetas, sin desplazamiento horizontal de la página.
+
+## Página Productos (`/gerencia/productos/`, DESIGN-PROD-01 §4)
+
+Está en el menú *Gerencia* como «Productos». Usa los componentes de *Clientes* (`Pagina`, `TablaDatos`, `BarraHerramientas`, `Dialog`) y no agrega bibliotecas.
+
+1. **Lista:** SKU, producto y marca, categoría, precio y fotos («Sin fotos» como insignia para encontrar lo que falta). Búsqueda por SKU, producto o marca, en el navegador. Botón **Nuevo producto** y **Editar** por fila. Estados: cargando, error con reintento, «Ningún producto coincide» y sin permiso.
+2. **Formulario** (diálogo), en grupos: *Producto* (SKU `AA-000` con una sugerencia al elegir la categoría, nombre, categoría, marca, referencia del fabricante, especificación, garantía y proveedor, con «Otro proveedor…»), *Precio* (costo y precio de lista, ambos con IVA incluido, con el margen en vivo y el mínimo), *Inventario* (ubicación, stock mínimo, días de reposición), *Vehículos* (filas de marca, línea, años, motor y nota; casilla «Sirve para varios modelos: lo confirma un asesor»; cada fila dice «Precio automático» o «Lo confirma un asesor») y *Fotos* (hasta 5; la primera es la portada).
+3. **Crear:** un solo guardado y después las fotos, una por una («Subiendo foto 1 de 3…»). Si el guardado no tiene respuesta, antes de reintentar se consulta si el producto quedó creado. Si una foto falla, el producto queda creado y el formulario pasa a «Editar» con las fotos que faltan y un botón para reintentar. El aviso final enlaza a *Existencias*: el producto nace con 0 unidades y sale «Bajo pedido» hasta registrar la entrada.
+4. **Editar:** el SKU y el precio de lista van en solo lectura (el precio se cambia en *Precios y reglas*, con enlace). Las fotos se agregan y eliminan al instante; lo demás se guarda con **Guardar**.
+5. **Errores y accesibilidad:** los errores de campo vienen de la API (`campos`) y se anuncian con `role="alert"`, con el lugar («Vehículo 2 (Mazda 3) · Línea»); cerrar con cambios sin guardar pide confirmación; el progreso se anuncia con `aria-live`; cada campo tiene etiqueta. En teléfono el formulario va en una columna. **Sin comprobar** con un lector de pantalla ni en un teléfono real.
+
+**Límites conocidos.**
+- No se pueden ocultar ni borrar productos: uno creado por error se corrige con **Editar**, salvo su SKU.
+- No se pueden reordenar las fotos: la primera que se sube es la portada; para cambiarla hay que eliminar y volver a subir.
+- Si dos personas editan el mismo producto a la vez, queda el último guardado; la pantalla no avisa del choque.
+- Un producto con el precio exactamente en el mínimo puede cotizarse hasta 100 pesos por encima de su precio de lista, porque el piso de la cotización se redondea hacia arriba a la centena.
+- Los proveedores no se editan ni se borran desde la aplicación.
+- Los límites de la búsqueda por vehículo (líneas que empiezan igual, como CX-3 y CX-30, y años del selector), del borrador de la IA, de la nota de polaridad y del punto de reorden están en [DESIGN-PROD-01, sección 14](DESIGN-PROD-01.md#límites-conocidos).
 
 ## Accesibilidad y diseño adaptable (UX-A11Y-001)
 

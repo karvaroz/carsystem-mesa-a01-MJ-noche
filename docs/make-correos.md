@@ -23,6 +23,8 @@ La API **no envía correos**: hace `POST` al webhook de Make (`MAKE_WEBHOOK_URL`
 | `restablecer_contrasena` | Usuario | "¿Olvidó su contraseña?" o gerencia envía enlace | `correo`, `usuario`, `enlace`, `vence_en_minutos` (30 por olvido, 1440 por gerencia) |
 | `contrasena_cambiada` | Usuario | Tras restablecer o fijar una temporal | `correo`, `usuario` (aviso de seguridad: "si no fue usted, avise a gerencia") |
 
+**Texto escrito por personas.** `items[].producto` es el nombre de un producto, que gerencia escribe en la página *Productos* y puede llevar `<` o `&`; igual que `nombre` y `mensaje`, debe pasar por `escapeHTML()` en el contenido HTML. Cómo hacerlo y cómo revisar el escenario activo: punto 6 del paso 12 de [make-paso-a-paso.md](make-paso-a-paso.md).
+
 ## Textos sugeridos
 
 - **pedido:** "Hola {{nombre}}, recibimos su pedido {{codigo}} por {{total}}. Un asesor lo llama {{plazo}} para confirmarlo. Usted paga al recibir. Vea el estado aquí: {{pedido_url}}"

@@ -13,7 +13,7 @@
 | Validación | Pydantic estricto: tipos, longitudes máximas, listas cerradas, correo válido. Campos desconocidos → 422 |
 | Errores | `{"error": {"codigo": "VALIDACION", "mensaje": "texto para el usuario", "campos": {...}}}`. Sin trazas ni SQL en la respuesta |
 | Códigos | 200, 201, 400, 401 (sin sesión), 403 (rol), 404, 409 (estado o existencias en conflicto), 413 (cuerpo demasiado grande), 422 (validación), 429 (límite), 503 (dependencia caída) |
-| Tamaño del cuerpo | Máximo 65.536 bytes (64 KiB) en todas las rutas, contados al recibirlos, con o sin `Content-Length`. Si una ruta lee más, responde 413 `{"error": {"codigo": "CUERPO_DEMASIADO_GRANDE", "mensaje": "La solicitud es demasiado grande."}}`. `POST /api/agente/entrada` y `/salida` conservan su tope de 20.000 bytes, con el mismo código. El texto válido más largo (`/api/agente/compra/{codigo}/confirmar`, 2 × 4.000 caracteres) ocupa unos 32 KB en UTF-8: envíe los caracteres en UTF-8, no como `\uXXXX`. Las fotos van directo a S3 |
+| Tamaño del cuerpo | Máximo 65.536 bytes (64 KiB) en todas las rutas, contados al recibirlos, con o sin `Content-Length`. Si una ruta lee más, responde 413 `{"error": {"codigo": "CUERPO_DEMASIADO_GRANDE", "mensaje": "La solicitud es demasiado grande."}}`. `POST /api/agente/entrada` y `/salida` conservan su tope de 20.000 bytes, con el mismo código. Los cuerpos válidos más largos caben en UTF-8: un producto con 50 vehículos y todos los textos en su máximo ocupa unos 30 KB con tildes y unos 55 KB con caracteres de 4 bytes; `/api/agente/compra/{codigo}/confirmar` (2 × 4.000 caracteres), unos 32 KB. Envíe los caracteres en UTF-8, no como `\uXXXX`. Las fotos van directo a S3 |
 | Límites | `POST /solicitudes` y `POST /auth/login` limitados por IP (valor [DD-09]); 5 intentos fallidos bloquean el usuario un tiempo [DD-07] |
 | Idempotencia | `POST /solicitudes` acepta `Idempotency-Key`; la misma clave devuelve la misma solicitud |
 | Paginación | `?limite=50&desde=<id>` en listas (bandeja, auditoría) |
@@ -66,7 +66,7 @@
 
 ### Pedido web: personal
 
-- **`pedido` en la bandeja:** `{entrega, telefono, telefono_verificado, municipio, direccion, notas, creado_en, reservado_hasta, reserva_vencida, confirmado_en}`. Es `null` sin pedido web y en toda solicitud cerrada (SR-18). `telefono_verificado` es siempre `false`: lo escribió quien tenía el enlace (SR-25). `reserva_vencida` es `false` si el pedido está confirmado.
+- **`pedido` en la bandeja:** `{entrega, telefono, telefono_verificado, municipio, direccion, notas, creado_en, reservado_hasta, reserva_vencida, confirmado_en}`. Es `null` sin pedido web y en toda solicitud cerrada (SR-18). `telefono_verificado` es siempre `false`: lo escribió quien tenía el enlace (SR-34). `reserva_vencida` es `false` si el pedido está confirmado.
 - **Productos de la bandeja:** `existencias` es el saldo físico. `reservado_otros` son las unidades que apartan los pedidos activos de otras solicitudes, y `reservado_otros_confirmado`, la parte de los confirmados.
 - **Vender lo apartado sin confirmar (BR-19):** si la venta no alcanza **solo** por pedidos sin confirmar, el 409 trae una marca que la página puede reconocer, con las unidades que usaría y las que hay apartadas. Las unidades de un pedido propio **confirmado** se entregan sin aviso; lo que se agregue al cerrarlo, no. Repetir el cierre con `usar_apartadas_sin_confirmar: true` (booleano estricto) lo completa. Vale para todos los productos del cierre, también `items_adicionales`: si a uno no le alcanza el saldo menos lo confirmado por otros, el 409 no trae la marca y no se vende nada.
 
@@ -152,7 +152,7 @@ Rutas que cambian:
 
 ## Descuento por volumen y página Marketing (2026-12-02)
 
-Esquema v8 ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [DESIGN-MKT-01](DESIGN-MKT-01.md) §6 y §7). La aplicación exige la versión 9, que incluye la 8.
+Esquema v8 ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [DESIGN-MKT-01](DESIGN-MKT-01.md) §6 y §7). La aplicación exigía la versión 8 (hoy exige la 10, que incluye la 8, la 9 de *Productos* y la del pedido web).
 
 | Método y ruta | Rol | Cambio |
 |---|---|---|
@@ -179,6 +179,33 @@ Respuesta de `GET /api/marketing`:
 **Cálculo del precio.** `cotizar()` calcula el tramo una vez por cotización con las referencias elegibles; lo usan la respuesta automática de la web, el pedido del personal, la confirmación de la bandeja y el agente de WhatsApp. Cada alternativa del agente se cotiza por separado.
 
 **Agente de WhatsApp.** `preparar_compra` conserva precios, total y vigencia si la cotización está vigente. `confirmar_compra` rechaza una cotización vencida con `{"ok": false, "error": …}`; el agente vuelve a mostrar el resumen con el total nuevo y pide otra confirmación. La lista de porcentajes oficiales se reemplaza en cada consulta. Las líneas se rotulan «Descuento N %», «Descuento ajustado» (el piso limitó el precio) o «Precio cotizado» (el cálculo de hoy no explica el precio guardado); el cliente nunca recibe «Precio mínimo».
+
+## Productos (2026-12-03)
+
+Esquema v9 ([ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md), [DESIGN-PROD-01](DESIGN-PROD-01.md) §6, con los cambios de su §14). La aplicación exigía la versión 9 (hoy, la 10 del pedido web, que la incluye). Las rutas de `/api/productos` y `/api/proveedores` son solo para **gerencia**: sin sesión 401, asesor 403. `/api/imagenes` conserva sus permisos: su `GET` y las fotos de solicitudes también las puede usar un asesor. Los modelos Pydantic de `app/api/productos.py` son la fuente del contrato.
+
+| Método y ruta | Cambio |
+|---|---|
+| `GET /api/productos` | Agrega `categoria`, `marca` y `fotos` (número de fotos activas del producto). Conserva `sku`, `producto`, `precio_cop` y `costo_promedio_cop` |
+| `GET /api/productos/{sku}` | Nuevo. Los datos del formulario: `sku`, `nombre`, `categoria`, `marca`, `referencia_fabricante`, `especificacion`, `garantia_meses`, `proveedor` (nombre), `costo_promedio_cop`, `precio_cop`, `ubicacion`, `stock_minimo`, `tiempo_reposicion_dias` y `vehiculos` (`marca`, `linea`, `anio_desde`, `anio_hasta`, `motor`, `nota`). 404 «Referencia no encontrada.» |
+| `POST /api/productos` | Nuevo → 201 `{sku}`. Mismo cuerpo más `sku` y `precio_cop`. Una sola transacción: proveedor (si es nuevo), producto, existencias en 0 y vehículos |
+| `PUT /api/productos/{sku}` | Nuevo → 200 `{sku}`. El cuerpo del `POST` sin `sku` ni `precio_cop` (enviarlos da 422: el precio se cambia con `PUT /api/productos/{sku}/precio`). Guarda solo lo que cambió, bloquea la fila del producto mientras guarda y deja una entrada `cambiar_producto`; sin cambios no escribe nada. 404 si el SKU no existe |
+| `GET /api/proveedores` | Nuevo → lista de nombres, en orden alfabético |
+| `PUT /api/productos/{sku}/precio`, `/api/imagenes` | Sin cambios |
+
+**Validación (422).** Campos desconocidos prohibidos. `sku`: `AA-000` (dos letras mayúsculas, guion, tres dígitos). `nombre` 3 a 80, `categoria` en Frenos, Motor, Suspensión, Eléctrico, Refrigeración o Filtros, `marca` y `referencia_fabricante` 2 a 40, `especificacion` hasta 200 (opcional), `garantia_meses` 0 a 120, `proveedor` 2 a 80, `costo_promedio_cop` y `precio_cop` 1 a 50.000.000 (pesos enteros, IVA incluido), `ubicacion` 2 a 40, `stock_minimo` 0 a 10.000, `tiempo_reposicion_dias` 1 a 365. `vehiculos`: de 1 a 50 filas, sin repetidas (marca, línea, años y motor, sin distinguir mayúsculas); marca, línea y motor hasta 40 y nota hasta 120; años de 1950 a 2030, los dos o ninguno, con el inicial menor o igual al final; una línea exige marca y no puede llevar `%`, `_` ni `\`. El `nombre` no admite cifras de dinero ni porcentajes («No escriba precios, porcentajes ni cifras grandes en el nombre.»). Ningún texto admite saltos de línea ni caracteres de control o invisibles. «Agregue al menos una línea de X.» si una marca no tiene ninguna línea en la base ni en la solicitud.
+
+**Reglas del guardado.**
+- **Margen:** después de guardar las existencias y en la misma transacción, la API compara el precio con `precio_minimo(sku)`; si es menor, 409 «El precio queda por debajo del mínimo permitido: $X.» y no queda nada (ni el proveedor nuevo). Al editar se hace igual solo si cambia el costo.
+- **Duplicados:** 409 «Ya existe el SKU FR-103» u «Otra referencia ya usa ese código de fabricante».
+- **Proveedor:** se busca sin distinguir mayúsculas y, si no existe, se crea; se guarda la escritura existente.
+- **Marca y línea** de un vehículo: se guarda la escritura que ya existe en otros productos («mazda» se guarda «Mazda»).
+- **Vehículos al editar:** la lista enviada es la final; se borran los que ya no están y se insertan los nuevos. `requiere_asesor` lo calcula la API (verdadero si falta marca, línea o algún año) y no se envía.
+- `compatibilidad_texto` lo genera la API («Mazda 3 (2014–2019); Renault; Varios modelos») y la edición lo cambia solo si el texto generado cambia.
+- **Auditoría:** los triggers registran cada fila; además, los eventos `crear_producto` y `cambiar_producto` (este último con `vehiculos_quitados` y `vehiculos_agregados` como texto).
+- Dos ediciones a la vez se serializan y queda la última. Un cambio de costo rige en las cotizaciones siguientes; las enviadas no se reescriben.
+
+`/api/catalogo`, `/api/catalogo/{sku}` y `/api/existencias` no cambian sus campos: el costo y el proveedor solo salen a gerencia.
 
 ## Vendedores y conversaciones de WhatsApp (2026-12-03)
 

@@ -1,7 +1,7 @@
 # Ficha de producto y pedido en la web
 
 **Estado:** Implementado en el código, **sin desplegar**: falta publicarlo con la [guía](../despliegue.md#publicar-el-pedido-web). Aprobado por el dueño en la conversación del 2026-12-02 (`DESIGN-FICHA-01`, `DESIGN-PEDIDO-WEB-01` y las propuestas PD-01 a PD-08); registro de aprobación APR-PEDIDO-WEB-01 (K088), firmado por el dueño en el [plan](../superpowers/plans/2026-12-02-ficha-y-pedido-web.md) · **Fecha:** 2026-12-02 · **Playbook:** K083
-**Dos entregas que se aprueban por separado:** `DESIGN-FICHA-01` (ficha de producto, sin cambios en la base) y `DESIGN-PEDIDO-WEB-01` (pedido en la web, con migración v9).
+**Dos entregas que se aprueban por separado:** `DESIGN-FICHA-01` (ficha de producto, sin cambios en la base) y `DESIGN-PEDIDO-WEB-01` (pedido en la web, con migración v10; se aprobó como v9 y cambió de número porque *Productos* tomó la 9).
 **Decisión de arquitectura:** [ADR-009](../architecture/decisions/ADR-009-pedido-web.md)
 
 El texto conserva el tiempo de la propuesta («hoy» es antes de implementarla). El contrato, los datos y las pantallas vigentes están en los demás documentos de esta carpeta.
@@ -108,7 +108,7 @@ Si se descontara lo que apartan todos, A y B se bloquearían entre sí aunque al
 | Make caído | El pedido queda guardado y visible en la bandeja. La página no afirma que salió un correo |
 | `SECRET_KEY` cambia | Los enlaces anteriores dejan de servir (ya pasa con los de baja) |
 
-## 5. Datos (migración v9, solo agrega)
+## 5. Datos (migración v10, solo agrega)
 
 ### Tabla `pedidos`
 
@@ -236,17 +236,17 @@ Continúa la numeración de [threat-model.md](../security/threat-model.md). Nive
 
 | ID | Propiedad | Mitiga | ASVS 5.0.0 (sección) | Elemento | Prueba |
 |---|---|---|---|---|---|
-| SR-21 | El enlace lleva una firma HMAC de 128 bits y el prefijo `pedido:`. No sirve uno de baja, ni al revés, y no aparece en registros | TH-16 | 8.2, 14.2 | §6 | Token alterado, de otro tipo o ajeno → 404 |
-| SR-22 | El cliente no envía productos, cantidades ni precios. `total_esperado` solo se compara. No se confirma ni se cierra como venta un pedido si el total de la cotización ya no es el que aceptó el cliente | TH-18 | 2.2, 2.3 | `POST /api/pedido`, `…/pedido/confirmar`, `…/cierre` | Campo extra → 422; total distinto al pedir, al confirmar o al cerrar como venta → 409; cerrar como perdida → 201 |
-| SR-23 | La reserva vence, hay límite de peticiones por IP y de 3 pedidos por conexión en 24 horas, el asesor puede cancelar y un pedido sin confirmar no impide vender en el mostrador | TH-15 | 2.4 | BR-13, BR-19, BR-20, §6 | Vencida → unidades disponibles; petición N+1 → 429; cuarto pedido → 429 sin apartar nada |
-| SR-24 | Teléfono y dirección no salen por el enlace, Make, Gemini, KPI ni auditoría; el personal los ve solo con la solicitud abierta, y se borran en el plazo | TH-17 | 14.2 | §5 | Buscar el teléfono en cada salida y en `auditoria` → no aparece |
-| SR-25 | La bandeja marca el teléfono del pedido como no verificado y muestra la condición de pago del cliente | TH-20 | 2.3 | `GET /api/bandeja`, procedimiento de abajo | Pedido de un cliente con crédito → `telefono_verificado: false`, `Crédito` y los días |
+| SR-30 | (Antes SR-21.) El enlace lleva una firma HMAC de 128 bits y el prefijo `pedido:`. No sirve uno de baja, ni al revés, y no aparece en registros | TH-16 | 8.2, 14.2 | §6 | Token alterado, de otro tipo o ajeno → 404 |
+| SR-31 | (Antes SR-22.) El cliente no envía productos, cantidades ni precios. `total_esperado` solo se compara. No se confirma ni se cierra como venta un pedido si el total de la cotización ya no es el que aceptó el cliente | TH-18 | 2.2, 2.3 | `POST /api/pedido`, `…/pedido/confirmar`, `…/cierre` | Campo extra → 422; total distinto al pedir, al confirmar o al cerrar como venta → 409; cerrar como perdida → 201 |
+| SR-32 | (Antes SR-23.) La reserva vence, hay límite de peticiones por IP y de 3 pedidos por conexión en 24 horas, el asesor puede cancelar y un pedido sin confirmar no impide vender en el mostrador | TH-15 | 2.4 | BR-13, BR-19, BR-20, §6 | Vencida → unidades disponibles; petición N+1 → 429; cuarto pedido → 429 sin apartar nada |
+| SR-33 | (Antes SR-24.) Teléfono y dirección no salen por el enlace, Make, Gemini, KPI ni auditoría; el personal los ve solo con la solicitud abierta, y se borran en el plazo | TH-17 | 14.2 | §5 | Buscar el teléfono en cada salida y en `auditoria` → no aparece |
+| SR-34 | (Antes SR-25.) La bandeja marca el teléfono del pedido como no verificado y muestra la condición de pago del cliente | TH-20 | 2.3 | `GET /api/bandeja`, procedimiento de abajo | Pedido de un cliente con crédito → `telefono_verificado: false`, `Crédito` y los días |
 
 **Antes de confirmar un pedido de un cliente con crédito, o de cerrarlo como venta** (se puede cerrar sin confirmar), el personal **llama a un contacto que ya estaba en el registro de la empresa**, nunca al teléfono del pedido, o exige **pago de contado**. El sistema no guarda un teléfono del cliente: ese contacto se busca fuera de él.
 
 **Riesgos residuales:**
 - **TH-15:** el límite por conexión (BR-20) frena a quien usa una sola, pero con varias conexiones (2 bastarían si 4 pedidos apartan todo) todavía se puede apartar el inventario hasta que venza la reserva o un asesor cancele. Eso ya no detiene el mostrador (BR-19), pero sí las ventas por la web y por WhatsApp. A cambio, los clientes que comparten una conexión (un taller, una red celular) comparten los 3 pedidos.
-- **TH-16:** quien reciba el enlace reenviado puede ver la cotización y confirmarla. También quien lo recibió en un correo que después se corrigió: ese enlace sigue sirviendo para ver la cotización y pedir hasta que venza. El asesor llama antes de entregar y, si el cliente tiene crédito, sigue SR-25.
+- **TH-16:** quien reciba el enlace reenviado puede ver la cotización y confirmarla. También quien lo recibió en un correo que después se corrigió: ese enlace sigue sirviendo para ver la cotización y pedir hasta que venza. El asesor llama antes de entregar y, si el cliente tiene crédito, sigue SR-34.
 - **TH-19:** lo cubre la llamada del asesor [PD-07].
 - **TH-20:** la API avisa, no impide: depende de que el personal siga el procedimiento.
 
@@ -376,7 +376,7 @@ Ningún valor de «Propuesta» viene de las fuentes. El dueño aceptó las ocho 
 | Alcance | Autoriza a planear | Cambios que nombra |
 |---|---|---|
 | `DESIGN-FICHA-01` | La ficha de producto | 2 campos nuevos en `GET /api/catalogo/{sku}`; página `/repuesto` |
-| `DESIGN-PEDIDO-WEB-01` | El pedido en la web | Migración v9 (`pedidos`, `disponible_actual`); rutas de §6; reglas BR-11 a BR-17; página `/pedido`; 1 tipo nuevo de correo en Make; ADR-009 |
+| `DESIGN-PEDIDO-WEB-01` | El pedido en la web | Migración v10, aprobada como v9 (`pedidos`, `disponible_actual`); rutas de §6; reglas BR-11 a BR-17; página `/pedido`; 1 tipo nuevo de correo en Make; ADR-009 |
 
 ```yaml
 approval_id: APR-PEDIDO-WEB-01

@@ -2,7 +2,7 @@
 
 El enlace es {APP_URL}/pedido/#<token>: lo que va después de # no llega al servidor y el token viaja en X-Cotizacion-Token,
 así no queda en los registros. Teléfono, dirección y notas solo se guardan; ninguna respuesta ni envío de este archivo los
-devuelve (SR-24): el personal los ve en la bandeja (app/api/solicitudes.py)."""
+devuelve (SR-33): el personal los ve en la bandeja (app/api/solicitudes.py)."""
 import logging
 import re
 import unicodedata
@@ -36,7 +36,7 @@ def solicitud_del_enlace(x_cotizacion_token: str | None = Header(None), cfg=Depe
 
 
 class PedidoIn(Estricto):
-    """Nunca trae productos, cantidades ni precios (SR-22): total_esperado solo se compara."""
+    """Nunca trae productos, cantidades ni precios (SR-31): total_esperado solo se compara."""
     entrega: Literal["recoger", "domicilio"]  # va primero: municipio y dirección dependen de ella
     telefono: str
     municipio: str | None = Field(None, validate_default=True)

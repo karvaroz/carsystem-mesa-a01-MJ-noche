@@ -76,7 +76,7 @@ export function alcance(i: ItemSolicitud, propio = false): "alcanza" | "con_avis
   return !propio && saldo - otros < i.cantidad ? "con_aviso" : "alcanza"
 }
 
-// ---------- Pedido web y crédito (SR-25) ----------
+// ---------- Pedido web y crédito (SR-34) ----------
 
 export const condicionPago = (s: SolicitudBandeja) =>
   s.dias_credito ? `${s.condicion_pago} a ${s.dias_credito} días` : s.condicion_pago ?? ""

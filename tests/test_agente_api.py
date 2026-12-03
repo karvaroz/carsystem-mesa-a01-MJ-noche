@@ -1147,7 +1147,7 @@ def test_el_contexto_dice_si_hay_pedido_web_y_el_resumen_no_invita_a_comprar(api
 
 
 def test_los_datos_de_entrega_no_llegan_al_agente(api):
-    """SR-24: ni al contexto de la IA ni a ninguna respuesta de /api/agente."""
+    """SR-33: ni al contexto de la IA ni a ninguna respuesta de /api/agente."""
     cot, vecina = cotizacion(api), cotizacion(api, correo="vecina@example.com")
     mensaje(api, cot["codigo"])
     assert pedido_web(api, cot).status_code == 201
@@ -1166,7 +1166,7 @@ def test_los_datos_de_entrega_no_llegan_al_agente(api):
 
 @pytest.mark.parametrize("resultado", [{"resultado": "ganada"}, {"resultado": "perdida", "motivo": "Precio"}])
 def test_los_datos_de_entrega_no_salen_con_la_conversacion(api, resultado):
-    """SR-24 y SR-26: gerencia lee el chat de una solicitud con pedido web sin los datos de entrega, y cerrada no lee nada."""
+    """SR-33 y SR-26: gerencia lee el chat de una solicitud con pedido web sin los datos de entrega, y cerrada no lee nada."""
     cot = cotizacion(api)
     mensaje(api, cot["codigo"])
     assert pedido_web(api, cot).status_code == 201

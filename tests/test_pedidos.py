@@ -1,4 +1,4 @@
-"""Pedido web (docs/design/pedido-web.md): tabla y vista de v9, unidades apartadas y pedido con enlace firmado."""
+"""Pedido web (docs/design/pedido-web.md): tabla y vista de v10, unidades apartadas y pedido con enlace firmado."""
 import dataclasses
 import json
 import logging
@@ -20,7 +20,7 @@ from tests.conftest import entrar, solicitud
 from tests.test_multiproceso import clave_limite, crear_recordatorio_vencido
 
 ENVIAR = make.enviar  # el real: la prueba que usa el cliente lo reemplaza con `enviados`
-V9 = Path(__file__).resolve().parents[1] / "db" / "migraciones" / "v9.sql"
+V10 = Path(__file__).resolve().parents[1] / "db" / "migraciones" / "v10.sql"
 CON_2_PCT = 125_400  # FR-101 ($128.000) con el tramo de volumen del 2 %, desde 8 unidades ($1.024.000)
 
 
@@ -160,22 +160,22 @@ def test_pedidos_no_tiene_trigger_de_auditoria(cfg):
     assert conn.execute("SELECT 1 FROM pg_trigger WHERE tgrelid = 'carsystem.pedidos'::regclass AND NOT tgisinternal").fetchone() is None
 
 
-def test_v9_se_aplica_sobre_una_base_en_v8(cfg):
+def test_v10_se_aplica_sobre_una_base_en_v9(cfg):
     from app.db.conexion import preparar_base, version_esquema
     conn = conectar(cfg, cfg.database_url_admin)
     conn.execute("DROP VIEW disponible_actual")
     conn.execute("DROP TABLE pedidos")
-    conn.execute("UPDATE meta SET valor = '8' WHERE clave = 'version_esquema'")
+    conn.execute("UPDATE meta SET valor = '9' WHERE clave = 'version_esquema'")
     assert preparar_base(conn) is False
-    assert version_esquema(conn) == 9
+    assert version_esquema(conn) == 10
     assert conn.execute("SELECT count(*) FROM pedidos").fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM disponible_actual").fetchone()[0] > 0
 
 
-def test_v9_se_puede_aplicar_dos_veces(cfg):
+def test_v10_se_puede_aplicar_dos_veces(cfg):
     with psycopg.connect(cfg.database_url_admin, autocommit=True) as c:
-        c.execute(V9.read_text(encoding="utf-8"))
-        c.execute(V9.read_text(encoding="utf-8"))
+        c.execute(V10.read_text(encoding="utf-8"))
+        c.execute(V10.read_text(encoding="utf-8"))
 
 
 def test_telefono_obligatorio_hasta_que_se_borran_los_datos(cliente, cfg):
@@ -1293,6 +1293,55 @@ def test_un_conteo_bajo_no_deja_entregar_lo_confirmado_por_otro(cliente, cfg):
     assert [marca(ganar(cliente, h, x, True)) for x in (a, b)] == [None, None]  # 9 − 5 del otro < 5
 
 
+# ---------- Gerencia edita un producto que está en pedidos abiertos (página Productos) ----------
+
+def editar_fr101(cliente, h, **cambios):
+    datos = cliente.get("/api/productos/FR-101").json()
+    cuerpo_put = {k: v for k, v in datos.items() if k not in ("sku", "precio_cop")} | cambios
+    assert cliente.put("/api/productos/FR-101", json=cuerpo_put, headers=h).status_code == 200
+
+
+def lo_que_ve_cada_pagina(cliente) -> tuple:
+    """(catálogo, ficha, unidades libres en Existencias) de FR-101. Con sesión."""
+    ex = next(e for e in cliente.get("/api/existencias").json() if e["sku"] == "FR-101")
+    return (next(p for p in cliente.get("/api/catalogo").json() if p["sku"] == "FR-101")["disponible"],
+            cliente.get("/api/catalogo/FR-101").json()["disponible"], ex["existencias"] - ex["reservado"])
+
+
+@pytest.mark.parametrize("confirmar_antes", [False, True])
+def test_editar_el_producto_no_cambia_el_total_aceptado(cliente, cfg, confirmar_antes):
+    cot = cotizar(cliente, 2)
+    assert pedir(cliente, cot, total=256_000).status_code == 201
+    h = entrar(cliente, "gerente1")
+    confirmar = lambda: cliente.post(f"/api/solicitudes/{cot['id']}/pedido/confirmar", headers=h)
+    if confirmar_antes:
+        assert confirmar().status_code == 200
+    assert cliente.put("/api/productos/FR-101/precio", json={"precio_cop": 300_000}, headers=h).status_code == 200
+    # El costo nuevo deja el precio aceptado ($128.000) por debajo del mínimo de hoy: el pedido se respeta igual.
+    editar_fr101(cliente, h, costo_promedio_cop=150_000, stock_minimo=50)
+    assert conectar(cfg).execute("SELECT precio_minimo('FR-101')").fetchone()[0] > 128_000
+    visto = cliente.get("/api/pedido", headers=enlace(cot)).json()
+    assert visto["total"] == 256_000 and visto["items"][0]["precio_unitario"] == 128_000
+    assert lo_que_ve_cada_pagina(cliente) == (True, True, 10)
+    assert confirmar().status_code == 200
+    r = ganar(cliente, h, cot["id"])
+    assert r.status_code == 201 and r.json()["valor_cop"] == 256_000, r.text
+    assert lo_que_ve_cada_pagina(cliente) == (True, True, 10)
+
+
+def test_un_conteo_que_deja_menos_de_lo_apartado_se_rechaza_con_un_mensaje_claro(cliente, cfg):
+    sin_confirmar = cotizar(cliente, 5)
+    assert pedir(cliente, sin_confirmar, total=sin_confirmar["precio_total"]).status_code == 201
+    h = entrar(cliente, "gerente1")
+    r = cliente.post("/api/existencias/FR-101/movimientos", json={"tipo": "conteo", "cantidad": 3, "nota": "Conteo de prueba"}, headers=h)
+    assert r.status_code == 201, r.text
+    assert lo_que_ve_cada_pagina(cliente)[:2] == (False, False)
+    r = cliente.post(f"/api/solicitudes/{sin_confirmar['id']}/pedido/confirmar", headers=h)
+    assert r.status_code == 409 and "No alcanzan las unidades" in mensaje_error(r) and "quedan 3" in mensaje_error(r)
+    r = ganar(cliente, h, sin_confirmar["id"])
+    assert r.status_code == 409 and mensaje_error(r) == "No hay existencias suficientes de FR-101 (quedan 3)."
+
+
 def test_el_aviso_con_una_sola_unidad_apartada(cliente, cfg):
     conn = conectar(cfg)
     venta = cotizar(cliente, 12)["id"]
@@ -1650,7 +1699,7 @@ def test_make_recibe_el_pedido_y_los_registros_no_llevan_datos_ni_enlaces(client
     assert not [s for s in secretos if s in registros]
 
 
-# ---------- Borrado de los datos de entrega (TASK-PEDIDO-05, PD-04, SR-24) ----------
+# ---------- Borrado de los datos de entrega (TASK-PEDIDO-05, PD-04, SR-33) ----------
 
 DATOS = ("telefono", "municipio", "direccion", "notas")
 

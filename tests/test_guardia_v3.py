@@ -24,7 +24,7 @@ def test_sobre_v3_existente_solo_agrega_v4_sin_perder_datos(cfg, base_vacia):
     conn.execute("ALTER TABLE usuarios DROP COLUMN correo")  # como el v3 original
     antes = conn.execute("SELECT count(*) FROM hist_interacciones").fetchone()[0]
     assert preparar_base(conn) is False
-    assert version_esquema(conn) == 9
+    assert version_esquema(conn) == 10
     assert conn.execute("SELECT count(*) FROM hist_interacciones").fetchone()[0] == antes == 204
     assert conn.execute("SELECT 1 FROM information_schema.columns WHERE table_schema = 'carsystem'"
                         " AND table_name = 'usuarios' AND column_name = 'correo'").fetchone()

@@ -114,7 +114,7 @@ export function estadoDePedido(p: PedidoCliente, plazo: string | undefined, ahor
   }
 }
 
-/** Qué decir de los datos de entrega, que la página no puede mostrar (SR-24). yaExistia: el envío no creó el pedido, ya estaba. */
+/** Qué decir de los datos de entrega, que la página no puede mostrar (SR-33). yaExistia: el envío no creó el pedido, ya estaba. */
 export function notaDePedido(estado: PedidoCliente["estado"], yaExistia: boolean): string {
   const abierto = estado === "recibido" || estado === "confirmado"
   if (yaExistia) {
