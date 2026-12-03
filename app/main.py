@@ -148,6 +148,11 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
     def salud():
         return {"ok": True}
 
+    @app.get("/api/contacto")
+    def contacto():
+        """Público: solo el número de WhatsApp de la empresa, para el botón flotante. Sin número, la web no lo muestra."""
+        return {"whatsapp_numero": cfg.whatsapp_numero or None}
+
     # Interfaz Next.js exportada como archivos estáticos y servida por la API en el mismo origen (ADR-004).
     if FRONTEND.is_dir():
         app.mount("/", StaticFiles(directory=str(FRONTEND), html=True), name="interfaz")

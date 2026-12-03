@@ -46,6 +46,7 @@
 | `GET, POST /api/campanas` · `PUT /api/campanas/{id}` | gerencia | campanas | `{nombre, canal, tipo, fecha_inicio, fecha_fin, objetivo, inversion_cop}`; el código lo asigna la API. Las del expediente no se editan (409) | NEG-01, NEG-02 |
 | `GET, POST /api/conocimiento` · `PUT /api/conocimiento/{id}` | gerencia | conocimiento | `{pregunta, respuesta, activo}`; sin precios (422) y con 40 activas como máximo (409) | NEG-05 |
 | `GET /api/kpi/publico` | público | Igual que `/api/kpi` | → `{generado_en, indicadores (KPI-01…04), segmentos, campanas}`: solo agregados, con inversión y ventas por campaña, **sin datos personales**. Se recalcula como máximo una vez por minuto. Aprobado por el dueño el 2026-12-02 (proyecto educativo) | R2-11 |
+| `GET /api/contacto` | público | — | → `{whatsapp_numero}`: solo dígitos, o `null` si `WHATSAPP_NUMERO` no está configurado. Para el botón flotante. Aprobado por el dueño (2026-12-02) | — |
 | `GET /api/salud` | público | — | → `{ok: true}` (sin versión ni detalles) | R2-16 |
 
 ## Integraciones salientes (solo desde la API)
