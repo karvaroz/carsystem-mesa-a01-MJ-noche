@@ -61,7 +61,7 @@ Tablas de v3 con los datos del expediente. Desde v12 las mantiene gerencia en *E
 | `etapas_proceso` | `etapa` PK (1 a 9), `nombre`, `participa_cliente` | Nueve fijas | Solo `UPDATE (nombre, participa_cliente)`. Un trigger audita cada cambio |
 | `etapa_responsables` | `etapa` FK, `empleado_id` FK, `via_grupo` | PK (`etapa`, `empleado_id`) | Solo `INSERT` y `DELETE`. Sin trigger |
 
-Las cinco tablas sin trigger no lo llevan porque `fn_auditar` copiaría datos del personal a `auditoria`, que no se puede borrar. La API registra un evento por acción, con el código de la persona y las secciones que cambiaron, sin sus valores. Conservación: mientras exista el registro ([DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §6.6). `empleados`, `vendedores` y `usuarios` son tablas separadas, sin enlace entre ellas. La vista `v_empleados` calcula la antigüedad con el año 2026 fijo y no se usa: la API calcula la suya.
+Las cinco tablas sin trigger no lo llevan porque `fn_auditar` copiaría datos del personal a `auditoria`, que no se puede borrar. La API registra un evento por acción, con el código de la persona y las secciones que cambiaron, sin sus valores. Conservación: mientras exista el registro ([DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §6.6). `empleados`, `vendedores` y `usuarios` son tablas separadas. `usuarios.empleado_id` existe en la base (FK nula a `empleados`), pero la aplicación no lo usa. La vista `v_empleados` calcula la antigüedad con el año 2026 fijo y no se usa: la API calcula la suya.
 
 ### Negocio, IA y analítica
 

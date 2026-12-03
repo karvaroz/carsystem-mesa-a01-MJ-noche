@@ -298,3 +298,17 @@ Environment: PostgreSQL 17 in a disposable container, Python packages from `requ
 - In `editar_empleado`, «datos» does not include the name, area or state, which have their own keys.
 - A future start year answers «El año no puede ser futuro.» The plan had no text for it.
 - A tool or access already saved is changed by removing it and adding another.
+
+## Review (2026-12-03)
+
+Reviewer: an independent agent session, not an author, read only. Approval APR-TABLAS-01, TASK-TAB-03.
+
+| Commits | General pass | Security pass |
+|---|---|---|
+| `origin/main...e669655` | Approve, three non-blocking findings. It ran the SQL of «Publicar todo lo pendiente» on bases upgraded from 8 and from 11 | No findings |
+
+| Finding | Answer |
+|---|---|
+| The audit page compared texts cut at 60 characters, so a change after that point showed «—» | Fixed: it compares the full values, and shows them in full when the cut would hide the difference |
+| `data-model.md` said that `empleados` and `usuarios` have no link | Corrected: `usuarios.empleado_id` exists and nothing uses it |
+| ADR-011 named version 11 as the current one, and v12 for web orders | It now points to `VERSION` and to the next free number |
