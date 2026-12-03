@@ -5,6 +5,7 @@ import { useState } from "react"
 import { useAvisos } from "@/components/avisos"
 import { useConfirmar } from "@/components/confirmar"
 import { Insignia } from "@/components/insignia"
+import { errorAlGuardar } from "@/components/recurso"
 import { useSesion } from "@/components/sesion"
 import { useAvisoSinGuardar } from "@/components/sin-guardar"
 import { Button } from "@/components/ui/button"
@@ -15,7 +16,7 @@ import { api, dia, fecha } from "@/lib/api"
 import { diasAbierta, situacion, type Pqr } from "@/lib/pqr"
 
 import {
-  CampoDescripcion, CamposOpcionales, CampoTipo, claseDialogo, Contador, DESCARTAR, errorAlGuardar, ErrorOpciones, esConflicto, MAXIMO, MINIMO, Req, useOpciones,
+  CampoDescripcion, CamposOpcionales, CampoTipo, claseDialogo, Contador, DESCARTAR, ErrorOpciones, esConflicto, MAXIMO, MINIMO, Req, useOpciones,
   type Cambio, type Campos,
 } from "./formulario"
 
