@@ -11,7 +11,7 @@ from urllib.parse import quote
 from app.agente import codigos, correo_vendedor, horario, montos
 from app.api.catalogo import compatibilidades_que_aplican
 from app.db.conexion import ahora, auditar, filas, transaccion
-from app.reglas.precio import cotizar, descuento_para
+from app.reglas.precio import Linea, cotizar
 
 MAX_ITEMS = 10
 MAX_MENSAJE = 1000
@@ -46,11 +46,14 @@ def _conversacion(conn, sid: int, **campos) -> None:
                  f" ON CONFLICT (solicitud_id) DO UPDATE SET {sets}, actualizado_en = now()", (sid, *campos.values()))
 
 
-def _anotar_oficiales(conn, sid: int, dinero: list, pct: list) -> None:
-    s = conn.execute("SELECT montos_oficiales, pct_oficiales FROM conversaciones_whatsapp WHERE solicitud_id = ?", (sid,)).fetchone()
+def _anotar_oficiales(conn, sid: int, dinero: list, pct: list | None) -> None:
+    """El dinero se acumula. Los porcentajes se reemplazan (un tramo perdido deja de ser oficial); con None no se tocan."""
+    s = conn.execute("SELECT montos_oficiales FROM conversaciones_whatsapp WHERE solicitud_id = ?", (sid,)).fetchone()
     d = set(_json(s["montos_oficiales"] if s else None, [])) | {int(round(x)) for x in dinero if x is not None}
-    p = set(_json(s["pct_oficiales"] if s else None, [])) | {round(float(x), 2) for x in pct if x is not None}
-    _conversacion(conn, sid, montos_oficiales=json.dumps(sorted(d)), pct_oficiales=json.dumps(sorted(p)))
+    campos = {"montos_oficiales": json.dumps(sorted(d))}
+    if pct is not None:
+        campos["pct_oficiales"] = json.dumps(sorted({round(float(x), 2) for x in pct}))
+    _conversacion(conn, sid, **campos)
 
 
 def whatsapp_url(cfg, codigo: str | None) -> str | None:
@@ -104,7 +107,8 @@ def _recalcular(conn, cfg, s) -> None:
     lineas, total, vigencia = cotizar(conn, cfg, s["segmento"], items)
     for it, l in zip(items, lineas):
         if l.limitado_por_margen:
-            regla = "Precio mínimo"
+            # El cliente lee esta regla: no debe saber que existe un precio mínimo.
+            regla = "Descuento ajustado" if l.descuento_pct else None
         elif l.descuento_pct:
             regla = f"Descuento {l.descuento_pct:g} %"
         else:
@@ -115,18 +119,20 @@ def _recalcular(conn, cfg, s) -> None:
                  (total, vigencia, ahora(), s["id"]))
 
 
-def _promociones(conn, cfg, s, items) -> list[dict]:
-    """Ofertas vigentes que aplican al segmento y a referencias de la cotización, con el precio resultante."""
+def _promociones(conn, s, items, aplicadas: dict[str, Linea]) -> list[dict]:
+    """Ofertas vigentes que dieron el precio guardado de alguna referencia. `aplicadas`: líneas cuyo descuento es real, por SKU."""
     reglas = conn.execute(
         "SELECT sku, porcentaje, ((vigente_hasta AT TIME ZONE 'UTC') - interval '1 day')::date AS vigente_hasta"
         " FROM reglas_precio WHERE activo AND tipo = 'oferta' AND (segmento IS NULL OR segmento = ?)"
         " AND vigente_desde <= now() AND (vigente_hasta IS NULL OR vigente_hasta > now())", (s["segmento"],)).fetchall()
+    # El motor toma solo el mayor entre las ofertas de la referencia y su tramo: una menor no se aplicó.
+    mayor = {sku: max([l.volumen_pct] + [r["porcentaje"] for r in reglas if r["sku"] in (None, sku)]) for sku, l in aplicadas.items()}
     promos = []
     for r in reglas:
-        aplicables = [i for i in items if r["sku"] in (None, i["sku"])]
-        if not aplicables:
+        ejemplo = next((i for i in items if r["sku"] in (None, i["sku"]) and i["sku"] in mayor
+                        and r["porcentaje"] >= mayor[i["sku"]]), None)
+        if ejemplo is None:
             continue
-        ejemplo = aplicables[0]
         promos.append({
             "nombre": f"Oferta {r['porcentaje']:g} %" + (f" en {r['sku']}" if r["sku"] else ""),
             "pct": float(r["porcentaje"]),
@@ -144,8 +150,11 @@ def ver_cotizacion(conn, cfg, codigo: str) -> dict:
         " p.precio_cop AS precio_lista, i.precio_unitario, i.regla, (i.cantidad * i.precio_unitario)::BIGINT AS subtotal,"
         " i.origen FROM solicitud_items i JOIN productos p ON p.sku = i.sku LEFT JOIN saldo_actual sa ON sa.sku = i.sku"
         " WHERE i.solicitud_id = ? ORDER BY i.item_id", (s["id"],)).fetchall())
-    promos = _promociones(conn, cfg, s, items)
-    pct = [descuento_para(conn, s["segmento"], i["sku"]) for i in items] + [p["pct"] for p in promos]
+    # Un descuento es real si explica el precio guardado y no lo recortó el piso.
+    lineas, _, _ = cotizar(conn, cfg, s["segmento"], items)
+    aplicadas = {l.sku: l for l, i in zip(lineas, items) if not l.limitado_por_margen and l.precio_unitario == i["precio_unitario"]}
+    promos = _promociones(conn, s, items, aplicadas)
+    pct = [l.descuento_pct for l in aplicadas.values()] + [p["pct"] for p in promos]
     dinero = ([s["valor_cotizado"]] + [i["precio_unitario"] for i in items] + [i["subtotal"] for i in items]
               + [i["precio_lista"] for i in items] + [m for p in promos for m in p["montos"]])
     _anotar_oficiales(conn, s["id"], dinero, pct)
@@ -173,10 +182,10 @@ def alternativas(conn, cfg, codigo: str, categoria: str | None, texto: str | Non
                 and (not categoria or c["categoria"].lower() == categoria.strip().lower())
                 and (not q or q in f"{c['producto']} {c['sku']} {c['categoria']}".lower())][:limite]
     if elegidos:
-        lineas, _, _ = cotizar(conn, cfg, s["segmento"], [{"sku": c["sku"], "cantidad": 1} for c in elegidos])
-        for c, l in zip(elegidos, lineas):
-            c["precio"] = l.precio_unitario
-        _anotar_oficiales(conn, s["id"], [c["precio"] for c in elegidos], [])
+        for c in elegidos:  # cada una por separado: juntas sumarían un tramo de volumen que nadie pidió
+            (linea,), _, _ = cotizar(conn, cfg, s["segmento"], [{"sku": c["sku"], "cantidad": 1}])
+            c["precio"] = linea.precio_unitario
+        _anotar_oficiales(conn, s["id"], [c["precio"] for c in elegidos], None)
     return {"alternativas": elegidos}
 
 
@@ -252,7 +261,8 @@ def preparar_compra(conn, cfg, codigo: str) -> dict:
             raise Rechazo("La cotización no está disponible para compra; un asesor la revisa.")
         if s["estado_conversacion"] == "compra_confirmada":
             raise Rechazo(f"La compra ya está confirmada; te contactará {s['vendedor_nombre']}.")
-        _recalcular(conn, cfg, s)  # precio y vigencia al día antes de confirmar
+        if not s["vigencia_hasta"] or s["vigencia_hasta"] <= ahora():  # vigente: conserva precios, total y vigencia
+            _recalcular(conn, cfg, s)
         _conversacion(conn, s["id"], estado="confirmando")
     vista = ver_cotizacion(conn, cfg, codigo)
     return {"resumen": {k: vista[k] for k in ("items", "total", "vigencia_hasta", "vehiculo")},

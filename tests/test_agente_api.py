@@ -1,5 +1,6 @@
 """Pruebas de aceptación del agente de WhatsApp (automatizacion_ia_make.md §11), contra la API y PostgreSQL."""
 import dataclasses
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -238,6 +239,104 @@ def test_alternativas_compatibles_con_precio_del_segmento(api):
     skus = {a["sku"] for a in r["alternativas"]}
     assert skus == {"FR-102"}  # disco para Logan; las pastillas FR-101 son de Mazda
     assert r["alternativas"][0]["precio"] == 188100  # 198.000 − 5 % de taller
+
+
+TRES = [{"sku": "FR-102", "cantidad": 3}]
+
+
+def test_el_agente_dice_el_descuento_total_y_olvida_el_tramo_perdido(api):
+    cot = cotizacion(api, items=TRES)
+    assert cot["precio_total"] == 558_300  # 5 % + 1 %
+    mensaje(api, cot["codigo"])
+    api.get(f"/api/agente/cotizacion/{cot['codigo']}", headers=H)
+    assert salida(api, cot["codigo"], "Tiene 6 % de descuento.")["texto_final"] == "Tiene 6 % de descuento."
+    api.post(f"/api/agente/carrito/{cot['codigo']}", headers=H,
+             json={"acciones": [{"tipo": "cambiar_cantidad", "sku": "FR-102", "cantidad": 1}]})
+    assert "valores oficiales" in salida(api, cot["codigo"], "Tiene 6 % de descuento.")["texto_final"]
+    assert salida(api, cot["codigo"], "Tiene 5 % de descuento.")["texto_final"] == "Tiene 5 % de descuento."
+
+
+def test_las_alternativas_no_suman_un_tramo_entre_ellas(api, cfg_agente):
+    conn = conectar(cfg_agente)
+    conn.execute("INSERT INTO reglas_precio (tipo, porcentaje, subtotal_minimo_cop) VALUES ('volumen', 10, 400000)")
+    cot = cotizacion(api)  # FI-601; quedan FR-102 (198.000) y SU-301 (286.000): juntas pasan de 400.000
+    mensaje(api, cot["codigo"])
+    api.get(f"/api/agente/cotizacion/{cot['codigo']}", headers=H)
+    r = api.get(f"/api/agente/alternativas/{cot['codigo']}", headers=H).json()["alternativas"]
+    assert {a["sku"]: a["precio"] for a in r} == {"FR-102": 188_100, "SU-301": 271_700}
+    oficiales = conn.execute("SELECT montos_oficiales, pct_oficiales FROM conversaciones_whatsapp WHERE solicitud_id = ?",
+                             (cot["id"],)).fetchone()
+    assert {cot["precio_total"], 188_100, 271_700} <= set(json.loads(oficiales["montos_oficiales"]))  # el dinero se acumula
+    assert json.loads(oficiales["pct_oficiales"]) == [5]  # los porcentajes del pedido no se tocan
+
+
+def test_una_cotizacion_vigente_conserva_su_precio_al_confirmar(api, cfg_agente):
+    cot = cotizacion(api, items=[{"sku": "FR-102", "cantidad": 1}])
+    mensaje(api, cot["codigo"])
+    admin = conectar(cfg_agente, cfg_agente.database_url_admin)
+    admin.execute("UPDATE productos SET precio_cop = 210000 WHERE sku = 'FR-102'")
+    admin.execute("UPDATE existencias SET costo_promedio_cop = 150000 WHERE sku = 'FR-102'")  # piso 205.500 > 188.100
+    # Vence en una hora: una vigencia renovada (días) se distinguiría de la conservada.
+    vigencia = admin.execute("UPDATE solicitudes SET vigencia_hasta = now() + interval '1 hour' WHERE codigo = ?"
+                             " RETURNING vigencia_hasta", (cot["codigo"],)).fetchone()[0]
+    r = api.post(f"/api/agente/compra/{cot['codigo']}/preparar", headers=H)
+    assert r.status_code == 200 and r.json()["resumen"]["total"] == 188_100
+    assert r.json()["resumen"]["items"][0]["precio_unitario"] == 188_100 and r.json()["resumen"]["vigencia_hasta"] == vigencia
+    # El 5 % ya no explica el precio guardado con la lista de hoy: no se afirma.
+    assert "valores oficiales" in salida(api, cot["codigo"], "Tiene 5 % de descuento.")["texto_final"]
+    h = entrar(api, "asesor1")
+    cierre = api.post(f"/api/solicitudes/{cot['id']}/cierre", headers=h, json={"resultado": "ganada"})
+    assert cierre.status_code == 201 and cierre.json()["valor_cop"] == 188_100
+
+
+@pytest.mark.parametrize("vencimiento", ["now() - interval '1 hour'", "NULL"])
+def test_una_cotizacion_vencida_se_recalcula_al_confirmar(api, cfg_agente, vencimiento):
+    cot = cotizacion(api, items=[{"sku": "FR-102", "cantidad": 1}])
+    mensaje(api, cot["codigo"])
+    admin = conectar(cfg_agente, cfg_agente.database_url_admin)
+    admin.execute("UPDATE productos SET precio_cop = 210000 WHERE sku = 'FR-102'")
+    admin.execute(f"UPDATE solicitudes SET vigencia_hasta = {vencimiento} WHERE codigo = ?", (cot["codigo"],))
+    resumen = api.post(f"/api/agente/compra/{cot['codigo']}/preparar", headers=H).json()["resumen"]
+    assert resumen["total"] == 199_500 and resumen["vigencia_hasta"] > ahora()
+
+
+def test_una_oferta_menor_que_el_tramo_no_se_anuncia(api, cfg_agente):
+    conectar(cfg_agente).execute("INSERT INTO reglas_precio (tipo, sku, porcentaje, vigente_hasta) VALUES ('oferta', 'FR-102', 0.5, now() + interval '1 day')")
+    cot = cotizacion(api, items=TRES)
+    mensaje(api, cot["codigo"])
+    assert api.get(f"/api/agente/cotizacion/{cot['codigo']}", headers=H).json()["promociones"] == []
+
+
+def test_solo_se_anuncia_la_oferta_que_dio_el_precio(api, cfg_agente):
+    conn = conectar(cfg_agente)
+    conn.execute("INSERT INTO reglas_precio (tipo, sku, porcentaje) VALUES ('oferta', 'FR-102', 4), ('oferta', NULL, 2)")
+    cot = cotizacion(api, items=[{"sku": "FR-102", "cantidad": 1}])
+    mensaje(api, cot["codigo"])
+    ver = lambda: api.get(f"/api/agente/cotizacion/{cot['codigo']}", headers=H).json()["promociones"]
+    assert [(p["pct"], p["montos"]) for p in ver()] == [(4, [180_200])]  # 198.000 − (5 + 4) %; la general del 2 % no se aplicó
+    conn.execute("UPDATE reglas_precio SET porcentaje = 6 WHERE tipo = 'oferta' AND sku = 'FR-102'")
+    assert ver() == []  # la oferta cambió después de cotizar: el precio guardado no la incluye
+
+
+def test_el_cliente_no_recibe_precio_minimo(api, cfg_agente):
+    conectar(cfg_agente, cfg_agente.database_url_admin).execute("UPDATE existencias SET costo_promedio_cop = 140000 WHERE sku = 'FR-102'")
+    cot = cotizacion(api, items=[{"sku": "FR-102", "cantidad": 1}])
+    mensaje(api, cot["codigo"])
+    r = api.post(f"/api/agente/carrito/{cot['codigo']}", headers=H,
+                 json={"acciones": [{"tipo": "cambiar_cantidad", "sku": "FR-102", "cantidad": 2}]})
+    assert r.json()["cotizacion"]["items"][0]["regla"] == "Descuento ajustado" and "mínimo" not in r.text
+    assert "valores oficiales" in salida(api, cot["codigo"], "Tiene 5 % de descuento.")["texto_final"]  # quedó en el piso
+
+
+def test_en_el_piso_sin_descuento_no_hay_regla(api, cfg_agente):
+    conn = conectar(cfg_agente, cfg_agente.database_url_admin)
+    conn.execute("UPDATE reglas_precio SET activo = false WHERE tipo = 'segmento'")
+    conn.execute("UPDATE existencias SET costo_promedio_cop = 150000 WHERE sku = 'FR-102'")  # piso 205.500 > lista 198.000
+    cot = cotizacion(api, items=[{"sku": "FR-102", "cantidad": 1}])
+    mensaje(api, cot["codigo"])
+    r = api.post(f"/api/agente/carrito/{cot['codigo']}", headers=H,
+                 json={"acciones": [{"tipo": "cambiar_cantidad", "sku": "FR-102", "cantidad": 2}]}).json()
+    assert r["cotizacion"]["items"][0]["precio_unitario"] == 205_500 and r["cotizacion"]["items"][0]["regla"] is None
 
 
 def test_limites_de_mensaje(api, cfg_agente):
