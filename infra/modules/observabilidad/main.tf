@@ -166,6 +166,11 @@ resource "aws_budgets_budget" "mensual" {
   limit_unit   = "USD"
   time_unit    = "MONTHLY"
 
+  # La cuenta se paga con créditos: si se restan, el gasto queda en 0 y los avisos no llegan.
+  cost_types {
+    include_credit = false
+  }
+
   dynamic "notification" {
     for_each = [50, 80, 100]
 

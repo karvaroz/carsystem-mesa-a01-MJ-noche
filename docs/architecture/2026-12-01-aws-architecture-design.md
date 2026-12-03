@@ -181,6 +181,7 @@ Las fotos de `usuarios`, `vendedores` y `clientes` son datos personales: nunca s
 - Logs del contenedor en el grupo `/carsystem/prod/api`, retención de 14 días.
 - Alarmas → tema SNS → correo del dueño: errores 5xx del ALB, destinos no saludables, CPU y créditos de CPU excedentes del EC2, CPU y espacio libre de RDS.
 - **AWS Budgets:** presupuesto de USD 100 con avisos al 50 %, 80 % y 100 % (SEC-10).
+  - Cuenta el gasto antes de aplicar los créditos; si no, los avisos no llegarían mientras los créditos lo cubren.
 - Las métricas básicas de EC2, ALB y RDS no tienen costo extra.
 
 ### 5.10 IAM
