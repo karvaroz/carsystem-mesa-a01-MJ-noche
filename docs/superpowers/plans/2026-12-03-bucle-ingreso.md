@@ -1,6 +1,6 @@
 # TASK-LOGIN-01 and TASK-LOGIN-02: the login loop and the redirect after signing in
 
-**Type:** BUGFIX (01) and SECURITY_FIX (02) · **Status:** IN_REVIEW, both · **Addresses:** the defect found in [TASK-BUSCADOR-01](2026-12-03-buscador-sesion-vencida.md#found-outside-this-task-not-fixed) · **Base:** `main` at `c1db166`
+**Type:** BUGFIX (01) and SECURITY_FIX (02) · **Status:** both VERIFIED locally by the independent reviewer (recorded here by the author); waiting for the owner's acceptance · **Addresses:** the defect found in [TASK-BUSCADOR-01](2026-12-03-buscador-sesion-vencida.md#found-outside-this-task-not-fixed) · **Base:** `main` at `c1db166`
 
 ## TASK-LOGIN-01: endless loop
 
@@ -76,9 +76,19 @@ The login script covers: a session that expires before changing page, saving or 
 |---|---|
 | Acceptance criteria, root cause, checks and build (U1, U5) | MET: runs 12 to 18 |
 | Linked to its finding (U2) | MET: see the header and the finding of TASK-LOGIN-02 |
-| Reviewed and verified by another session, with a security pass (U3, U4) | NOT_MET: pending |
+| Reviewed and verified by another session, with a security pass (U3, U4) | MET: see the independent review |
 | Nothing lost, no suppressions, no secrets or personal data (U6 to U8) | MET: run 18 |
 | Documentation (U9) | NOT_APPLICABLE: no document describes this behaviour differently |
 | Registers and limits (U10, U11) | MET: this file |
 | Regression test | TASK-LOGIN-01: WAIVED, WVR-LOGIN-01. TASK-LOGIN-02: MET, `tests/ingreso.test.mjs` |
 | Vulnerability retested (TASK-LOGIN-02) | MET: run 17 |
+
+## Independent review (K024, K025)
+
+A separate agent session, read only, with a security pass. On `4ab60db` it approved the loop fix in substance and requested changes for the redirect, which became TASK-LOGIN-02. On `39a760b` it **approved both tasks** without blocking comments.
+
+- It rebuilt the interface (194 of 194 files identical to the committed `out`) and repeated the checks and scripts of run 18.
+- Its own loop check opened 16 protected pages with an expired session: all 16 looped on `c1db166`; with the fix each makes one visit to `/login/` and returns after signing in.
+- It tried `destino` with 6 million random calls and 31 links in the browser: none left the site.
+- Open, non-blocking: with a session, a crafted link with an encoded login path (`/%6Cogin/`) shows the login form. It does not loop or leave the site, and it already happened before.
+- Not verified: CI, staging, production, other browsers and a real screen reader.
