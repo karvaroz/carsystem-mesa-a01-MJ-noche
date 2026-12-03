@@ -8,6 +8,8 @@ import json
 from datetime import datetime, timezone
 from urllib.parse import quote
 
+from fastapi.encoders import jsonable_encoder
+
 from app.agente import codigos, correo_vendedor, horario, montos
 from app.api.catalogo import compatibilidades_que_aplican
 from app.db.conexion import ahora, auditar, filas, transaccion
@@ -313,6 +315,15 @@ def _respuesta_fija(texto: str) -> dict:
     return {"modo": "respuesta_fija", "texto_fijo": texto}
 
 
+def _contexto_json(conn, cfg, codigo: str, contexto: dict) -> str:
+    """Todo lo que necesita un agente sin herramientas, en un solo texto. Cada monto que lleva queda anotado como oficial."""
+    vista = ver_cotizacion(conn, cfg, codigo)
+    datos = {"codigo": codigo, "cliente": contexto["nombre"], **{k: v for k, v in contexto.items() if k != "nombre"},
+             **{k: vista[k] for k in ("items", "total", "vigencia_hasta", "promociones", "notas")},
+             "alternativas": alternativas(conn, cfg, codigo, None, None)["alternativas"]}
+    return json.dumps(jsonable_encoder(datos), ensure_ascii=False)
+
+
 def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, texto: str) -> dict:
     if conn.execute("SELECT 1 FROM mensajes_whatsapp WHERE mensaje_meta_id = ? AND rol = 'cliente'", (mensaje_id,)).fetchone():
         return {"modo": "duplicado"}
@@ -362,44 +373,99 @@ def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, t
         if hoy >= MAX_MENSAJES_DIA:
             return _respuesta_fija("Hoy ya conversamos bastante por aquí. Si quieres comprar, escribe «quiero comprar» mañana "
                                    "o espera la llamada de tu vendedor.")
-        conn.execute("INSERT INTO mensajes_whatsapp (solicitud_id, wa_id, rol, mensaje_meta_id, texto, creado_en)"
-                     " VALUES (?, ?, 'cliente', ?, ?, ?)", (sid, wa_id, mensaje_id, texto, ahora()))
+        if conn.execute("INSERT INTO mensajes_whatsapp (solicitud_id, wa_id, rol, mensaje_meta_id, texto, creado_en)"
+                        " VALUES (?, ?, 'cliente', ?, ?, ?) ON CONFLICT DO NOTHING RETURNING mensaje_id",
+                        (sid, wa_id, mensaje_id, texto, ahora())).fetchone() is None:
+            return {"modo": "duplicado"}  # el mismo mensaje llegó dos veces a la vez
         if s["estado_conversacion"] == "sin_whatsapp":
             _conversacion(conn, sid, estado="abierta")
-    momento = datetime.now(timezone.utc)
-    return {
-        "modo": "conversacion", "codigo": s["codigo"], "mensaje_cliente": texto,
-        "contexto": {  # nombre de pila; nunca el número ni el correo (los datos personales no van a la IA)
+        # Dentro de la transacción: si el contexto falla, el mensaje no queda guardado y el reintento no es «duplicado».
+        momento = datetime.now(timezone.utc)
+        contexto = {  # nombre de pila; nunca el número ni el correo (los datos personales no van a la IA)
             "nombre": _primer_nombre(s["nombre"]), "segmento": s["segmento"], "vehiculo": _vehiculo(s),
             "estado_conversacion": "abierta" if s["estado_conversacion"] == "sin_whatsapp" else s["estado_conversacion"],
             "vendedor": s["vendedor"], "en_horario": horario.en_horario(momento),
             "hoy": momento.astimezone(horario.BOGOTA).strftime("%A %d/%m/%Y %H:%M"),
-        },
-    }
+        }
+        return {"modo": "conversacion", "codigo": s["codigo"], "mensaje_cliente": texto, "contexto": contexto,
+                "contexto_json": _contexto_json(conn, cfg, s["codigo"], contexto)}
+
+
+def _lineas_oficiales(vista: dict) -> str:
+    lineas = [f"• {i['cantidad']} × {i['producto']}: {correo_vendedor.pesos(i['subtotal'])}" for i in vista["items"]]
+    return "\n".join(lineas) + f"\nTotal: {correo_vendedor.pesos(vista['total'])}"
 
 
 def _resumen_oficial(vista: dict) -> str:
-    lineas = [f"• {i['cantidad']} × {i['producto']}: {correo_vendedor.pesos(i['subtotal'])}" for i in vista["items"]]
-    return ("Te confirmo los valores oficiales de tu cotización:\n" + "\n".join(lineas)
-            + f"\nTotal: {correo_vendedor.pesos(vista['total'])}\n¿Te ayudo con algo más o quieres comprarla?")
+    return ("Te confirmo los valores oficiales de tu cotización:\n" + _lineas_oficiales(vista)
+            + "\n¿Te ayudo con algo más o quieres comprarla?")
 
 
-def salida(conn, cfg, mensaje_id: str, codigo: str, respuesta: str) -> dict:
-    previo = conn.execute("SELECT texto FROM mensajes_whatsapp WHERE respuesta_a = ? AND rol = 'agente'", (mensaje_id,)).fetchone()
-    if previo:  # Make reintentó: misma respuesta, sin volver a avisar al vendedor
-        return {"texto_final": previo["texto"], "avisar_vendedor": False, "vendedor": None, "correo": None}
-    s = _solicitud(conn, codigo)
-    vista = ver_cotizacion(conn, cfg, codigo)  # también refresca los montos oficiales
-    s = _solicitud(conn, codigo)
-    oficiales_d = set(_json(s["montos_oficiales"], []))
-    oficiales_p = set(_json(s["pct_oficiales"], []))
-    texto = (respuesta or "").strip()[:3500] or "¿Te ayudo con algo más de tu cotización?"
-    revisar = bool(montos.no_oficiales(texto, oficiales_d, oficiales_p))
-    if revisar:
-        texto = _resumen_oficial(vista)
+def _escrito_tras_el_resumen(conn, s, mensaje_id: str) -> bool:
+    """Lo último que el agente le dijo a este número fue sobre esta cotización (en 'confirmando', su resumen) y el
+    cliente escribió después. Se mira el número completo: con dos cotizaciones, el «sí» al resumen de una no compra la otra."""
+    return conn.execute(
+        "SELECT 1 FROM (SELECT solicitud_id, mensaje_id FROM mensajes_whatsapp WHERE wa_id = ? AND rol = 'agente'"
+        " ORDER BY mensaje_id DESC LIMIT 1) r JOIN mensajes_whatsapp m ON m.solicitud_id = r.solicitud_id"
+        " AND m.mensaje_id > r.mensaje_id WHERE r.solicitud_id = ? AND m.rol = 'cliente' AND m.mensaje_meta_id = ?",
+        (s["wa_id"], s["id"], mensaje_id)).fetchone() is not None
+
+
+def _ejecutar_intencion(conn, cfg, s, mensaje_id: str, intencion: str, acciones: list[dict] | None, resumen: str | None,
+                        objeciones: str | None) -> tuple[bool, str]:
+    """Ejecuta lo que pidió el cliente según el agente sin herramientas. Devuelve (conservar el texto de la IA, texto de
+    la API). El texto de la IA se descarta cuando podría afirmar algo que no pasó. acciones=None: no se pudieron leer."""
+    codigo, confirmando = s["codigo"], s["estado_conversacion"] == "confirmando"
+    try:
+        if intencion == "confirma_compra" and confirmando and _escrito_tras_el_resumen(conn, s, mensaje_id):
+            c = confirmar_compra(conn, cfg, codigo, resumen, objeciones)
+            if c["ok"]:
+                return False, f"¡Listo! *{c['vendedor']['nombre']}* te va a llamar {c['plazo'].rstrip('.')}."
+            return False, ("En este momento no pude asignarte un asesor. Tu cotización sigue guardada: escríbeme "
+                           "«quiero comprar» en un rato para confirmarla.")
+        if intencion in ("quiere_comprar", "confirma_compra"):  # un «sí» sin resumen previo vuelve a mostrar el resumen
+            vista = preparar_compra(conn, cfg, codigo)["resumen"]
+            return False, ("Este es el resumen de tu compra:\n" + _lineas_oficiales(vista)
+                           + "\n\n¿Confirmas la compra? Responde sí o no.")
+        if confirmando:  # el «sí» solo vale justo después del resumen
+            _conversacion(conn, s["id"], estado="abierta")
+        if intencion != "modificar":
+            return True, ""
+        if acciones == []:  # la IA pregunta qué quiere; si además afirma un cambio, el cliente ve que no se hizo
+            return True, "Tu cotización sigue así:\n" + _lineas_oficiales(ver_cotizacion(conn, cfg, codigo))
+        if acciones is None:
+            return False, "No pude hacer ese cambio. ¿Me dices el producto y la cantidad que quieres?"
+        r = modificar_carrito(conn, cfg, codigo, acciones)
+    except Rechazo as e:
+        return False, str(e)
+    rechazos = "No pude hacer esto:\n" + "\n".join(f"• {x}" for x in r["rechazos"]) if r["rechazos"] else ""
+    if not r["cambios"]:
+        return False, rechazos
+    return not rechazos, "\n\n".join(x for x in ("Así queda tu cotización:\n" + _lineas_oficiales(r["cotizacion"]), rechazos) if x)
+
+
+def salida(conn, cfg, mensaje_id: str, codigo: str, respuesta: str, intencion: str | None = None,
+           acciones: list[dict] | None = None, resumen: str | None = None, objeciones: str | None = None) -> dict:
+    """Sin intención (agente con herramientas) solo revisa el texto. Con intención, además la ejecuta.
+
+    Todo va en una transacción con la cotización bloqueada: si Make reintenta, el segundo intento espera y devuelve la
+    misma respuesta; si algo falla a la mitad, no queda un cambio a medias.
+    """
     aviso = None
     with transaccion(conn):
         s = _solicitud(conn, codigo, bloquear=True)
+        previo = conn.execute("SELECT texto FROM mensajes_whatsapp WHERE respuesta_a = ? AND rol = 'agente'", (mensaje_id,)).fetchone()
+        if previo:  # Make reintentó: misma respuesta, sin volver a avisar al vendedor
+            return {"texto_final": previo["texto"], "avisar_vendedor": False, "vendedor": None, "correo": None}
+        con_ia, bloque = (True, "") if intencion is None else _ejecutar_intencion(
+            conn, cfg, s, mensaje_id, intencion, acciones, resumen, objeciones)
+        vista = ver_cotizacion(conn, cfg, codigo)  # también refresca los montos oficiales
+        s = _solicitud(conn, codigo)
+        texto = (respuesta or "").strip()[:1500 if bloque else 3500] if con_ia else ""  # WhatsApp admite 4.096 caracteres
+        revisar = bool(montos.no_oficiales(texto, set(_json(s["montos_oficiales"], [])), set(_json(s["pct_oficiales"], []))))
+        if revisar:
+            texto = "" if bloque else _resumen_oficial(vista)
+        texto = "\n\n".join(x for x in (texto, bloque) if x) or "¿Te ayudo con algo más de tu cotización?"
         if s["estado_conversacion"] == "compra_confirmada" and s["vendedor_avisado_en"] is None:
             _conversacion(conn, s["id"], vendedor_avisado_en=ahora())
             aviso = s

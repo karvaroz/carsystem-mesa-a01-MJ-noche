@@ -1,10 +1,12 @@
 """Pruebas de aceptación del agente de WhatsApp (automatizacion_ia_make.md §11), contra la API y PostgreSQL."""
 import dataclasses
 import json
+import time
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.agente.correo_vendedor import pesos
 from app.auth.seguridad import hash_contrasena
 from app.db.conexion import ahora, conectar
 from app.main import crear_app
@@ -492,3 +494,279 @@ def test_regla_con_vigencia_ya_terminada_es_422(api):
     h = entrar(api, "gerente1")
     r = api.post("/api/reglas-precio", headers=h, json={"tipo": "oferta", "sku": "FR-101", "porcentaje": 5, "vigente_hasta": "2020-01-01"})
     assert r.status_code == 422
+
+
+# ---------- Agente de Make sin herramientas: contexto_json e intención en la salida (docs/make-agente.md) ----------
+
+def turno(api, codigo, intencion, respuesta="Claro.", acciones="[]", **campos):
+    """Un mensaje del cliente por /entrada y lo que Make envía a /salida: la respuesta estructurada de la IA."""
+    global _n
+    _n += 1
+    mid = campos.pop("mensaje_id", f"wamid.t{_n}")
+    mensaje(api, "mensaje del cliente", mensaje_id=mid)
+    datos = {"mensaje_id": mid, "codigo": codigo, "respuesta": respuesta, "intencion": intencion,
+             "acciones": acciones, "resumen_conversacion": "", "objeciones": ""} | campos
+    r = api.post("/api/agente/salida", headers=H, data=datos)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def estado(api, codigo):
+    return api.get(f"/api/agente/cotizacion/{codigo}", headers=H).json()["estado_conversacion"]
+
+
+TRES_FILTROS = '[{"tipo":"cambiar_cantidad","sku":"FI-601","cantidad":3}]'
+
+
+def test_contexto_json_trae_todo_lo_que_el_agente_necesita_sin_datos_personales(api):
+    cot = cotizacion(api)
+    crudo = mensaje(api, cot["codigo"])["contexto_json"]
+    ctx = json.loads(crudo)
+    assert ctx["cliente"] == "Ana" and ctx["estado_conversacion"] == "abierta" and ctx["segmento"] == "Taller"
+    assert ctx["total"] == cot["precio_total"] and [i["sku"] for i in ctx["items"]] == ["FI-601"]
+    assert ctx["promociones"] == [] and "FR-102" in {a["sku"] for a in ctx["alternativas"]}
+    assert not any(dato in crudo for dato in (WA_1, "taller@example.com", "Pérez"))
+
+
+def test_el_agente_puede_citar_el_precio_de_una_alternativa_del_contexto(api):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    texto = "El disco FR-102 te queda en $188.100."
+    assert turno(api, cot["codigo"], "consulta", texto)["texto_final"] == texto
+
+
+def test_modificar_aplica_las_acciones_y_agrega_el_resumen_oficial(api):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    r = turno(api, cot["codigo"], "modificar", "¡Listo, tres filtros!", TRES_FILTROS)
+    assert r["texto_final"].startswith("¡Listo, tres filtros!\n\nAsí queda tu cotización:")
+    assert "3 × " in r["texto_final"] and "Total: $168.000" in r["texto_final"] and r["avisar_vendedor"] is False
+
+
+def test_modificar_rechazado_no_deja_que_la_ia_diga_que_si_se_hizo(api):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    r = turno(api, cot["codigo"], "modificar", "¡Listo, ya las agregué!", '[{"tipo":"agregar","sku":"FR-101","cantidad":1}]')
+    assert "ya las agregué" not in r["texto_final"] and "FR-101" in r["texto_final"]
+
+
+@pytest.mark.parametrize("acciones", [
+    "", "no es json", '{"tipo":"agregar"}', '[{"tipo":"cambiar_cantidad","sku":"FI-601","cantidad":3,"precio":1}]',
+    '[{"tipo":"regalar","sku":"FI-601"}]', '[{"tipo":"cambiar_cantidad","sku":"FI-601","cantidad":999}]'])
+def test_acciones_invalidas_no_cambian_nada_y_el_cliente_recibe_respuesta(api, acciones):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    r = turno(api, cot["codigo"], "modificar", "¡Listo, cambiado!", acciones)
+    assert "cambiado" not in r["texto_final"] and "No pude" in r["texto_final"]
+    assert api.get(f"/api/agente/cotizacion/{cot['codigo']}", headers=H).json()["total"] == cot["precio_total"]
+
+
+def test_las_acciones_solo_se_aplican_con_intencion_modificar(api):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    turno(api, cot["codigo"], "consulta", "Claro.", TRES_FILTROS)
+    assert api.get(f"/api/agente/cotizacion/{cot['codigo']}", headers=H).json()["total"] == cot["precio_total"]
+
+
+def test_quiere_comprar_muestra_el_resumen_y_pregunta_sin_avisar_al_vendedor(api):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    r = turno(api, cot["codigo"], "quiere_comprar", "¡Tu compra ya quedó hecha!")
+    assert r["texto_final"].startswith("Este es el resumen de tu compra:") and f"Total: {pesos(cot['precio_total'])}" in r["texto_final"]
+    assert r["texto_final"].endswith("¿Confirmas la compra? Responde sí o no.")
+    assert r["avisar_vendedor"] is False and estado(api, cot["codigo"]) == "confirmando"
+    assert json.loads(mensaje(api, "sí")["contexto_json"])["estado_conversacion"] == "confirmando"
+
+
+def test_confirma_compra_asigna_vendedor_avisa_y_lleva_el_resumen_de_la_ia(api):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    turno(api, cot["codigo"], "quiere_comprar")
+    r = turno(api, cot["codigo"], "confirma_compra", "Perfecto, te llama Pedro.",
+              resumen_conversacion="Quiere instalarlo hoy.", objeciones="Preguntó por garantía.")
+    assert r["texto_final"].startswith("¡Listo! *Ana Vendedora* te va a llamar ") and "Pedro" not in r["texto_final"]
+    assert r["avisar_vendedor"] is True and r["vendedor"]["correo"] == "ana.v@example.com"
+    assert "Quiere instalarlo hoy." in r["correo"]["html"] and "Preguntó por garantía." in r["correo"]["html"]
+
+
+@pytest.mark.parametrize("plazo, final", [("mañana desde las 7:30 a. m.", "mañana desde las 7:30 a. m."),
+                                          ("en los próximos 15 minutos", "en los próximos 15 minutos.")])
+def test_la_confirmacion_termina_en_un_solo_punto(api, monkeypatch, plazo, final):
+    from app.agente import horario
+
+    monkeypatch.setattr(horario, "texto_plazo", lambda momento: plazo)
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    turno(api, cot["codigo"], "quiere_comprar")
+    assert turno(api, cot["codigo"], "confirma_compra")["texto_final"] == f"¡Listo! *Ana Vendedora* te va a llamar {final}"
+
+
+def test_confirma_compra_sin_resumen_previo_pide_confirmar_en_vez_de_comprar(api):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    r = turno(api, cot["codigo"], "confirma_compra", "¡Compra hecha!")
+    assert r["avisar_vendedor"] is False and "¡Compra hecha!" not in r["texto_final"]
+    assert r["texto_final"].endswith("¿Confirmas la compra? Responde sí o no.")
+
+
+@pytest.mark.parametrize("intencion", ["no_confirma", "consulta", "pide_humano", "algo_que_no_existe", ""])
+def test_cualquier_otra_intencion_anula_la_confirmacion_pendiente(api, intencion):
+    """El «sí» solo vale justo después del resumen: un «sí» a otra pregunta no puede cerrar la compra."""
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    turno(api, cot["codigo"], "quiere_comprar")
+    turno(api, cot["codigo"], intencion, "Entiendo.")
+    assert estado(api, cot["codigo"]) == "abierta"
+    assert turno(api, cot["codigo"], "confirma_compra")["avisar_vendedor"] is False
+
+
+def test_despues_de_confirmar_comprar_o_modificar_responde_con_el_vendedor(api):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    turno(api, cot["codigo"], "quiere_comprar")
+    turno(api, cot["codigo"], "confirma_compra")
+    for intencion in ("quiere_comprar", "confirma_compra"):
+        r = turno(api, cot["codigo"], intencion)
+        assert "ya está confirmada" in r["texto_final"] and "Ana Vendedora" in r["texto_final"] and not r["avisar_vendedor"]
+    assert "ya no se puede modificar" in turno(api, cot["codigo"], "modificar", "¡Listo!", TRES_FILTROS)["texto_final"]
+    turno(api, cot["codigo"], "consulta")
+    assert estado(api, cot["codigo"]) == "compra_confirmada"
+
+
+def test_sin_vendedores_activos_la_compra_queda_pendiente(api, cfg_agente):
+    conectar(cfg_agente).execute("UPDATE vendedores SET activo = false")
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    turno(api, cot["codigo"], "quiere_comprar")
+    r = turno(api, cot["codigo"], "confirma_compra", "¡Listo, ya te llaman!")
+    assert r["avisar_vendedor"] is False and "ya te llaman" not in r["texto_final"] and "Dile al cliente" not in r["texto_final"]
+    assert "quiero comprar" in r["texto_final"] and estado(api, cot["codigo"]) == "confirmando"
+
+
+def test_monto_inventado_al_modificar_se_descarta_y_queda_marcado(api, cfg_agente):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    r = turno(api, cot["codigo"], "modificar", "Te queda en $1.000.", TRES_FILTROS)
+    assert "$1.000." not in r["texto_final"] and "Total: $168.000" in r["texto_final"]
+    assert conectar(cfg_agente).execute("SELECT COUNT(*) FROM mensajes_whatsapp WHERE requiere_revision").fetchone()[0] == 1
+
+
+def test_reintento_de_make_no_agrega_dos_veces(api):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    agregar = '[{"tipo":"agregar","sku":"FI-601","cantidad":1}]'
+    a = turno(api, cot["codigo"], "modificar", "Listo.", agregar, mensaje_id="wamid.reintento")
+    b = turno(api, cot["codigo"], "modificar", "Listo.", agregar, mensaje_id="wamid.reintento")
+    assert a == b and api.get(f"/api/agente/cotizacion/{cot['codigo']}", headers=H).json()["items"][0]["cantidad"] == 2
+
+
+def test_dos_salidas_iguales_a_la_vez_se_aplican_una_sola_vez(api, cfg_agente):
+    """Make reintenta al vencer el tiempo de espera aunque el primer intento siga en curso (quizá en otro servidor)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.agente import servicio
+
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    bloqueo = conectar(cfg_agente)
+    bloqueo.execute("BEGIN")
+    bloqueo.execute("SELECT 1 FROM solicitudes WHERE codigo = ? FOR UPDATE", (cot["codigo"],))
+    agregar = [{"tipo": "agregar", "sku": "FI-601", "cantidad": 1}]
+    with ThreadPoolExecutor(2) as hilos:
+        intentos = [hilos.submit(servicio.salida, conectar(cfg_agente), cfg_agente, "wamid.doble", cot["codigo"], "Listo.",
+                                 "modificar", agregar) for _ in range(2)]
+        time.sleep(1)
+        assert not any(i.done() for i in intentos)  # los dos esperan el bloqueo
+        bloqueo.execute("COMMIT")
+        textos = {i.result(20)["texto_final"] for i in intentos}
+    assert len(textos) == 1
+    assert api.get(f"/api/agente/cotizacion/{cot['codigo']}", headers=H).json()["items"][0]["cantidad"] == 2
+
+
+def test_una_falla_a_mitad_de_la_salida_no_deja_el_carrito_cambiado(api, cfg_agente, monkeypatch):
+    from app.agente import servicio
+
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    monkeypatch.setattr(servicio, "_lineas_oficiales", lambda vista: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        turno(api, cot["codigo"], "modificar", "Listo.", TRES_FILTROS)
+    assert api.get(f"/api/agente/cotizacion/{cot['codigo']}", headers=H).json()["total"] == cot["precio_total"]
+
+
+def test_salida_con_intencion_exige_cotizacion_vinculada(api):
+    otra = cotizacion(api, correo="otro@example.com")
+    r = api.post("/api/agente/salida", headers=H, data={"mensaje_id": "wamid.x", "codigo": otra["codigo"], "respuesta": "Hola",
+                                                        "intencion": "quiere_comprar"})
+    assert r.status_code == 409
+
+
+def test_modificar_sin_acciones_muestra_que_la_cotizacion_sigue_igual(api):
+    """La IA pregunta qué quiere el cliente… o afirma un cambio que no hizo: el cliente siempre ve su cotización real."""
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    r = turno(api, cot["codigo"], "modificar", "¡Listo, ya quedaron 3 filtros!", "[]")
+    assert "Tu cotización sigue así:\n• 1 × " in r["texto_final"] and r["texto_final"].endswith(f"Total: {pesos(cot['precio_total'])}")
+
+
+def test_un_si_escrito_antes_de_ver_el_resumen_no_compra(api):
+    """Dos mensajes seguidos: el segundo entra antes de que la API responda el primero."""
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    mensaje(api, "quiero comprar", mensaje_id="wamid.q1")
+    mensaje(api, "sí, quiero llevarlo", mensaje_id="wamid.q2")
+    turno(api, cot["codigo"], "quiere_comprar", mensaje_id="wamid.q1")
+    r = turno(api, cot["codigo"], "confirma_compra", mensaje_id="wamid.q2")
+    assert r["avisar_vendedor"] is False and r["texto_final"].endswith("¿Confirmas la compra? Responde sí o no.")
+    assert turno(api, cot["codigo"], "confirma_compra")["avisar_vendedor"] is True  # el «sí» al resumen sí compra
+
+
+def test_si_falla_el_contexto_el_reintento_de_entrada_no_es_duplicado(api, monkeypatch):
+    from app.agente import servicio
+
+    cot = cotizacion(api)
+    with monkeypatch.context() as m:
+        m.setattr(servicio, "_contexto_json", lambda *a: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            mensaje(api, cot["codigo"], mensaje_id="wamid.falla")
+    assert mensaje(api, cot["codigo"], mensaje_id="wamid.falla")["modo"] == "conversacion"
+
+
+def test_resumen_muy_largo_de_la_ia_no_impide_la_compra(api):
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    turno(api, cot["codigo"], "quiere_comprar")
+    assert turno(api, cot["codigo"], "confirma_compra", resumen_conversacion="x" * 5000, objeciones="y" * 5000)["avisar_vendedor"] is True
+
+
+def test_con_dos_cotizaciones_el_si_no_compra_una_distinta_de_la_del_ultimo_resumen(api):
+    a = cotizacion(api)["codigo"]
+    b = cotizacion(api, items=[{"sku": "FR-102", "cantidad": 1}])["codigo"]
+    mensaje(api, a)
+    mensaje(api, b)
+    turno(api, b, "quiere_comprar")  # resumen de B
+    mensaje(api, f"mejor quiero comprar la {a}", mensaje_id="wamid.a")
+    assert "Filtro de aire" in turno(api, a, "quiere_comprar", mensaje_id="wamid.a")["texto_final"]  # último resumen: A
+    assert mensaje(api, "sí", mensaje_id="wamid.si")["codigo"] == b  # sin código: la última vinculada
+    r = turno(api, b, "confirma_compra", mensaje_id="wamid.si")
+    assert r["avisar_vendedor"] is False and "Disco de freno" in r["texto_final"]  # muestra el resumen de B y pregunta
+    assert turno(api, b, "confirma_compra")["avisar_vendedor"] is True
+
+
+def test_dos_entradas_iguales_a_la_vez_una_es_duplicado(api, cfg_agente):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.agente import servicio
+
+    cot = cotizacion(api)
+    mensaje(api, cot["codigo"])
+    otra = conectar(cfg_agente)  # la primera entrada, todavía sin confirmar
+    otra.execute("BEGIN")
+    otra.execute("INSERT INTO mensajes_whatsapp (solicitud_id, wa_id, rol, mensaje_meta_id, texto, creado_en)"
+                 " VALUES (?, ?, 'cliente', 'wamid.par', 'hola', ?)", (cot["id"], WA_1, ahora()))
+    with ThreadPoolExecutor(1) as hilo:
+        segunda = hilo.submit(servicio.entrada, conectar(cfg_agente), cfg_agente, WA_1, "Ana", "wamid.par", "hola")
+        time.sleep(1)
+        assert not segunda.done()  # espera a la primera
+        otra.execute("COMMIT")
+        assert segunda.result(20) == {"modo": "duplicado"}
