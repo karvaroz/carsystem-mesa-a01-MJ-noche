@@ -11,6 +11,7 @@ import { useManejarError, useRecurso } from "@/components/recurso"
 import { TablaDatos } from "@/components/tabla-datos"
 import { Button } from "@/components/ui/button"
 import { api, fecha, pesos } from "@/lib/api"
+import { textoAnidado } from "@/lib/bandeja"
 
 type Fila = { id: number; creado_en: string; usuario: string | null; accion: string; tabla: string; registro_id: string | null; antes: string | null; despues: string | null }
 
@@ -24,6 +25,7 @@ const ACCIONES: Record<string, string> = {
   crear_pregunta: "Agregó una pregunta de la IA", editar_pregunta: "Editó una pregunta de la IA",
   subir_foto: "Agregó una foto", eliminar_foto: "Eliminó una foto",
   correo_manual: "Escribió al cliente por su cuenta", baja_seguimiento: "Cliente se dio de baja",
+  pedido_web: "Recibió un pedido web", confirmar_pedido: "Confirmó un pedido web", borrar_datos_pedido: "Borró los datos de entrega de un pedido web",
   compra_whatsapp: "Compra confirmada por WhatsApp", reasignar_vendedor: "Reasignó el vendedor", cambiar_vendedor: "Cambió un vendedor",
   crear_usuario: "Creó un usuario", crear_usuario_consola: "Creó un usuario (consola)", cambiar_usuario: "Cambió un usuario",
 }
@@ -42,10 +44,11 @@ const CAMPOS: Record<string, string> = {
   mensaje_cliente: "Mensaje", motivo_bandeja: "Por qué fue a la bandeja", vehiculo_marca: "Marca del vehículo", vehiculo_linea: "Línea", vehiculo_anio: "Año",
   resultado: "Resultado", stock_fisico: "Contado", stock_registrado: "Registrado", diferencia: "Diferencia", fecha_conteo: "Fecha del conteo", especificacion: "Especificación",
   ciudad: "Ciudad", dias_credito: "Días de crédito", fecha_inicio: "Empieza", fecha_fin: "Termina", objetivo: "Objetivo", inversion_cop: "Inversión", pregunta: "Pregunta", respuesta: "Respuesta",
+  entrega: "Entrega", apartadas_sin_confirmar: "Unidades usadas de pedidos sin confirmar", pedidos_afectados: "Pedidos afectados",
   vendedor: "Vendedor", vendedor_id: "Vendedor n.º", entidad: "Foto de", entidad_id: "Referencia o solicitud",
   garantia_meses: "Garantía (meses)", compatibilidad_texto: "Compatibilidad", referencia_fabricante: "Ref. del fabricante",
 }
-const VALORES: Record<string, string> = { en_bandeja: "en bandeja", precio_enviado: "con precio", margen_minimo: "margen mínimo" }
+const VALORES: Record<string, string> = { en_bandeja: "en bandeja", precio_enviado: "con precio", margen_minimo: "margen mínimo", recoger: "recoge en el local", domicilio: "domicilio" }
 const POR_PAGINA = 50
 const PASOS: DriveStep[] = [
   { element: "#filtros-auditoria", popover: { title: "Filtre los eventos", description: "Por acción, persona o fecha. La búsqueda recorre todo el registro, no solo lo que ve." } },
@@ -58,6 +61,7 @@ function valor(k: string, v: unknown) {
   if (v === null || v === undefined || v === "") return "—"
   if (typeof v === "number" && /precio|valor|costo|inversion|subtotal/.test(k)) return pesos(v)
   if (typeof v === "boolean" || (k === "activo" && typeof v === "number")) return v ? "Sí" : "No"
+  if (typeof v === "object") return textoAnidado(k, v) // completo: qué unidades y qué pedidos
   const s = VALORES[String(v)] ?? String(v)
   return s.length > 60 ? s.slice(0, 60) + "…" : s
 }

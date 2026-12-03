@@ -101,6 +101,23 @@ export type ItemSolicitud = {
   cantidad: number
   precio_unitario: number | null
   existencias?: number
+  /** Solo en la bandeja: unidades que apartan los pedidos web activos de otras solicitudes, y cuántas son de pedidos confirmados */
+  reservado_otros?: number
+  reservado_otros_confirmado?: number
+}
+
+/** Pedido web como lo ve el personal en una solicitud abierta. El teléfono lo escribió quien tenía el enlace (SR-25). */
+export type PedidoBandeja = {
+  entrega: "recoger" | "domicilio"
+  telefono: string | null
+  telefono_verificado: boolean
+  municipio: string | null
+  direccion: string | null
+  notas: string | null
+  creado_en: string
+  reservado_hasta: string
+  reserva_vencida: boolean
+  confirmado_en: string | null
 }
 
 /** Pedido web como lo ve el cliente: sin teléfono, municipio, dirección ni notas. */
@@ -149,6 +166,11 @@ export type SolicitudBandeja = {
   tiene_conversacion: number
   cliente: string
   segmento: string
+  // condicion_pago, dias_credito y pedido faltan mientras responde una API anterior al pedido web (despliegue en curso)
+  condicion_pago?: string
+  dias_credito?: number
+  /** null sin pedido web y en las cerradas */
+  pedido?: PedidoBandeja | null
   correo: string | null
   /** 1 si alguien del equipo guardó el borrador: ya no es el texto de la IA */
   borrador_editado: number
