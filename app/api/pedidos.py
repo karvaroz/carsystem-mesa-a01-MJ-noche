@@ -1,10 +1,12 @@
-"""Pedido web: el cliente confirma su cotización con un enlace firmado, sin cuenta (docs/design/pedido-web.md §6).
+"""Pedido web: el cliente pide con un enlace firmado, sin cuenta, y el personal confirma el pedido (docs/design/pedido-web.md §6).
 
 El enlace es {APP_URL}/pedido/#<token>: lo que va después de # no llega al servidor y el token viaja en X-Cotizacion-Token,
-así no queda en los registros. Teléfono, dirección y notas solo se guardan; ninguna respuesta ni envío los devuelve (SR-24)."""
+así no queda en los registros. Teléfono, dirección y notas solo se guardan; ninguna respuesta ni envío de este archivo los
+devuelve (SR-24): el personal los ve en la bandeja (app/api/solicitudes.py)."""
 import logging
 import re
 import unicodedata
+from contextlib import closing
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -12,8 +14,9 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import Field, ValidationInfo, field_validator
 
 from app.agente import horario
-from app.api.solicitudes import Estricto
+from app.api.solicitudes import Estricto, personal
 from app.auth.seguridad import conexion_de, ip_cliente, verificar_firma
+from app.db.conexion import conectar
 from app.deps import obtener_cfg, obtener_conn
 from app.integraciones import make, seguimiento
 from app.reglas import pedidos
@@ -111,25 +114,42 @@ def crear_pedido(datos: PedidoIn, request: Request, response: Response, sid: int
         raise HTTPException(429, "Demasiados intentos. Intente más tarde.")
     plazo = horario.texto_plazo(datetime.now(timezone.utc))
     creado = pedidos.crear(conn, sid, datos, conexion_de(ip))
-    respuesta = pedidos.vista(conn, sid)  # antes de avisar: nada de lo que falle al avisar le quita la respuesta al cliente
-    if respuesta["pedido"]["estado"] == "recibido":  # después ya lo llamaron: no se promete otra llamada
-        respuesta["plazo"] = plazo
-    if creado:
-        try:
-            _avisar(conn, cfg, sid, datos.entrega, plazo)  # fuera de la transacción: el pedido ya está guardado
-        except Exception as e:  # solo el tipo: el mensaje o la traza podrían llevar datos del cliente o el enlace
-            log.error("El pedido de la solicitud %s quedó guardado, pero falló el aviso: %s", sid, type(e).__name__)
-    else:
+    try:
+        respuesta = pedidos.vista(conn, sid)
+        if respuesta["pedido"]["estado"] == "recibido":  # después ya lo llamaron: no se promete otra llamada
+            respuesta["plazo"] = plazo
+    finally:  # el pedido ya está guardado: se avisa aunque falle la respuesta, y un aviso que falla no la cambia
+        if creado:
+            _avisar(cfg, sid, datos.entrega, plazo)
+    if not creado:
         response.status_code = 200
     return respuesta
 
 
-def _avisar(conn, cfg, sid: int, entrega: str, plazo: str) -> None:
-    """Un aviso al personal y, si el cliente tiene correo, la confirmación. Sin teléfono, dirección ni notas."""
+@router.post("/solicitudes/{sid}/pedido/confirmar")
+def confirmar_pedido(sid: int, conn=Depends(obtener_conn), u=Depends(personal)):
+    return {"confirmado_en": pedidos.confirmar(conn, sid, u["id"])}
+
+
+def _avisar(cfg, sid: int, entrega: str, plazo: str) -> None:
+    """Un intento por aviso, cada uno con su conexión: la de la petición pudo caerse. Nunca lanza."""
+    for aviso in (_avisar_al_personal, _avisar_al_cliente):
+        try:
+            with closing(conectar(cfg)) as conn:
+                aviso(conn, cfg, sid, entrega, plazo)
+        except Exception as e:  # solo el tipo: el mensaje o la traza podrían llevar datos del cliente o el enlace
+            log.error("El pedido de la solicitud %s quedó guardado, pero falló un aviso: %s", sid, type(e).__name__)
+
+
+def _avisar_al_personal(conn, cfg, sid: int, _entrega: str, _plazo: str) -> None:
     destinatarios = [r["correo"] for r in conn.execute(
         "SELECT correo FROM usuarios WHERE activo AND correo IS NOT NULL ORDER BY rol, usuario").fetchall()]
     make.enviar(cfg, "aviso_asesor", {"solicitud_id": sid, "urgencia": None, "motivo": "Pedido web por confirmar",
                                       "destinatarios": destinatarios, "enlace": f"{cfg.app_url}/bandeja/"})
+
+
+def _avisar_al_cliente(conn, cfg, sid: int, entrega: str, plazo: str) -> None:
+    """Solo si tiene correo. Sin teléfono, dirección ni notas."""
     d = seguimiento.datos_respuesta(conn, sid, cfg=cfg)
     if d["correo"]:
         make.enviar(cfg, "pedido", {**{k: d[k] for k in ("correo", "nombre", "solicitud_id", "codigo", "items", "pedido_url")},

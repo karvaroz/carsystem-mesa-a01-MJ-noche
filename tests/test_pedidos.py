@@ -3,6 +3,7 @@ import dataclasses
 import json
 import logging
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -279,9 +280,9 @@ def test_disponible_para_no_baja_de_cero_y_reservado_no_se_recorta(cliente, cfg)
     assert disponible_para(conn, "FR-101", 0) == 0
 
 
-def agregar_item(conn, sid, sku, cantidad):
-    conn.execute("INSERT INTO solicitud_items (solicitud_id, sku, cantidad, precio_unitario) VALUES (?, ?, ?, 50000)",
-                 (sid, sku, cantidad))
+def agregar_item(conn, sid, sku, cantidad, precio=50000):
+    conn.execute("INSERT INTO solicitud_items (solicitud_id, sku, cantidad, precio_unitario) VALUES (?, ?, ?, ?)",
+                 (sid, sku, cantidad, precio))
 
 
 def test_reservado_por_otros_solo_cuenta_el_sku_pedido(cliente, cfg):
@@ -425,8 +426,9 @@ def test_un_error_al_avisar_no_le_quita_el_pedido_al_cliente(cliente, cfg, monke
     r = pedir(cliente, cot)
     assert r.status_code == 201 and r.json()["pedido"]["estado"] == "recibido" and r.json()["plazo"]
     assert fila_pedido(cfg, cot["id"]) is not None
-    errores = [x for x in caplog.records if x.levelno >= logging.ERROR]
-    assert len(errores) == 1 and str(cot["id"]) in errores[0].getMessage() and "RuntimeError" in errores[0].getMessage()
+    errores = [x.getMessage() for x in caplog.records if x.levelno >= logging.ERROR]
+    assert len(errores) == (2 if donde == "make" else 1)  # un intento por aviso
+    assert all(str(cot["id"]) in e and "RuntimeError" in e for e in errores)
     registros = caplog.text + str([x.__dict__ for x in caplog.records])
     assert not [d for d in ("3001112233", "Calle 10", "Portería", enlace(cot)["X-Cotizacion-Token"]) if d in registros]
 
@@ -912,3 +914,431 @@ def test_que_cuenta_como_la_misma_conexion(cliente, misma, ajena):
 def test_clave_de_conexion(ip, clave):
     from app.auth.seguridad import conexion_de
     assert conexion_de(ip) == clave
+
+
+# ---------- TASK-PEDIDO-04: el personal ve, confirma y cierra los pedidos web ----------
+
+def fila_bandeja(cliente, sid, estado="pendientes") -> dict | None:
+    return next((s for s in cliente.get("/api/bandeja", params={"estado": estado}).json() if s["id"] == sid), None)
+
+
+def confirmar(cliente, h, sid):
+    return cliente.post(f"/api/solicitudes/{sid}/pedido/confirmar", headers=h)
+
+
+def ganar(cliente, h, sid, usar=None, **cambios):
+    datos = {"resultado": "ganada", **cambios} | ({} if usar is None else {"usar_apartadas_sin_confirmar": usar})
+    return cliente.post(f"/api/solicitudes/{sid}/cierre", json=datos, headers=h)
+
+
+def marca(r) -> str | None:
+    """La marca legible por la página: la venta se puede cerrar si el asesor acepta usar lo apartado sin confirmar."""
+    assert r.status_code == 409, r.text
+    return r.json()["error"].get("campos", {}).get("usar_apartadas_sin_confirmar")
+
+
+def auditados(cfg, accion) -> list[dict]:
+    return [dict(f) for f in conectar(cfg).execute("SELECT * FROM auditoria WHERE accion = ? ORDER BY auditoria_id", (accion,)).fetchall()]
+
+
+def id_de(cfg, usuario) -> int:
+    return conectar(cfg).execute("SELECT usuario_id FROM usuarios WHERE usuario = ?", (usuario,)).fetchone()[0]
+
+
+def con_pedido(cliente, cfg, cantidad, correo, **reserva) -> int:
+    sid = cotizar(cliente, cantidad, correo=correo)["id"]
+    insertar_pedido(conectar(cfg), sid, **reserva)
+    return sid
+
+
+def test_pedido_sale_primero_en_la_bandeja(cliente, cfg):
+    urgente = cliente.post("/api/solicitudes", json=solicitud(vehiculo=None)).json()["id"]
+    conectar(cfg).execute("UPDATE solicitudes SET urgencia = 'alta' WHERE solicitud_id = ?", (urgente,))
+    cot = cotizar(cliente, correo="otro@example.com")
+    entrar(cliente, "asesor1")
+    assert fila_bandeja(cliente, cot["id"]) is None  # sin pedido no requiere acción
+    creado = pedir(cliente, cot).json()["pedido"]
+    lista = cliente.get("/api/bandeja").json()
+    assert [s["id"] for s in lista] == [cot["id"], urgente]
+    assert lista[0]["pedido"] == {
+        "entrega": "domicilio", "telefono": "3001112233", "telefono_verificado": False, "municipio": "Medellín",
+        "direccion": "Calle 10 # 20-30", "notas": "Portería", "creado_en": creado["creado_en"],
+        "reservado_hasta": creado["reservado_hasta"], "reserva_vencida": False, "confirmado_en": None}
+    assert lista[1]["pedido"] is None
+    assert not [k for k in lista[0] if k.startswith("pedido_")]
+
+
+def test_confirmar_pedido(cliente, cfg):
+    cot = cotizar(cliente)
+    pedir(cliente, cot)
+    h = entrar(cliente, "asesor1")
+    r = confirmar(cliente, h, cot["id"])
+    assert r.status_code == 200 and set(r.json()) == {"confirmado_en"}, r.text
+    assert fila_bandeja(cliente, cot["id"]) is None
+    abierta = fila_bandeja(cliente, cot["id"], "abiertas")
+    assert abierta["pedido"]["confirmado_en"] == r.json()["confirmado_en"] and abierta["pedido"]["telefono"] == "3001112233"
+    assert cliente.get("/api/pedido", headers=enlace(cot)).json()["pedido"]["estado"] == "confirmado"
+    conectar(cfg).execute("UPDATE pedidos SET confirmado_en = confirmado_en - interval '1 hour'")  # para distinguirlo de «ahora»
+    primero = fila_bandeja(cliente, cot["id"], "abiertas")["pedido"]["confirmado_en"]
+    repetido = confirmar(cliente, entrar(cliente, "gerente1"), cot["id"])
+    assert repetido.status_code == 200 and repetido.json() == {"confirmado_en": primero} != r.json()
+    assert fila_pedido(cfg, cot["id"])["confirmado_por"] == id_de(cfg, "asesor1")
+    eventos = auditados(cfg, "confirmar_pedido")
+    assert [(e["usuario_id"], e["tabla"], e["registro_id"], e["antes"], e["despues"]) for e in eventos] == [
+        (id_de(cfg, "asesor1"), "solicitudes", str(cot["id"]), None, None)]
+    todo = str([dict(f) for f in conectar(cfg).execute("SELECT * FROM auditoria").fetchall()])
+    assert not [d for d in ("3001112233", "Calle 10", "Portería") if d in todo]
+
+
+def test_confirmar_dos_veces_a_la_vez_se_audita_una(cliente, cfg):
+    sid = con_pedido(cliente, cfg, 1, "a@example.com")
+    h = entrar(cliente, "asesor1")
+    with ThreadPoolExecutor(4) as hilos:
+        respuestas = list(hilos.map(lambda _: confirmar(cliente, h, sid), range(4)))
+    assert {r.status_code for r in respuestas} == {200} and len({r.json()["confirmado_en"] for r in respuestas}) == 1
+    assert len(auditados(cfg, "confirmar_pedido")) == 1
+
+
+def test_confirmar_exige_sesion_y_csrf(cliente, cfg):
+    sid = con_pedido(cliente, cfg, 1, "a@example.com")
+    assert confirmar(cliente, {}, sid).status_code == 401
+    entrar(cliente, "asesor1")
+    assert confirmar(cliente, {}, sid).status_code == 403
+    assert confirmar(cliente, {"X-CSRF-Token": "x"}, sid).status_code == 403
+    assert fila_pedido(cfg, sid)["confirmado_en"] is None and auditados(cfg, "confirmar_pedido") == []
+
+
+def test_confirmar_con_reserva_vencida(cliente, cfg):
+    a, b = (con_pedido(cliente, cfg, 7, f"{x}@example.com", reservado="-1 minute") for x in "ab")
+    h = entrar(cliente, "asesor1")
+    assert fila_bandeja(cliente, a)["pedido"]["reserva_vencida"] is True
+    assert confirmar(cliente, h, a).status_code == 200
+    assert fila_bandeja(cliente, a, "abiertas")["pedido"]["reserva_vencida"] is False  # confirmado: las unidades siguen apartadas
+    r = confirmar(cliente, h, b)
+    assert r.status_code == 409 and mensaje_error(r) == (
+        "No alcanzan las unidades para confirmar este pedido: FR-101 Pastillas de freno delanteras (pide 7, quedan 5).")
+    assert fila_pedido(cfg, b)["confirmado_en"] is None and fila_bandeja(cliente, b)  # sigue en la bandeja
+
+
+def test_confirmar_revisa_todos_los_productos_aunque_la_reserva_siga_activa(cliente, cfg):
+    conn = conectar(cfg)
+    sid = cotizar(cliente, 5)["id"]
+    agregar_item(conn, sid, "FI-601", 3)
+    agregar_item(conn, sid, "FR-102", 1, 500000)
+    insertar_pedido(conn, sid)
+    conn.execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, nota) VALUES ('FR-101', 'garantia', -10, 'prueba')")
+    conn.execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, nota)"
+                 " SELECT sku, 'garantia', -saldo, 'prueba' FROM saldo_actual WHERE sku = 'FI-601'")
+    r = confirmar(cliente, entrar(cliente, "asesor1"), sid)
+    assert r.status_code == 409
+    assert "FR-101 Pastillas de freno delanteras (pide 5, quedan 2)" in mensaje_error(r) and "(pide 3, quedan 0)" in mensaje_error(r)
+    assert "FR-102" not in mensaje_error(r)
+
+
+def test_confirmar_sin_pedido_o_cerrada(cliente, cfg):
+    sin_pedido = cotizar(cliente)["id"]
+    h = entrar(cliente, "asesor1")
+    for sid in (sin_pedido, 999999):
+        assert confirmar(cliente, h, sid).status_code == 404
+    for i, confirmado in enumerate((False, True)):
+        sid = con_pedido(cliente, cfg, 1, f"c{i}@example.com", confirmado=confirmado)
+        assert cliente.post(f"/api/solicitudes/{sid}/cierre", json={"resultado": "perdida", "motivo": "Precio"}, headers=h).status_code == 201
+        r = confirmar(cliente, h, sid)
+        assert r.status_code == 409 and mensaje_error(r) == "La solicitud ya está cerrada."
+    assert auditados(cfg, "confirmar_pedido") == []
+
+
+def test_estado_entregado_y_cancelado(cliente, cfg):
+    a, b = cotizar(cliente, 2), cotizar(cliente, 3, correo="otro@example.com")
+    assert pedir(cliente, a, total=256000).status_code == pedir(cliente, b, total=384000).status_code == 201
+    h = entrar(cliente, "asesor1")
+    assert confirmar(cliente, h, a["id"]).status_code == confirmar(cliente, h, b["id"]).status_code == 200
+    assert disponible(conectar(cfg)) == (12, 5, 7)  # confirmar no descuenta existencias
+    estado = lambda cot: cliente.get("/api/pedido", headers=enlace(cot)).json()["pedido"]["estado"]
+    assert ganar(cliente, h, a["id"]).status_code == 201
+    assert estado(a) == "entregado" and disponible(conectar(cfg)) == (10, 3, 7)
+    assert ganar(cliente, h, a["id"]).status_code == 409 and disponible(conectar(cfg)) == (10, 3, 7)
+    r = cliente.post(f"/api/solicitudes/{b['id']}/cierre", json={"resultado": "perdida", "motivo": "Precio"}, headers=h)
+    assert r.status_code == 201 and estado(b) == "cancelado" and disponible(conectar(cfg)) == (10, 0, 10)
+
+
+def test_cerradas_sin_datos_de_entrega(cliente, cfg):
+    cots = [cotizar(cliente), cotizar(cliente, correo="otro@example.com")]
+    for c in cots:
+        assert pedir(cliente, c).status_code == 201
+    h = entrar(cliente, "asesor1")
+    cierres = [ganar(cliente, h, cots[0]["id"]),
+               cliente.post(f"/api/solicitudes/{cots[1]['id']}/cierre", json={"resultado": "perdida", "motivo": "Precio"}, headers=h)]
+    r = cliente.get("/api/bandeja", params={"estado": "cerradas"})
+    assert {s["id"]: s["pedido"] for s in r.json()} == {c["id"]: None for c in cots}
+    for texto in [r.text, cliente.get("/api/bandeja").text, cliente.get("/api/bandeja", params={"estado": "abiertas"}).text,
+                  *[c.text for c in cierres], *[confirmar(cliente, h, c["id"]).text for c in cots]]:
+        assert not [d for d in ("3001112233", "Calle 10", "Portería") if d in texto]
+
+
+def test_un_pedido_confirmado_con_correo_pendiente_no_pasa_adelante(cliente, cfg):
+    """Sigue en pendientes por el correo, en su orden normal; solo los pedidos por confirmar van primero."""
+    sid = con_pedido(cliente, cfg, 1, "a@example.com", confirmado=True)
+    conectar(cfg).execute("UPDATE solicitudes SET envio_pendiente = true WHERE solicitud_id = ?", (sid,))
+    urgente = cliente.post("/api/solicitudes", json=solicitud(vehiculo=None)).json()["id"]
+    conectar(cfg).execute("UPDATE solicitudes SET urgencia = 'alta' WHERE solicitud_id = ?", (urgente,))
+    entrar(cliente, "asesor1")
+    assert [s["id"] for s in cliente.get("/api/bandeja").json()] == [urgente, sid]
+
+
+def test_la_bandeja_dice_cuanto_apartan_los_otros_pedidos(cliente, cfg):
+    conn = conectar(cfg)
+    propia = con_pedido(cliente, cfg, 1, "a@example.com")
+    agregar_item(conn, propia, "FI-601", 1)
+    con_pedido(cliente, cfg, 2, "b@example.com")
+    con_pedido(cliente, cfg, 3, "c@example.com", confirmado=True)
+    con_pedido(cliente, cfg, 4, "d@example.com", reservado="-1 minute")  # vencida: no aparta
+    sin_pedido = cliente.post("/api/solicitudes", json=solicitud(vehiculo=None)).json()["id"]
+    entrar(cliente, "asesor1")
+    cuentas = lambda s: {i["sku"]: (i["existencias"], i["reservado_otros"], i["reservado_otros_confirmado"]) for i in s["items"]}
+    fila = cuentas(fila_bandeja(cliente, propia))
+    assert fila["FR-101"] == (12, 5, 3) and fila["FI-601"][1:] == (0, 0)
+    assert cuentas(fila_bandeja(cliente, sin_pedido))["FR-101"] == (12, 6, 3)
+
+
+def test_la_bandeja_muestra_la_condicion_de_pago(cliente, cfg):
+    """Quien sabe el correo de un cliente con crédito puede pedir a su nombre con otro teléfono: la pantalla debe avisar."""
+    cot = cotizar(cliente)
+    conectar(cfg).execute("UPDATE clientes SET condicion_pago = 'Crédito', dias_credito = 30 WHERE correo = 'taller@example.com'")
+    contado = cotizar(cliente, correo="otro@example.com")
+    assert pedir(cliente, cot).status_code == pedir(cliente, contado).status_code == 201
+    entrar(cliente, "asesor1")
+    datos = lambda c: (lambda f: (f["condicion_pago"], f["dias_credito"], f["pedido"]["telefono_verificado"]))(fila_bandeja(cliente, c["id"]))
+    assert datos(cot) == ("Crédito", 30, False) and datos(contado) == ("Contado", 0, False)
+
+
+# ---------- BR-19: vender en el mostrador unidades apartadas por pedidos sin confirmar ----------
+
+def test_la_venta_avisa_y_puede_usar_lo_apartado_sin_confirmar(cliente, cfg):
+    venta = cotizar(cliente, 8)["id"]
+    a = con_pedido(cliente, cfg, 2, "a@example.com")
+    b = con_pedido(cliente, cfg, 4, "b@example.com")
+    h = entrar(cliente, "asesor1")
+    for usar in (None, False):
+        r = ganar(cliente, h, venta, usar)
+        assert marca(r) == "Unidades apartadas por pedidos sin confirmar: 6 de FR-101."
+        assert mensaje_error(r) == "No hay existencias suficientes de FR-101 (quedan 12, 6 reservadas para otros pedidos)."
+    assert disponible(conectar(cfg)) == (12, 6, 6) and auditados(cfg, "cierre_ganada") == []
+    r = ganar(cliente, h, venta, True)
+    assert r.status_code == 201 and r.json()["valor_cop"] == 8 * 128000, r.text
+    assert disponible(conectar(cfg)) == (4, 6, 0)
+    evento, = auditados(cfg, "cierre_ganada")
+    assert evento["usuario_id"] == id_de(cfg, "asesor1") and json.loads(evento["despues"]) == {
+        "estado": "ganada", "motivo": None, "valor_cop": 8 * 128000,
+        "apartadas_sin_confirmar": {"FR-101": 2}, "pedidos_afectados": [a, b]}  # 6 libres + 2 apartadas
+    for sid in (a, b):  # siguen en la bandeja, sin cambios
+        assert fila_bandeja(cliente, sid)["pedido"]["confirmado_en"] is None
+
+
+def test_la_venta_nunca_usa_lo_confirmado(cliente, cfg):
+    venta = cotizar(cliente, 8)["id"]
+    con_pedido(cliente, cfg, 5, "a@example.com", confirmado=True)
+    con_pedido(cliente, cfg, 4, "b@example.com")
+    h = entrar(cliente, "asesor1")
+    for usar in (False, True):
+        assert marca(ganar(cliente, h, venta, usar)) is None
+    justa = cotizar_cantidad(cliente, 3).json()["id"]  # 12 − 9 = 3 libres
+    r = ganar(cliente, h, justa, True, items_adicionales=[{"sku": "FR-101", "cantidad": 4}])  # 7 = 12 − 5 confirmadas
+    assert r.status_code == 201, r.text
+    assert disponible(conectar(cfg))[0] == 5
+
+
+def test_sin_saldo_fisico_no_hay_marca(cliente, cfg):
+    venta = cotizar(cliente, 1)["id"]
+    con_pedido(cliente, cfg, 5, "a@example.com")
+    h = entrar(cliente, "asesor1")
+    for usar in (False, True):
+        r = ganar(cliente, h, venta, usar, items_adicionales=[{"sku": "FR-101", "cantidad": 12}])
+        assert marca(r) is None and mensaje_error(r) == (
+            "No hay existencias suficientes de FR-101 (quedan 12, 5 reservadas para otros pedidos).")
+    assert "campos" not in r.json()["error"]
+
+
+@pytest.mark.parametrize("usar", [None, False, True])
+def test_una_venta_que_no_necesita_lo_apartado_no_registra_nada_extra(cliente, cfg, usar):
+    venta = cotizar(cliente, 7)["id"]
+    con_pedido(cliente, cfg, 5, "a@example.com")
+    assert ganar(cliente, entrar(cliente, "asesor1"), venta, usar).status_code == 201
+    assert set(json.loads(auditados(cfg, "cierre_ganada")[0]["despues"])) == {"estado", "motivo", "valor_cop"}
+
+
+def test_varios_productos_todo_o_nada(cliente, cfg):
+    conn = conectar(cfg)
+    saldo = lambda sku: disponible(conn, sku)[0]
+    venta = cotizar(cliente, 8)["id"]
+    a = con_pedido(cliente, cfg, 5, "a@example.com")
+    agregar_item(conn, a, "FI-601", 10)
+    b = con_pedido(cliente, cfg, 1, "b@example.com")
+    agregar_item(conn, b, "FR-102", 9, 500000)
+    antes = {s: saldo(s) for s in ("FR-101", "FI-601", "FR-102")}
+    h = entrar(cliente, "asesor1")
+    extra = [{"sku": "FI-601", "cantidad": antes["FI-601"] - 8}]  # libres: saldo − 10
+    r = ganar(cliente, h, venta, items_adicionales=extra)
+    assert marca(r) == "Unidades apartadas por pedidos sin confirmar: 10 de FI-601, 6 de FR-101."
+    # Un tercer producto que no alcanza ni usando lo apartado: no se ofrece ni se vende nada.
+    for usar in (False, True):
+        r = ganar(cliente, h, venta, usar, items_adicionales=[*extra, {"sku": "FR-102", "cantidad": antes["FR-102"] + 1}])
+        assert marca(r) is None and "FR-102" in mensaje_error(r)
+    assert {s: saldo(s) for s in antes} == antes
+    assert conn.execute("SELECT COUNT(*) FROM solicitud_items WHERE solicitud_id = ?", (venta,)).fetchone()[0] == 1
+    assert ganar(cliente, h, venta, True, items_adicionales=extra).status_code == 201
+    evento = json.loads(auditados(cfg, "cierre_ganada")[0]["despues"])
+    assert evento["apartadas_sin_confirmar"] == {"FI-601": 2, "FR-101": 2} and evento["pedidos_afectados"] == [a, b]
+    assert saldo("FR-101") == 4 and saldo("FI-601") == 8
+
+
+@pytest.mark.parametrize("valor", ["true", 1, "yes", None, [True]])
+def test_usar_lo_apartado_debe_ser_un_booleano(cliente, cfg, valor):
+    venta = cotizar(cliente, 8)["id"]
+    con_pedido(cliente, cfg, 5, "a@example.com")
+    h = entrar(cliente, "asesor1")
+    r = cliente.post(f"/api/solicitudes/{venta}/cierre", headers=h, json={"resultado": "ganada", "usar_apartadas_sin_confirmar": valor})
+    assert r.status_code == 422 and "usar_apartadas_sin_confirmar" in r.json()["error"]["campos"]
+    assert disponible(conectar(cfg))[0] == 12
+
+
+def test_un_pedido_confirmado_siempre_tiene_sus_unidades(cliente, cfg):
+    """Dos pedidos de 6 y una venta de mostrador de 6: queda para uno. Confirma el primero que llegue, sea cual sea."""
+    venta = cotizar(cliente, 6, correo="m@example.com")["id"]
+    a, b = (con_pedido(cliente, cfg, 6, f"{x}@example.com") for x in "ab")
+    g = entrar(cliente, "gerente1")
+    assert ganar(cliente, g, venta, True).status_code == 201
+    assert disponible(conectar(cfg)) == (6, 12, 0)
+    assert confirmar(cliente, g, b).status_code == 200  # la reserva sin confirmar de A no lo impide
+    r = confirmar(cliente, g, a)
+    assert r.status_code == 409 and "FR-101 Pastillas de freno delanteras (pide 6, quedan 0)" in mensaje_error(r)
+    assert marca(ganar(cliente, g, a, True)) is None  # ni cerrándolo se le quitan las unidades a B
+    assert marca(ganar(cliente, g, b)) == "Unidades apartadas por pedidos sin confirmar: 6 de FR-101."
+    assert ganar(cliente, g, b, True).status_code == 201
+    assert disponible(conectar(cfg))[0] == 0
+    # A no queda bloqueado para siempre: cuando entra mercancía, se puede confirmar.
+    entra = cliente.post("/api/existencias/FR-101/movimientos", json={"tipo": "entrada", "cantidad": 6, "nota": "Reposición"}, headers=g)
+    assert entra.status_code == 201, entra.text
+    assert confirmar(cliente, g, a).status_code == 200
+
+
+def test_si_se_cancela_el_confirmado_el_otro_se_puede_confirmar(cliente, cfg):
+    a, b = (con_pedido(cliente, cfg, 6, f"{x}@example.com") for x in "ab")
+    conectar(cfg).execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, nota) VALUES ('FR-101', 'garantia', -6, 'prueba')")
+    h = entrar(cliente, "asesor1")
+    assert confirmar(cliente, h, a).status_code == 200 and confirmar(cliente, h, b).status_code == 409
+    assert cliente.post(f"/api/solicitudes/{a}/cierre", json={"resultado": "perdida", "motivo": "Precio"}, headers=h).status_code == 201
+    assert confirmar(cliente, h, b).status_code == 200
+
+
+def en_orden(cfg, *acciones) -> list:
+    """Corre las acciones a la vez, pero haciendo fila en el bloqueo global en el orden dado."""
+    guardia, mira = conectar(cfg), conectar(cfg)
+    en_fila = "SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+    guardia.execute("SELECT pg_advisory_lock(?)", (_BLOQUEO_ESCRITURA,))
+    with ThreadPoolExecutor(len(acciones)) as hilos:
+        futuros = []
+        try:
+            for n, accion in enumerate(acciones, 1):
+                futuros.append(hilos.submit(accion))
+                limite = time.monotonic() + 15
+                while mira.execute(en_fila).fetchone()[0] < n:
+                    assert time.monotonic() < limite, "la acción no esperó el bloqueo global"
+                    time.sleep(0.02)
+        finally:
+            guardia.execute("SELECT pg_advisory_unlock(?)", (_BLOQUEO_ESCRITURA,))
+        return [f.result(30) for f in futuros]
+
+
+@pytest.mark.parametrize("primero", ["venta", "confirmacion"])
+def test_venta_de_mostrador_y_confirmacion_a_la_vez(cliente, cfg, primero):
+    venta, pedido = cotizar(cliente, 12)["id"], con_pedido(cliente, cfg, 12, "a@example.com")
+    h = entrar(cliente, "asesor1")
+    acciones = {"venta": lambda: ganar(cliente, h, venta, True), "confirmacion": lambda: confirmar(cliente, h, pedido)}
+    orden = [primero, *(k for k in acciones if k != primero)]
+    r = dict(zip(orden, en_orden(cfg, *(acciones[k] for k in orden))))
+    if primero == "venta":
+        assert r["venta"].status_code == 201 and r["confirmacion"].status_code == 409 and "quedan 0" in mensaje_error(r["confirmacion"])
+        assert disponible(conectar(cfg))[0] == 0 and fila_pedido(cfg, pedido)["confirmado_en"] is None
+    else:
+        assert r["confirmacion"].status_code == 200 and marca(r["venta"]) is None
+        assert disponible(conectar(cfg)) == (12, 12, 0)
+
+
+@pytest.mark.parametrize("accion", ["confirmar", "cerrar"])
+def test_confirmar_y_cerrar_deciden_con_la_solicitud_bloqueada(cliente, cfg, accion):
+    """Otro proceso (el agente) tiene la fila: se espera y se lee lo que dejó, no la foto de antes."""
+    sid = con_pedido(cliente, cfg, 1, "a@example.com")
+    h = entrar(cliente, "asesor1")
+    otro = conectar(cfg)
+    otro.execute("BEGIN")
+    otro.execute("SELECT 1 FROM solicitudes WHERE solicitud_id = ? FOR UPDATE", (sid,))
+    otro.execute("UPDATE solicitud_items SET cantidad = 13 WHERE solicitud_id = ?", (sid,))
+    with ThreadPoolExecutor(1) as hilo:
+        intento = hilo.submit(confirmar if accion == "confirmar" else ganar, cliente, h, sid)
+        with pytest.raises(TimeoutError):
+            intento.result(1)
+        otro.execute("COMMIT")
+        r = intento.result(20)
+    assert r.status_code == 409 and "FR-101" in mensaje_error(r), r.text
+
+
+def test_tres_pedidos_falsos_no_impiden_vender_en_el_mostrador(cliente, cfg):
+    """El ataque de la revisión de seguridad: una conexión aparta las 12 unidades con 3 pedidos."""
+    falsos = [cotizar(cliente, 4, correo=f"falso{i}@example.com") for i in range(3)]
+    assert [pedir(cliente, c, total=512000).status_code for c in falsos] == [201] * 3
+    assert disponible(conectar(cfg)) == (12, 12, 0)
+    h = entrar(cliente, "asesor1")
+    r = cliente.post("/api/solicitudes/equipo", headers=h, json=solicitud(
+        correo=None, canal="Mostrador", autoriza_seguimiento=False, items=[{"sku": "FR-101", "cantidad": 2}]))
+    venta = r.json()["id"]
+    assert r.json()["estado"] == "en_bandeja"  # el precio automático sigue respetando lo apartado
+    assert cliente.get("/api/catalogo/FR-101").json()["disponible"] is False
+    item, = fila_bandeja(cliente, venta)["items"]
+    assert (item["existencias"], item["reservado_otros"], item["reservado_otros_confirmado"]) == (12, 12, 0)
+    assert cliente.post(f"/api/solicitudes/{venta}/confirmar", json={"borrador": "Aquí tiene su precio."}, headers=h).status_code == 200
+    assert "12 de FR-101" in marca(ganar(cliente, h, venta))
+    assert ganar(cliente, h, venta, True).status_code == 201
+    ids = [c["id"] for c in falsos]
+    evento = auditados(cfg, "cierre_ganada")[0]
+    assert json.loads(evento["despues"])["pedidos_afectados"] == ids
+    assert not [d for d in ("3001112233", "Calle 10", "falso", "Taller Prueba") if d in str(evento)]
+    assert [s["id"] for s in cliente.get("/api/bandeja").json()] == ids  # no se cancelan
+    assert [confirmar(cliente, h, sid).status_code for sid in ids] == [200, 200, 409]  # quedan 10: alcanza para dos
+
+
+# ---------- N2: los avisos salen aunque falle la respuesta ----------
+
+def test_los_avisos_salen_aunque_falle_la_respuesta(cliente, cfg, monkeypatch, enviados):
+    from app.reglas import pedidos
+
+    cot = cotizar(cliente)
+    enviados.clear()
+
+    def falla(conn, _sid):
+        conn.close()  # la causa más probable: se cayó la conexión de la petición
+        raise RuntimeError("sin respuesta")
+
+    monkeypatch.setattr(pedidos, "vista", falla)
+    with pytest.raises(RuntimeError, match="sin respuesta"):  # el cliente recibe el mismo error de antes
+        pedir(cliente, cot)
+    assert fila_pedido(cfg, cot["id"]) is not None
+    assert [t for t, _ in enviados] == ["aviso_asesor", "pedido"]
+    with pytest.raises(RuntimeError):  # un reintento del mismo pedido no vuelve a avisar
+        pedir(cliente, cot)
+    assert len(enviados) == 2
+
+
+@pytest.mark.parametrize("falla, sale", [("aviso_asesor", "pedido"), ("pedido", "aviso_asesor")])
+def test_un_aviso_que_falla_no_impide_el_otro(cliente, monkeypatch, caplog, falla, sale):
+    cot, salieron = cotizar(cliente), []
+
+    def enviar(_cfg, tipo, _datos):
+        if tipo == falla:
+            raise RuntimeError("Make")
+        salieron.append(tipo)
+        return True
+
+    monkeypatch.setattr(make, "enviar", enviar)
+    assert pedir(cliente, cot).status_code == 201
+    assert salieron == [sale] and len([x for x in caplog.records if x.levelno >= logging.ERROR]) == 1

@@ -86,14 +86,18 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
         respuesta.headers["X-Content-Type-Options"] = "nosniff"
         respuesta.headers["Referrer-Policy"] = "same-origin"
         respuesta.headers["X-Frame-Options"] = "DENY"
+        if request.url.path.startswith("/api/"):  # datos de clientes y precios: ni el navegador ni un intermediario los guarda
+            respuesta.headers.setdefault("Cache-Control", "no-store")
         if cfg.https:
             respuesta.headers["Strict-Transport-Security"] = "max-age=31536000"
         return respuesta
 
     @app.exception_handler(StarletteHTTPException)
     async def error_http(request: Request, exc: StarletteHTTPException):
-        return JSONResponse({"error": {"codigo": CODIGOS.get(exc.status_code, "ERROR"), "mensaje": exc.detail}},
-                            status_code=exc.status_code)
+        error = {"codigo": CODIGOS.get(exc.status_code, "ERROR"), "mensaje": exc.detail}
+        if campos := getattr(exc, "campos", None):  # app.reglas.pedidos.SinUnidades
+            error["campos"] = campos
+        return JSONResponse({"error": error}, status_code=exc.status_code)
 
     @app.exception_handler(RequestValidationError)
     async def error_validacion(request: Request, exc: RequestValidationError):
@@ -135,7 +139,7 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
     async def error_interno(request: Request, exc: Exception):
         logging.getLogger("carsystem").exception("Error no controlado")
         return JSONResponse({"error": {"codigo": "ERROR_INTERNO", "mensaje": "Ocurrió un error. Intente de nuevo."}},
-                            status_code=500)
+                            status_code=500, headers={"Cache-Control": "no-store"})  # este error no pasa por encabezados()
 
     for r in (catalogo.router, solicitudes.router, gerencia.router, inventario.router, resultados.router, negocio.router, kpi.router, auth.router,
               pedidos.router, agente.router, agente.gestion, imagenes.router):

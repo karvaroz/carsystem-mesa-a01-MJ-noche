@@ -1,4 +1,4 @@
-"""Pedido web: unidades apartadas y creación del pedido (docs/design/pedido-web.md BR-11 a BR-16 y BR-20).
+"""Pedido web: unidades apartadas, creación y confirmación del pedido (docs/design/pedido-web.md BR-11 a BR-16, BR-19 y BR-20).
 
 Una reserva está activa mientras la solicitud siga en precio_enviado y el pedido esté confirmado o su reservado_hasta no haya
 pasado. RESERVA_ACTIVA es la única definición en Python; la vista disponible_actual (db/migraciones/v9.sql) dice lo mismo en SQL
@@ -17,30 +17,75 @@ def saldo_de(conn, sku: str) -> int:
     return conn.execute("SELECT COALESCE(SUM(cantidad), 0)::BIGINT FROM movimientos_stock WHERE sku = ?", (sku,)).fetchone()[0]
 
 
-def reservado_por_otros(conn, sku: str, solicitud_id: int) -> int:
-    """Unidades del sku que apartan los pedidos activos de OTRAS solicitudes. Sin recortar."""
-    return conn.execute(
-        "SELECT COALESCE(SUM(i.cantidad), 0)::BIGINT FROM pedidos p JOIN solicitudes q ON q.solicitud_id = p.solicitud_id"
-        " JOIN solicitud_items i ON i.solicitud_id = p.solicitud_id"
-        f" WHERE i.sku = ? AND p.solicitud_id <> ? AND {RESERVA_ACTIVA}", (sku, solicitud_id)).fetchone()[0]
+def sql_apartado_por_otros(sku: str, solicitud_id: str) -> str:
+    """Consulta de una fila (total, confirmado): unidades que apartan los pedidos activos de OTRAS solicitudes, sin recortar.
+    Los argumentos son fragmentos fijos del código (un marcador o una columna), nunca valores."""
+    return ("SELECT COALESCE(SUM(i.cantidad), 0)::BIGINT AS total,"
+            " COALESCE(SUM(i.cantidad) FILTER (WHERE p.confirmado_en IS NOT NULL), 0)::BIGINT AS confirmado"
+            " FROM pedidos p JOIN solicitudes q ON q.solicitud_id = p.solicitud_id JOIN solicitud_items i ON i.solicitud_id = p.solicitud_id"
+            f" WHERE i.sku = {sku} AND p.solicitud_id <> {solicitud_id} AND {RESERVA_ACTIVA}")
 
 
-def disponible_para(conn, sku: str, solicitud_id: int) -> int:
-    """Saldo menos lo apartado por otros pedidos, nunca menos de 0. Las unidades de la propia solicitud cuentan como suyas."""
-    return max(0, saldo_de(conn, sku) - reservado_por_otros(conn, sku, solicitud_id))
+def reservado_por_otros(conn, sku: str, solicitud_id: int, solo_confirmados: bool = False) -> int:
+    f = conn.execute(sql_apartado_por_otros("?", "?"), (sku, solicitud_id)).fetchone()
+    return f["confirmado"] if solo_confirmados else f["total"]
+
+
+def disponible_para(conn, sku: str, solicitud_id: int, solo_confirmados: bool = False) -> int:
+    """Saldo menos lo apartado por otros pedidos, nunca menos de 0. Las unidades de la propia solicitud cuentan como suyas.
+    solo_confirmados: no descuenta lo que apartan los pedidos sin confirmar (BR-14)."""
+    return max(0, saldo_de(conn, sku) - reservado_por_otros(conn, sku, solicitud_id, solo_confirmados))
 
 
 def tiene_pedido(conn, solicitud_id: int) -> bool:
     return conn.execute("SELECT 1 FROM pedidos WHERE solicitud_id = ?", (solicitud_id,)).fetchone() is not None
 
 
-def faltantes(conn, solicitud_id: int) -> list[dict]:
+def faltantes(conn, solicitud_id: int, solo_confirmados: bool = False) -> list[dict]:
     """Productos de la cotización que hoy no alcanzan, con las unidades que quedan para este cliente."""
     items = filas(conn.execute("SELECT i.sku, p.nombre AS producto, i.cantidad FROM solicitud_items i JOIN productos p ON p.sku = i.sku"
                                " WHERE i.solicitud_id = ? ORDER BY i.item_id", (solicitud_id,)).fetchall())
     for i in items:
-        i["quedan"] = disponible_para(conn, i["sku"], solicitud_id)
+        i["quedan"] = disponible_para(conn, i["sku"], solicitud_id, solo_confirmados)
     return [i for i in items if i["quedan"] < i["cantidad"]]
+
+
+# ---------- Venta del personal (BR-15 y BR-19) ----------
+
+class SinUnidades(HTTPException):
+    """409 con `campos`: la venta se puede cerrar si el personal acepta usar lo apartado por pedidos sin confirmar."""
+
+    def __init__(self, mensaje: str, campos: dict[str, str]):
+        super().__init__(409, mensaje)
+        self.campos = campos
+
+
+def exigir_unidades_de_venta(conn, solicitud_id: int, items: list[dict], usar_sin_confirmar: bool) -> dict:
+    """Se llama con el bloqueo global tomado. Lo físico y lo confirmado por otros nunca se pasan por alto; lo apartado sin
+    confirmar, solo con usar_sin_confirmar. Devuelve lo que se agrega a la auditoría: vacío si no hizo falta usarlo."""
+    avisos, apartadas, usadas = [], {}, {}
+    for it in sorted(items, key=lambda i: i["sku"]):
+        sku, cantidad = it["sku"], it["cantidad"]
+        saldo, otros = saldo_de(conn, sku), reservado_por_otros(conn, sku, solicitud_id)
+        if saldo - otros >= cantidad:
+            continue
+        avisos.append(f"No hay existencias suficientes de {sku} (quedan {saldo}"
+                      + (f", {otros} reservadas para otros pedidos" if otros else "") + ").")
+        confirmadas = reservado_por_otros(conn, sku, solicitud_id, solo_confirmados=True)
+        if saldo - confirmadas < cantidad:
+            raise HTTPException(409, avisos[-1])
+        apartadas[sku] = otros - confirmadas
+        usadas[sku] = cantidad - max(0, saldo - otros)
+    if not usadas:
+        return {}
+    if not usar_sin_confirmar:
+        raise SinUnidades(avisos[0], {"usar_apartadas_sin_confirmar": "Unidades apartadas por pedidos sin confirmar: "
+                                      + ", ".join(f"{n} de {sku}" for sku, n in apartadas.items()) + "."})
+    afectados = conn.execute(
+        "SELECT DISTINCT p.solicitud_id FROM pedidos p JOIN solicitudes q ON q.solicitud_id = p.solicitud_id"
+        " JOIN solicitud_items i ON i.solicitud_id = p.solicitud_id WHERE i.sku = ANY(?::text[]) AND p.solicitud_id <> ?"
+        f" AND p.confirmado_en IS NULL AND {RESERVA_ACTIVA} ORDER BY p.solicitud_id", (list(usadas), solicitud_id)).fetchall()
+    return {"apartadas_sin_confirmar": usadas, "pedidos_afectados": [f["solicitud_id"] for f in afectados]}
 
 
 # ---------- El pedido del cliente (TASK-PEDIDO-03, BR-11, BR-13 y BR-16) ----------
@@ -146,3 +191,28 @@ def crear(conn, solicitud_id: int, datos, conexion: str) -> bool:
         conn.execute("UPDATE recordatorios SET cancelado = true WHERE solicitud_id = ? AND enviado_en IS NULL", (solicitud_id,))
         auditar(conn, None, "pedido_web", "solicitudes", solicitud_id, None, {"entrega": datos.entrega})  # sin datos personales
     return True
+
+
+def confirmar(conn, solicitud_id: int, usuario_id: int) -> str:
+    """El personal confirma el pedido (BR-14). Repetirlo devuelve la misma fecha y no registra nada más.
+
+    Siempre revisa las unidades, aunque la reserva siga activa: una venta de mostrador pudo usarlas (BR-19). Solo cuentan el
+    saldo y lo CONFIRMADO por otros: así todo pedido confirmado está cubierto y dos sin confirmar no se bloquean entre sí."""
+    with transaccion(conn, inmediata=True, usuario_id=usuario_id):
+        conn.execute("SELECT 1 FROM solicitudes WHERE solicitud_id = ? FOR UPDATE", (solicitud_id,))
+        s = conn.execute("SELECT s.estado, p.confirmado_en FROM pedidos p JOIN solicitudes s ON s.solicitud_id = p.solicitud_id"
+                         " WHERE p.solicitud_id = ?", (solicitud_id,)).fetchone()
+        if s is None:
+            raise HTTPException(404, "Esta solicitud no tiene un pedido web.")
+        if s["estado"] != "precio_enviado":
+            raise HTTPException(409, "La solicitud ya está cerrada.")
+        if s["confirmado_en"]:
+            return s["confirmado_en"]
+        faltan = faltantes(conn, solicitud_id, solo_confirmados=True)
+        if faltan:
+            detalle = "; ".join(f"{f['sku']} {f['producto']} (pide {f['cantidad']}, quedan {f['quedan']})" for f in faltan)
+            raise HTTPException(409, f"No alcanzan las unidades para confirmar este pedido: {detalle}.")
+        confirmado_en = conn.execute("UPDATE pedidos SET confirmado_en = now(), confirmado_por = ? WHERE solicitud_id = ?"
+                                     " RETURNING confirmado_en", (usuario_id, solicitud_id)).fetchone()["confirmado_en"]
+        auditar(conn, usuario_id, "confirmar_pedido", "solicitudes", solicitud_id)
+    return confirmado_en

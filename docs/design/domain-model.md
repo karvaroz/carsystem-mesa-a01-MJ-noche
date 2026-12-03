@@ -62,6 +62,7 @@ stateDiagram-v2
 | `nueva` → `precio_enviado` | sistema | Precio de la API (nunca de la IA); registra `price_sent_at`; llama a Make (correo). Si Make falla, la solicitud queda en `precio_enviado` con `envio_pendiente = true` y se reintenta |
 | `nueva` → `en_bandeja` | sistema | Pide a Gemini urgencia y borrador **sin precio**; si Gemini falla, entra igual sin borrador |
 | `en_bandeja` → `precio_enviado` | asesor | El asesor edita y confirma; la API inserta el precio calculado; registra `price_sent_at` |
+| pedido web confirmado (la solicitud sigue en `precio_enviado`) | asesor | BR-14; no descuenta existencias. Repetirlo no cambia nada |
 | → `ganada` | asesor | Descuenta existencias de cada ítem en una transacción; nunca saldo negativo; marca reorden si el saldo llega a `stock_minimo` o menos |
 | → `perdida` | asesor | Motivo obligatorio de la lista cerrada; "No registrado" no se permite |
 
@@ -82,11 +83,12 @@ stateDiagram-v2
 | BR-11 | Solo se pide en la web una cotización en `precio_enviado`, vigente y sin compra confirmada por WhatsApp. Al revés, con pedido web el agente de WhatsApp no la modifica, prepara ni confirma | RP-01, RP-07 |
 | BR-12 | Disponible = saldo − reservado, nunca menos de 0. Reservado: los pedidos abiertos que están confirmados o cuya `reservado_hasta` no ha pasado | RP-03 |
 | BR-13 | La reserva sin confirmar dura hasta el cierre del siguiente día de atención. Al vencer libera las unidades, pero no cancela el pedido | RP-03 · PD-03 |
-| BR-14 | Confirmar un pedido con la reserva vencida exige que todavía haya unidades | RP-06 |
-| BR-15 | Cerrar una venta no puede usar unidades reservadas por **otros** pedidos | RP-06 |
+| BR-14 | Confirmar un pedido revisa **siempre** las unidades de todos sus productos, aunque la reserva siga activa: hacen falta saldo − lo apartado por **otros pedidos confirmados**. Lo que apartan otros pedidos sin confirmar no lo impide. Si no alcanza, 409 con el producto y las unidades que quedan | RP-06 · decisión del dueño, 2026-12-02 |
+| BR-15 | Cerrar una venta, propia o de mostrador, no puede usar unidades apartadas por **otros** pedidos confirmados. Las de pedidos sin confirmar, solo con BR-19 | RP-06 |
 | BR-16 | Al crear el pedido se cancelan los recordatorios pendientes; cada uno se vuelve a revisar justo antes de enviarlo | RP-01 |
 | BR-17 | Domicilio solo en Medellín, Bello, Itagüí, Envigado y Sabaneta. Los demás recogen en el local | [H: conocimiento.csv] |
 | BR-18 | WhatsApp no prepara ni confirma una compra si algún producto no alcanza, contando lo que apartan otros pedidos. Se dice cuál y cuántas unidades quedan, no se asigna vendedor y hace falta otro resumen para comprar. Una compra por WhatsApp no aparta unidades | Decisión del dueño, 2026-12-02 |
+| BR-19 | Al cerrar una venta, el personal puede usar unidades apartadas por **otros** pedidos **sin confirmar**, después de un aviso que dice cuántas y de qué producto. La auditoría del cierre guarda los productos, las unidades usadas y las solicitudes afectadas. Esos pedidos no se cancelan: siguen en la bandeja y confirmarlos vuelve a revisar las unidades (BR-14). Solo vale para el cierre del personal: el catálogo, el precio automático, WhatsApp y los pedidos web nuevos siguen respetando lo apartado | Decisión del dueño, 2026-12-02 |
 | BR-20 | Desde una misma conexión se crean como máximo 3 pedidos web en 24 horas. Conexión: la IPv4 completa o la red /64 en IPv6. Solo cuentan los pedidos creados: repetir uno que ya existe o fallar no gasta el límite. Las direcciones de más de 24 horas se borran al crear el siguiente pedido | Decisión del dueño, 2026-12-02 |
 
 ## 5. Casos borde y fallos
@@ -104,6 +106,7 @@ stateDiagram-v2
 | Pedido web repetido (doble clic o reintento) | La llave es la solicitud: se devuelve el pedido que ya existe, sin cambiarlo ni volver a avisar |
 | La cotización cambia, vence o se agota mientras el cliente confirma | El pedido se decide después de bloquear la solicitud: 409 con el motivo y ningún pedido parcial |
 | Un conteo físico deja menos unidades que las de los pedidos confirmados | Ninguno de esos pedidos se puede cerrar como venta (BR-15) hasta que el personal cancele alguno o registre una entrada |
+| Dos pedidos sin confirmar y unidades para uno solo (por ejemplo, después de una venta con BR-19) | Se confirma el primero que elija el personal; el otro recibe 409 y sigue en la bandeja hasta que haya unidades o se cierre ([ejemplo](pedido-web.md#reglas)) |
 | Se agota un producto entre el resumen de WhatsApp y el «sí» | No se compra (BR-18); la conversación vuelve a `abierta` |
 | Recordatorio para un cliente que se dio de baja | No se envía (verificación al momento del envío) |
 

@@ -1,5 +1,6 @@
 """Controles de seguridad verificables (threat-model SR-01…SR-15)."""
 import pytest
+from fastapi import Response
 
 from app.db.conexion import conectar
 from app.ia import gemini
@@ -118,6 +119,34 @@ def test_sr12_encabezados_de_seguridad(cliente):
     r = cliente.get("/")
     assert "default-src 'self'" in r.headers["content-security-policy"]
     assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_las_respuestas_de_la_api_no_se_guardan_en_cache(cliente, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.api import inventario
+
+    def cache(r):
+        return r.headers.get_list("cache-control")
+
+    assert cache(cliente.get("/api/bandeja")) == ["no-store"]  # 401
+    h = entrar(cliente, "asesor1")
+    respuestas = [cliente.get("/api/bandeja"), cliente.get("/api/catalogo"), cliente.get("/api/catalogo/NO-EXISTE"),
+                  cliente.get("/api/pedido"), cliente.post("/api/solicitudes", json={}), cliente.get("/api/no-existe"),
+                  cliente.post("/api/solicitudes/1/cierre", json={}, headers=h), cliente.get("/api/kpi/publico")]
+    assert all(cache(r) == ["no-store"] for r in respuestas)
+    assert "no-store" not in "".join(cache(cliente.get("/")))  # las páginas siguen como estaban
+
+    @cliente.app.get("/api/prueba-cache")
+    def con_valor_propio(response: Response):
+        response.headers["Cache-Control"] = "max-age=60"
+        return {}
+
+    cliente.app.router.routes.insert(0, cliente.app.router.routes.pop())  # antes del montaje de la interfaz
+    assert cache(cliente.get("/api/prueba-cache")) == ["max-age=60"]
+    monkeypatch.setattr(inventario, "filas", lambda *a: 1 / 0)
+    sin_lanzar = TestClient(cliente.app, raise_server_exceptions=False, cookies=dict(cliente.cookies))
+    r = sin_lanzar.get("/api/existencias")
+    assert r.status_code == 500 and cache(r) == ["no-store"]
 
 
 def test_errores_sin_trazas(cliente):

@@ -16,7 +16,7 @@
 | Límites | `POST /solicitudes` y `POST /auth/login` limitados por IP (valor [DD-09]); 5 intentos fallidos bloquean el usuario un tiempo [DD-07] |
 | Idempotencia | `POST /solicitudes` acepta `Idempotency-Key`; la misma clave devuelve la misma solicitud |
 | Paginación | `?limite=50&desde=<id>` en listas (bandeja, auditoría) |
-| Seguridad de respuesta | Encabezados `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`; HSTS cuando hay HTTPS |
+| Seguridad de respuesta | Encabezados `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`; HSTS cuando hay HTTPS. Todo `/api/` responde `Cache-Control: no-store`, salvo que la ruta fije su propio valor (hoy ninguna) |
 
 ## Endpoints
 
@@ -31,10 +31,11 @@
 | `POST /api/seguimiento/baja` | público (token firmado del correo) | solicitudes | `{token}` → 200 | SEC-11 |
 | `POST /api/auth/login` | público | usuarios, sesiones | `{usuario, contrasena}` → 200 + cookie | SEC-01 |
 | `POST /api/auth/logout` | asesor, gerencia | sesiones | → 204 | SEC-01 |
-| `GET /api/bandeja?estado` | asesor, gerencia | solicitudes, solicitud_items, clientes | → lista con urgencia, borrador y antigüedad | R1-08 |
+| `GET /api/bandeja?estado` | asesor, gerencia | solicitudes, solicitud_items, clientes | → lista con urgencia, borrador, antigüedad, `condicion_pago`, `dias_credito` y `pedido` (ver «Pedido web: personal»). `pendientes` empieza por los pedidos web sin confirmar | R1-08, RP-01 |
 | `PATCH /api/solicitudes/{id}/borrador` | asesor, gerencia | solicitudes, auditoria | `{borrador}` → 200 | R1-08 |
 | `POST /api/solicitudes/{id}/confirmar` | asesor, gerencia | solicitudes, reglas_precio, auditoria | → 200 `{precio, vigencia_hasta}`; precio calculado por la API; llama a Make | R1-08, BR-01 |
-| `POST /api/solicitudes/{id}/cierre` | asesor, gerencia | cierres, movimientos_stock, solicitud_items, auditoria | `{resultado, motivo?, items_adicionales?}` → 201; 409 si no alcanzan las existencias, sin contar las unidades que otros pedidos web tienen apartadas (el mensaje dice cuántas) | R1-09, NEG-14, KPI-06 |
+| `POST /api/solicitudes/{id}/pedido/confirmar` | asesor, gerencia | pedidos, movimientos_stock, auditoria | Sin cuerpo → 200 `{confirmado_en}`; repetirlo devuelve la misma fecha. 404 sin pedido web; 409 si la solicitud está cerrada o no alcanzan las unidades (BR-14) | RP-06 |
+| `POST /api/solicitudes/{id}/cierre` | asesor, gerencia | cierres, movimientos_stock, solicitud_items, pedidos, auditoria | `{resultado, motivo?, items_adicionales?, usar_apartadas_sin_confirmar?: false}` → 201; 409 si no alcanzan las existencias, sin contar las unidades que otros pedidos web tienen apartadas (el mensaje dice cuántas; BR-15 y BR-19) | R1-09, NEG-14, KPI-06 |
 | `GET /api/existencias` | asesor, gerencia | existencias, disponible_actual | → saldo, `reservado` (unidades apartadas por pedidos web activos), mínimo y bandera de reorden (sobre el saldo) | NEG-14 |
 | `PUT /api/productos/{sku}/precio` | **gerencia** | productos, auditoria | `{precio_cop}` → 200 | SEC-02 |
 | `GET/POST/PUT /api/reglas-precio` | **gerencia** | reglas_precio, auditoria | CRUD de reglas | NEG-11, NEG-12, SEC-02 |
@@ -57,8 +58,21 @@
 - **`pedido.estado`:** `recibido`, `confirmado`, `entregado` o `cancelado`. Entregado, `items` y `total` son los de la venta.
 - **409:** cotización cerrada, sin precio, vencida o ya comprada por WhatsApp; `total_esperado` distinto del total actual; o sin unidades (el mensaje trae todas las referencias que faltan). El cuerpo del error no trae `motivo`: se consulta con el `GET`.
 - **Validación:** `telefono` se acepta con espacios, guiones, paréntesis o `+57` y se guardan 10 dígitos (3… o 60…). Con `domicilio` son obligatorios `municipio` (BR-17) y `direccion` (máximo 160); con `recoger` se ignoran y no se guardan. `notas`: máximo 300. `direccion` va en una sola línea: un salto de línea o un carácter de control o invisible (Unicode Cc, Cf, Zl, Zp) da 422. `notas` admite saltos de línea; los demás caracteres de control y los que cambian la dirección del texto dan 422. `acepta_datos` debe ser el booleano `true`: `"yes"` o `1` dan 422. Los errores llegan en `campos` con el nombre del campo.
-- **Avisos:** salen después de guardar el pedido. Si fallan, la respuesta sigue siendo 201 y el error queda en el registro sin datos del cliente.
+- **Avisos:** salen después de guardar el pedido, aunque falle la respuesta, con un intento independiente para cada uno. Si fallan, la respuesta sigue siendo 201 y el error queda en el registro sin datos del cliente.
 - **Límites (429):** `LIMITE_SOLICITUDES_10MIN` peticiones por IP cada 10 minutos, con cuenta propia; y 3 pedidos creados por conexión en 24 horas (BR-20): «Ya se hicieron 3 pedidos desde esta conexión en las últimas 24 horas. Escríbanos o acérquese al mostrador y le ayudamos.» Repetir un pedido que ya existe responde 200 aunque el segundo límite esté lleno.
+
+### Pedido web: personal
+
+- **`pedido` en la bandeja:** `{entrega, telefono, telefono_verificado, municipio, direccion, notas, creado_en, reservado_hasta, reserva_vencida, confirmado_en}`. Es `null` sin pedido web y en toda solicitud cerrada (SR-18). `telefono_verificado` es siempre `false`: lo escribió quien tenía el enlace (SR-25). `reserva_vencida` es `false` si el pedido está confirmado.
+- **Productos de la bandeja:** `existencias` es el saldo físico. `reservado_otros` son las unidades que apartan los pedidos activos de otras solicitudes, y `reservado_otros_confirmado`, la parte de los confirmados.
+- **Vender lo apartado sin confirmar (BR-19):** si la venta no alcanza **solo** por pedidos sin confirmar, el 409 trae una marca que la página puede reconocer. Repetir el cierre con `usar_apartadas_sin_confirmar: true` (booleano estricto) lo completa. Vale para todos los productos del cierre, también `items_adicionales`: si a uno no le alcanza el saldo menos lo confirmado por otros, el 409 no trae la marca y no se vende nada.
+
+```json
+{"error": {"codigo": "CONFLICTO", "mensaje": "No hay existencias suficientes de FR-101 (quedan 12, 6 reservadas para otros pedidos).",
+           "campos": {"usar_apartadas_sin_confirmar": "Unidades apartadas por pedidos sin confirmar: 6 de FR-101."}}}
+```
+
+- **Auditoría:** `confirmar_pedido` guarda solo quién y cuándo. Si se usó lo apartado, `cierre_ganada` agrega `apartadas_sin_confirmar: {sku: unidades usadas}` y `pedidos_afectados: [solicitud_id]`: los pedidos sin confirmar que apartaban esos productos.
 
 ## Integraciones salientes (solo desde la API)
 
