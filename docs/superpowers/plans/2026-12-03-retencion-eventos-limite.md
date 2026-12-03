@@ -1,6 +1,6 @@
 # TASK-LIMITE-01: delete expired rate-limit rows of every prefix
 
-**Type:** BUGFIX with a security review · **Priority:** P2 · **Status:** VERIFIED locally by the independent reviewer (recorded here by the author); waiting for the owner's acceptance · **Requirements:** SR-10, SR-24, BR-20
+**Type:** BUGFIX with a security review · **Priority:** P2 · **Status:** DONE, verified locally by the independent reviewer · **Accepted by:** Karina Vargas Rios, in the conversation, 2026-12-03T02:28:41-05:00 · **Requirements:** SR-10, SR-24, BR-20
 
 **Root cause.** `LimitadorPG.permitir` deletes expired rows only for the key it checks, and `borrar_eventos_vencidos` deleted only the prefix `pedido24h:`. The IP address of a visitor who never returned stayed in `eventos_limite` for ever (personal data, Ley 1581).
 
