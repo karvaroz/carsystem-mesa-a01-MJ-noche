@@ -22,6 +22,7 @@ const ACCIONES: Record<string, string> = {
   editar_borrador: "Editó una respuesta", confirmar_precio: "Confirmó un precio", cierre_ganada: "Cerró una venta", cierre_perdida: "Cerró como perdida",
   registrar_solicitud: "Registró una cotización", crear_cliente: "Creó un cliente", cambiar_cliente: "Corrigió un cliente", agregar_correo_cliente: "Agregó el correo de un cliente", crear_campana: "Creó una campaña", editar_campana: "Editó una campaña",
   crear_pregunta: "Agregó una pregunta de la IA", editar_pregunta: "Editó una pregunta de la IA",
+  crear_producto: "Creó un producto", cambiar_producto: "Cambió un producto",
   subir_foto: "Agregó una foto", eliminar_foto: "Eliminó una foto",
   correo_manual: "Escribió al cliente por su cuenta", baja_seguimiento: "Cliente se dio de baja",
   compra_whatsapp: "Compra confirmada por WhatsApp", reasignar_vendedor: "Reasignó el vendedor", cambiar_vendedor: "Cambió un vendedor",
@@ -32,7 +33,7 @@ const TECNICAS: Record<string, string> = { INSERT: "Se creó", UPDATE: "Se modif
 const OBJETOS: Record<string, string> = {
   solicitudes: "Solicitud", productos: "Producto", existencias: "Existencias de", reglas_precio: "Regla de precio", usuarios: "Usuario n.º",
   sesiones: "Usuario n.º", cierres: "Cierre", conteos_inventario: "Conteo", vendedores: "Vendedor", imagenes: "Foto n.º",
-  clientes: "Cliente", campanas: "Campaña", conocimiento: "Pregunta n.º",
+  clientes: "Cliente", campanas: "Campaña", conocimiento: "Pregunta n.º", proveedores: "Proveedor n.º", compatibilidades: "Vehículos de",
 }
 const CAMPOS: Record<string, string> = {
   precio_cop: "Precio", valor_cotizado: "Valor cotizado", valor_cop: "Valor", estado: "Estado", motivo: "Motivo", rol: "Rol", activo: "Activo", usuario: "Usuario",
@@ -44,6 +45,7 @@ const CAMPOS: Record<string, string> = {
   ciudad: "Ciudad", dias_credito: "Días de crédito", fecha_inicio: "Empieza", fecha_fin: "Termina", objetivo: "Objetivo", inversion_cop: "Inversión", pregunta: "Pregunta", respuesta: "Respuesta",
   vendedor: "Vendedor", vendedor_id: "Vendedor n.º", entidad: "Foto de", entidad_id: "Referencia o solicitud",
   garantia_meses: "Garantía (meses)", compatibilidad_texto: "Compatibilidad", referencia_fabricante: "Ref. del fabricante",
+  proveedor: "Proveedor", vehiculos_quitados: "Vehículos quitados", vehiculos_agregados: "Vehículos agregados",
 }
 const VALORES: Record<string, string> = { en_bandeja: "en bandeja", precio_enviado: "con precio", margen_minimo: "margen mínimo" }
 const POR_PAGINA = 50
@@ -59,7 +61,8 @@ function valor(k: string, v: unknown) {
   if (typeof v === "number" && /precio|valor|costo|inversion|subtotal/.test(k)) return pesos(v)
   if (typeof v === "boolean" || (k === "activo" && typeof v === "number")) return v ? "Sí" : "No"
   const s = VALORES[String(v)] ?? String(v)
-  return s.length > 60 ? s.slice(0, 60) + "…" : s
+  // Las listas de vehículos van completas: cortadas no dirían qué cambió.
+  return s.length > 60 && !k.startsWith("vehiculos_") ? s.slice(0, 60) + "…" : s
 }
 
 /** Solo lo que cambió. Sin valor anterior (altas), lo que trae contenido y una persona reconoce. */

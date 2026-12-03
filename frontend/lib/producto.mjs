@@ -37,3 +37,30 @@ export function sugerirSku(productos, categoria) {
 export function precioAutomatico(v) {
   return [v.marca, v.linea, v.anio_desde, v.anio_hasta].every((x) => x.trim() !== "")
 }
+
+/**
+ * Porcentajes y valores con separadores colombianos: 36,99 · 500.000
+ * @param {number} v
+ */
+export const numero = (v) => new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 }).format(v)
+
+// Ganancia sobre el costo (la que usa el margen mínimo) y como parte del precio: no son lo mismo.
+// Con un decimal: sin él, 36,7 % se leería 37 % junto a un mínimo de 36,99 %.
+/** @param {number} precio @param {number} costo */
+export const sobreCosto = (precio, costo) => (costo > 0 ? numero(Math.round((precio / costo - 1) * 1000) / 10) : "—")
+/** @param {number} precio @param {number} costo */
+export const delPrecio = (precio, costo) => (precio > 0 ? numero(Math.round((1 - costo / precio) * 1000) / 10) : "—")
+
+/**
+ * Margen mínimo en palabras. Durante un despliegue, o si se vuelve a la imagen anterior, la API todavía no envía del_precio_pct.
+ * @param {{ porcentaje: number, del_precio_pct?: number } | undefined} margen
+ */
+export const textoMargen = (margen) => !margen ? "—" : margen.del_precio_pct == null ? `${numero(margen.porcentaje)} % sobre el costo`
+  : `${numero(margen.del_precio_pct)} % del precio con IVA (${numero(margen.porcentaje)} % sobre el costo)`
+
+/**
+ * @param {number} precio
+ * @param {number} costo
+ * @param {{ porcentaje: number } | undefined} margen
+ */
+export const bajoMinimo = (precio, costo, margen) => margen !== undefined && precio < costo * (1 + margen.porcentaje / 100)
