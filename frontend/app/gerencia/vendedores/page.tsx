@@ -50,7 +50,7 @@ export default function Vendedores() {
           { titulo: "Vendedor", anchoMovil: true, celda: (v) => (
             <span><strong className="block text-navy">{v.nombre}</strong><span className="text-[11px] break-all text-[#6d7d8d]">{v.correo}</span></span>
           ) },
-          { titulo: "Última asignación", celda: (v) => (v.ultima_asignacion ? fecha(v.ultima_asignacion) : "Sin asignaciones") },
+          { titulo: "Último turno", celda: (v) => (v.ultima_asignacion ? fecha(v.ultima_asignacion) : "Sin turnos aún") },
           { titulo: "Estado", celda: (v) => <Insignia tono={v.activo ? "ok" : "neutro"}>{v.activo ? "Activo" : "Inactivo"}</Insignia> },
           { titulo: "Acción", sinEtiquetaMovil: true, anchoMovil: true, celda: (v) => (
             <Button size="sm" variant="outline" disabled={ocupado === v.id} aria-label={`${v.activo ? "Desactivar" : "Activar"} a ${v.nombre}`}
