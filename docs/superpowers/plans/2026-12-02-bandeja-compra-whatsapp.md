@@ -47,3 +47,16 @@ scope:
   - TASK-BANDEJA-COMPRA-01
 conditions: "Frontend inbox page, its type, helper and tests, rebuilt frontend/out, and the docs named in the request. Independent review. Commit, push and open a PR; no merge, no deploy."
 ```
+
+Amended by the owner in the conversation («Yes, update it») to add one file:
+
+```yaml
+id: APR-BANDEJA-COMPRA-02
+amends: APR-BANDEJA-COMPRA-01
+approver: "Karina Vargas Rios"
+granted_at: "2026-12-02T23:39:56-05:00"  # clock read just after the approval
+expires_at: "2026-12-09T23:59:59-05:00"
+scope:
+  - TASK-BANDEJA-COMPRA-01
+conditions: "Adds the outdated inbox line of docs/make-paso-a-paso.md («Si falla el correo al vendedor»). Everything else as in APR-BANDEJA-COMPRA-01."
+```

@@ -256,7 +256,7 @@ En el módulo de **correo**: clic derecho → **Add error handler** → **Skip**
 Con *Skip*, la ejecución sale en verde aunque el correo no haya salido, y nadie recibe una alerta. Además, después de un error en «salida» la compra pudo quedar confirmada aunque Make no recibiera la respuesta. En los dos casos el correo no se repite.
 
 - En **History**, abra la ejecución del «sí»: si se ejecutó el **Skip** que sigue al correo, el correo no salió.
-- La API guarda la compra y el vendedor (`estado_conversacion` y `vendedor` de cada solicitud). Al 3 de diciembre de 2026 la página de la bandeja **todavía no los muestra**: la solicitud se ve como «Precio enviado».
+- En la bandeja, abra **Por cerrar**: las compras confirmadas van primero, con la insignia «Compra confirmada por WhatsApp», el código de la cotización y el vendedor asignado. Avísele a ese vendedor a mano.
 
 ---
 
