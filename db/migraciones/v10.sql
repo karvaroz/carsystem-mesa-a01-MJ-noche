@@ -1,4 +1,4 @@
--- v11 sobre v8 (DESIGN-TABLAS-01, parte 2): peticiones, quejas, reclamos y garantías (PQR) nuevas. v9 y v10 son de otras ramas.
+-- v10 sobre v9 (DESIGN-TABLAS-01, parte 2): peticiones, quejas, reclamos y garantías (PQR) nuevas.
 -- Solo agrega; nunca renombra ni borra nada, no siembra filas y no toca hist_pqr. Idempotente: se puede aplicar varias veces.
 -- Convenciones de v3: llaves <tabla>_id, timestamptz, RLS con política "api" para carsystem_api.
 -- Sin trigger de auditoría, a propósito: copiaría la descripción y la respuesta, con datos personales, a una tabla que no se
@@ -40,5 +40,5 @@ BEGIN
 END $$;
 GRANT SELECT, INSERT, UPDATE ON pqr TO carsystem_api;
 
-INSERT INTO meta (clave, valor) VALUES ('version_esquema', '11')
-  ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor WHERE meta.valor::int < 11;
+INSERT INTO meta (clave, valor) VALUES ('version_esquema', '10')
+  ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor WHERE meta.valor::int < 10;

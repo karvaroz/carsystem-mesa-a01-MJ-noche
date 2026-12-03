@@ -12,7 +12,8 @@
 - Solo la API abre el archivo (R2-05). Todas las consultas son parametrizadas (SEC-03).
 - **Migración:** desde ADR-007 la base es el modelo carsystem v3 (`db/v3/`) más migraciones aditivas (`db/migraciones/`), aplicadas por `python -m app.db.cargar` con el dueño de las tablas. Este documento describe el modelo anterior; las tablas reales están en `db/v3/schema.sql`.
 - **v8 (ADR-010):** agrega `reglas_precio.subtotal_minimo_cop`, el tipo `volumen`, la restricción y el índice de la tabla `reglas_precio`. En una base con productos y versión anterior a 8 siembra, una sola vez, una regla `margen_minimo` de 36,99 si no existe ya (la anterior se conserva) y tres tramos (1 % desde 500.000, 2 % desde 1.000.000, 3 % desde 2.000.000) si la tabla no tiene ninguno. Con la base vacía no siembra. No toca secuencias.
-- **v11 (DESIGN-TABLAS-01, parte 2):** agrega la tabla `pqr`, su política y sus permisos. No siembra filas ni toca `hist_pqr`. Va después de la v9 y la v10, que traen otras dos ramas: una base que pase a la 11 sin ellas ya no las recibiría, porque `preparar_base` solo aplica las migraciones con número mayor que la versión de la base. La aplicación exige la versión 11.
+- **v9 (ADR-011):** solo permisos y auditoría; no cambia tablas ni filas. Concede a `carsystem_api` `INSERT (nombre)` en `proveedores` (sin `UPDATE` ni `DELETE`) y `DELETE` en `compatibilidades`, y pone el trigger `auditar` en ambas tablas (antes ninguna se auditaba). `productos` y `existencias` ya tenían permisos y auditoría; la API sigue sin poder borrar productos, existencias ni proveedores. Es idempotente. Reversa: retirar los dos permisos y los dos triggers (la versión se queda en 9). Ver [la guía de publicación](../despliegue.md#publicar-la-página-productos).
+- **v10 (DESIGN-TABLAS-01, parte 2):** agrega la tabla `pqr`, su política y sus permisos. No siembra filas ni toca `hist_pqr`. La aplicación exige la versión 10. `feat/pedido-web`, sin fusionar, toma la v11: `preparar_base` solo aplica las migraciones con número mayor que la versión de la base, así que dos ramas no pueden usar el mismo número.
 - **Retención:** los datos son ficticios [H: PDF p. 4]. Tras la calificación se retira la publicación y se revocan las claves (SEC-14). El plazo de retención para datos reales queda como **[DD-08]**.
 
 ## Tablas
@@ -21,8 +22,9 @@
 
 | Tabla | Columnas clave | Restricciones | Índices (motivo) | Acceso |
 |---|---|---|---|---|
-| `productos` | `sku` PK, `producto`, `categoria`, `precio_cop`, `marca`, `referencia_fabricante`, `especificacion`, `garantia_meses`, `proveedor`, auditoría | `precio_cop > 0` | PK | Lectura: todos. Escritura: gerencia |
-| `compatibilidades` | `id`, `sku` FK, `marca`, `linea`, `anio_desde`, `anio_hasta`, `motor`, `nota`, `requiere_asesor` (0/1) | `anio_desde <= anio_hasta` cuando ambos existen | (`marca`, `linea`) — búsqueda del catálogo | Lectura: todos. Escritura: gerencia |
+| `productos` | `sku` PK, `producto`, `categoria`, `precio_cop`, `marca`, `referencia_fabricante`, `especificacion`, `garantia_meses`, `proveedor`, auditoría | `precio_cop > 0` | PK | Lectura: todos. Escritura: gerencia. Desde v9, gerencia crea productos y edita sus datos desde la interfaz (no el SKU ni, ahí, el precio); la API no los borra. `compatibilidad_texto` es obligatorio y se genera al guardar |
+| `compatibilidades` | `id`, `sku` FK, `marca`, `linea`, `anio_desde`, `anio_hasta`, `motor`, `nota`, `requiere_asesor` (0/1) | `anio_desde <= anio_hasta` cuando ambos existen | (`marca`, `linea`) — búsqueda del catálogo | Lectura: todos. Escritura: gerencia. Desde v9 la API también puede borrar filas (al editar un producto se reemplazan) y un trigger las audita por SKU. `requiere_asesor` lo calcula la API: verdadero si falta marca, línea o algún año |
+| `proveedores` | `proveedor_id` PK, `nombre` | — | PK | Lectura: la API (solo gerencia la expone, `GET /api/proveedores`). v9: la API solo puede insertar `nombre`, sin `UPDATE` ni `DELETE`, y un trigger audita cada cambio. El nombre queda en la auditoría, que no se borra: se pide el nombre comercial. El proveedor sale solo a gerencia, nunca al catálogo ni a *Existencias* |
 | `existencias` | `sku` PK/FK, `stock_minimo`, `tiempo_reposicion_dias`, `costo_promedio_cop`, `ubicacion` | `stock_minimo >= 0` | PK | Lectura: asesor, gerencia (el cliente solo ve disponible o no disponible). Escritura: gerencia |
 | `movimientos_stock` | `id`, `sku` FK, `tipo` (`saldo_inicial`, `entrada`, `salida_venta`, `ajuste`), `cantidad` (salidas negativas), `cierre_id` FK nulo, `usuario_id` FK nulo, `creado_en` | `tipo` en la lista; saldo resultante ≥ 0 (verificado en la transacción) | (`sku`) — cálculo del saldo | Lectura: asesor, gerencia. Escritura: sistema (venta), gerencia (ajuste) |
 | vista `saldo_actual` | `sku`, `SUM(cantidad)` | — | — | Igual que `movimientos_stock` |
@@ -38,7 +40,7 @@ Carga inicial: un movimiento `saldo_inicial` por SKU con `stock_fisico` (K-5) �
 | `solicitud_items` | `id`, `solicitud_id` FK, `sku` FK, `cantidad`, `precio_unitario` nulo, `es_venta_cruzada` (0/1) | `cantidad > 0` | (`solicitud_id`) | Como `solicitudes` |
 | `cierres` | `id`, `solicitud_id` FK UNIQUE, `resultado` (ganada/perdida), `motivo` nulo, `valor_cop` nulo, `usuario_id` FK, `creado_en` | perdida ⇒ `motivo` en la lista de BR-04; ganada ⇒ `valor_cop > 0` | UNIQUE (`solicitud_id`) — un cierre por solicitud | Escritura: asesor, gerencia. Lectura: asesor, gerencia |
 | `recordatorios` | `id`, `solicitud_id` FK, `numero` (1/2), `version_ab` (A/B), `programado_para`, `enviado_en` nulo, `recuperada` (0/1) | `numero` IN (1,2); UNIQUE (`solicitud_id`, `numero`) | (`programado_para`) — envío pendiente | Sistema; lectura: gerencia |
-| `pqr` (v11) | `pqr_id` PK (identidad), `cliente_id` FK, `solicitud_id` FK nulo (la venta), `hist_pqr_id` FK nulo (la histórica que continúa), `sku` FK nulo, `tipo`, `canal`, `descripcion`, `responsable` FK nulo a `empleados`, `estado`, `respuesta` nulo, `creado_en`, `creado_por` FK, `cerrada_en` y `cerrada_por` FK nulos, `actualizado_en`, `actualizado_por` FK nulo | `tipo` en (Petición, Queja, Reclamo, Garantía); `canal`: los 7 que admite `solicitudes` en la base (incluye Facebook); `descripcion` de 5 a 1000 caracteres; `respuesta` hasta 1000; `estado` en (`Abierta`, `Cerrada`). `pqr_cierre_completo`: `Cerrada` exige `respuesta`, `cerrada_en` y `cerrada_por`; `Abierta` exige nulos los dos últimos | UNIQUE (`hist_pqr_id`), `pqr_hist_unica` — una histórica se continúa una sola vez | Crear, leer, editar y cerrar: asesor, gerencia. Reabrir: gerencia. `carsystem_api` tiene SELECT, INSERT y UPDATE, sin DELETE; RLS con la política `api` |
+| `pqr` (v10) | `pqr_id` PK (identidad), `cliente_id` FK, `solicitud_id` FK nulo (la venta), `hist_pqr_id` FK nulo (la histórica que continúa), `sku` FK nulo, `tipo`, `canal`, `descripcion`, `responsable` FK nulo a `empleados`, `estado`, `respuesta` nulo, `creado_en`, `creado_por` FK, `cerrada_en` y `cerrada_por` FK nulos, `actualizado_en`, `actualizado_por` FK nulo | `tipo` en (Petición, Queja, Reclamo, Garantía); `canal`: los 7 que admite `solicitudes` en la base (incluye Facebook); `descripcion` de 5 a 1000 caracteres; `respuesta` hasta 1000; `estado` en (`Abierta`, `Cerrada`). `pqr_cierre_completo`: `Cerrada` exige `respuesta`, `cerrada_en` y `cerrada_por`; `Abierta` exige nulos los dos últimos | UNIQUE (`hist_pqr_id`), `pqr_hist_unica` — una histórica se continúa una sola vez | Crear, leer, editar y cerrar: asesor, gerencia. Reabrir: gerencia. `carsystem_api` tiene SELECT, INSERT y UPDATE, sin DELETE; RLS con la política `api` |
 
 El código visible de una PQR es `PQR-` más `1000 + pqr_id`. No se guarda: lo calcula la API, y nunca coincide con los históricos (PQR-01 a PQR-99). `pqr` **no** tiene el trigger `fn_auditar`: copiaría textos con datos personales a `auditoria`, que no se puede borrar. La API registra un evento por acción, sin descripción, respuesta ni nombres. Conservación: sin plazo definido ([TD-01] de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §13); no se borra nada automáticamente.
 
@@ -65,9 +67,9 @@ El código visible de una PQR es `PQR-` más `1000 + pqr_id`. No se guarda: lo c
 
 | Tabla | Filas esperadas |
 |---|---|
-| `productos` | 12 |
-| `existencias` | 12 (saldo total 127) |
-| `clientes` | 12 |
+| `productos` | 12 o más (mínimo desde v9: gerencia agrega productos) |
+| `existencias` | 12 o más (saldo total 127 en la carga inicial) |
+| `clientes` | 12 o más (gerencia crea clientes) |
 | `campanas` | 5 |
 | `hist_cotizaciones` | 96 |
 | `hist_ventas` | 44 |

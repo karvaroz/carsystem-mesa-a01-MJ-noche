@@ -1,7 +1,7 @@
 """Tope del cuerpo de las peticiones: un envío enorme no llena la memoria del servidor (TH-21, SR-27)."""
 from fastapi import HTTPException
 
-# El texto válido más largo (POST /api/agente/compra/{codigo}/confirmar, 2 × 4.000 caracteres) ocupa unos 32 KB en UTF-8.
+# El cuerpo válido más largo (POST /api/productos, 50 vehículos con todos los textos al máximo) ocupa unos 55 KB en UTF-8.
 # Las fotos van directo a S3.
 MAX_CUERPO = 65_536
 

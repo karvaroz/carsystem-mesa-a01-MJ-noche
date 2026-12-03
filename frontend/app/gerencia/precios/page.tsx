@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { api, dia, pesos } from "@/lib/api"
+import { bajoMinimo, delPrecio, numero, sobreCosto, textoMargen } from "@/lib/producto.mjs"
 import { cn } from "@/lib/utils"
 
 type Producto = { sku: string; producto: string; precio_cop: number; costo_promedio_cop: number }
@@ -37,12 +38,6 @@ const PASOS: DriveStep[] = [
   { element: "#reglas", popover: { title: "Reglas de descuento", description: "Segmento (permanente, p. ej. talleres), oferta (temporal) y volumen (según el valor del pedido). El del segmento se suma al mayor entre oferta y volumen, y el precio nunca baja del margen mínimo." } },
   { element: "#nueva-regla", popover: { title: "Crear o editar una regla", description: "Una oferta necesita fecha final y, si quiere, una sola referencia. Un descuento por volumen necesita el valor del pedido desde el que aplica. Antes de guardar verá a qué productos aplica." } },
 ]
-/** Porcentajes y valores con separadores colombianos: 36,99 · 500.000 */
-const numero = (v: number) => new Intl.NumberFormat("es-CO", { maximumFractionDigits: 2 }).format(v)
-/** Ganancia sobre el costo (la que usa el margen mínimo) y como parte del precio: no son lo mismo.
- *  Con un decimal: sin él, 36,7 % se leería 37 % junto a un mínimo de 36,99 %. */
-const sobreCosto = (precio: number, costo: number) => (costo > 0 ? numero(Math.round((precio / costo - 1) * 1000) / 10) : "—")
-const delPrecio = (precio: number, costo: number) => (precio > 0 ? numero(Math.round((1 - costo / precio) * 1000) / 10) : "—")
 const sin = (o: Record<string, string>, k: string) => Object.fromEntries(Object.entries(o).filter(([c]) => c !== k))
 const TIPOS: Record<string, string> = { segmento: "Segmento", oferta: "Oferta", volumen: "Volumen" }
 const pedidosDesde = (v: number | null) => `Pedidos desde $${numero(v ?? 0)}`
@@ -62,10 +57,7 @@ export default function Precios() {
   useAvisoSinGuardar(Object.keys(editados).length > 0 || editando !== null)
   const datos = ("datos" in r && r.datos) || null
   const margen = datos?.margen
-  // Durante un despliegue, o si se vuelve a la imagen anterior, la API todavía no envía del_precio_pct.
-  const textoMargen = !margen ? "—" : margen.del_precio_pct == null ? `${numero(margen.porcentaje)} % sobre el costo`
-    : `${numero(margen.del_precio_pct)} % del precio con IVA (${numero(margen.porcentaje)} % sobre el costo)`
-  const bajoMinimo = (precio: number, costo: number) => margen !== undefined && precio < costo * (1 + margen.porcentaje / 100)
+  const minimo = textoMargen(margen)
 
   const productos = useMemo(() => {
     const q = texto.trim().toLowerCase()
@@ -80,7 +72,7 @@ export default function Precios() {
       descripcion: (
         <div className="grid gap-2 text-sm">
           <p>{p.producto}: <s>{pesos(p.precio_cop)}</s> → <b className="text-navy">{pesos(nuevo)}</b></p>
-          <p>Ganancia: <b>{sobreCosto(nuevo, p.costo_promedio_cop)} % sobre el costo</b> ({delPrecio(nuevo, p.costo_promedio_cop)} % del precio).{bajoMinimo(nuevo, p.costo_promedio_cop) && ` Está bajo el margen mínimo: ${textoMargen}. El sistema nunca cotizará por debajo de ese margen, aunque la lista sea menor.`}</p>
+          <p>Ganancia: <b>{sobreCosto(nuevo, p.costo_promedio_cop)} % sobre el costo</b> ({delPrecio(nuevo, p.costo_promedio_cop)} % del precio).{bajoMinimo(nuevo, p.costo_promedio_cop, margen) && ` Está bajo el margen mínimo: ${minimo}. El sistema nunca cotizará por debajo de ese margen, aunque la lista sea menor.`}</p>
           <p className="text-xs">El cambio queda registrado en la auditoría con su usuario y la hora.</p>
         </div>
       ),
@@ -142,7 +134,7 @@ export default function Precios() {
         <div className="grid gap-2 text-sm">
           <p><b className="text-navy">{numero(g.porcentaje)} % de descuento</b> {g.tipo === "volumen" ? <>· <b>{pedidosDesde(g.subtotal_minimo_cop)}</b></> : <>en {producto ? <b>{producto.sku} · {producto.producto}</b> : <b className="text-[#b3261e]">todo el catálogo ({datos?.productos.length} referencias)</b>}</>}</p>
           <p>Para: <b>{g.segmento || "todos los clientes"}</b> · {g.vigente_desde ? `desde el ${dia(g.vigente_desde)}` : editando ? "sin cambiar el inicio" : "desde hoy"}{g.vigente_hasta ? ` hasta el ${dia(g.vigente_hasta)}` : ", sin fecha final"}</p>
-          <p className="text-xs">{editando && !editando.activo ? "La regla sigue inactiva hasta que la active." : "Aplica a las cotizaciones nuevas."} Ningún precio baja del margen mínimo: {textoMargen}.</p>
+          <p className="text-xs">{editando && !editando.activo ? "La regla sigue inactiva hasta que la active." : "Aplica a las cotizaciones nuevas."} Ningún precio baja del margen mínimo: {minimo}.</p>
         </div>
       ),
       accion: editando ? "Guardar cambios" : "Crear regla",
@@ -188,7 +180,7 @@ export default function Precios() {
             ) },
             { titulo: "Sobre costo", celda: (p) => {
               const precio = Number(editados[p.sku] ?? p.precio_cop)
-              return <span className="inline-grid justify-items-start gap-0.5"><Insignia tono={bajoMinimo(precio, p.costo_promedio_cop) ? "peligro" : "ok"} className="text-sm font-bold">{sobreCosto(precio, p.costo_promedio_cop)} %</Insignia>
+              return <span className="inline-grid justify-items-start gap-0.5"><Insignia tono={bajoMinimo(precio, p.costo_promedio_cop, margen) ? "peligro" : "ok"} className="text-sm font-bold">{sobreCosto(precio, p.costo_promedio_cop)} %</Insignia>
                 <span className="text-[13px] text-[#4e6072]">{delPrecio(precio, p.costo_promedio_cop)} % del precio</span></span>
             } },
             { titulo: "Acción", sinEtiquetaMovil: true, celda: (p) => {
@@ -212,7 +204,7 @@ export default function Precios() {
           <b>Volumen:</b> descuento según el valor del pedido. El del segmento se suma al mayor entre oferta y volumen.
         </p>
         <p className="mb-3 text-sm text-muted-foreground">
-          El precio nunca baja del <b>margen mínimo:</b> {textoMargen}. No se edita en esta pantalla.
+          El precio nunca baja del <b>margen mínimo:</b> {minimo}. No se edita en esta pantalla.
         </p>
         {datos && datos.reglas.length === 0 && <EstadoVacio titulo="Aún no hay reglas" texto="Todos pagan precio de lista." />}
         {datos && datos.reglas.length > 0 && (

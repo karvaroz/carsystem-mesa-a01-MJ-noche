@@ -9,7 +9,7 @@
 var PAGINAS = [
   "/", "/baja", "/bandeja", "/cotizar", "/cuenta", "/existencias", "/gerencia", "/gerencia/auditoria",
   "/gerencia/campanas", "/gerencia/clientes", "/gerencia/conocimiento", "/gerencia/precios",
-  "/gerencia/rfm", "/gerencia/usuarios", "/gerencia/vendedores", "/indicadores", "/login", "/marketing",
+  "/gerencia/productos", "/gerencia/rfm", "/gerencia/usuarios", "/gerencia/vendedores", "/indicadores", "/login", "/marketing",
   "/olvide", "/pqr", "/repuesto", "/restablecer", "/solicitud"
 ];
 
