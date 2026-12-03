@@ -59,6 +59,17 @@ def cfg(monkeypatch, plantilla):
 
 
 @pytest.fixture
+def base_vacia():
+    """Una base sin el esquema carsystem, destino de las restauraciones y de las pruebas de migración."""
+    nombre = "vacia_" + uuid.uuid4().hex[:10]
+    with psycopg.connect(URL_PRUEBAS, autocommit=True) as c:
+        c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(nombre)))
+    yield _url_base(nombre)
+    with psycopg.connect(URL_PRUEBAS, autocommit=True) as c:
+        c.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(nombre)))
+
+
+@pytest.fixture
 def enviados(monkeypatch):
     """Captura los envíos a Make en lugar de llamar a la red."""
     lista = []

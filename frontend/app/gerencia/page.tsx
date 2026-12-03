@@ -13,7 +13,7 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { api, pesos } from "@/lib/api"
 
 type Datos = {
-  indicadores: Indicador[]; correo_configurado: boolean
+  indicadores: Indicador[]; correo_configurado: boolean; roas_umbral: number | null
   meses: { mes: string; ventas: number; valor_cop: number }[]
   motivos_perdida: { motivo: string; n: number }[]
   hoy: { sin_responder: number; por_cerrar: number; valor_por_cerrar: number }
@@ -89,7 +89,7 @@ export default function Resultados() {
           </div>
 
           <section className="min-w-0" aria-labelledby="t-camp"><h2 id="t-camp" className={titulo}>Campañas</h2>
-            <TablaCampanas filas={campanas} />
+            <TablaCampanas filas={campanas} umbral={d.roas_umbral} />
           </section>
         </div>
       )}

@@ -1,20 +1,8 @@
 """Preparación de la base sobre el modelo v3 (ADR-007): v3 se respeta y el modelo anterior de la app se rechaza."""
 import psycopg
 import pytest
-from psycopg import conninfo, sql
 
 from app.db.conexion import EsquemaIncompatible, conectar, preparar_base, version_esquema
-from tests.conftest import URL_PRUEBAS
-
-
-@pytest.fixture
-def base_vacia():
-    nombre = "vacia_" + __import__("uuid").uuid4().hex[:10]
-    with psycopg.connect(URL_PRUEBAS, autocommit=True) as c:
-        c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(nombre)))
-    yield conninfo.make_conninfo(URL_PRUEBAS, dbname=nombre)
-    with psycopg.connect(URL_PRUEBAS, autocommit=True) as c:
-        c.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(nombre)))
 
 
 def test_rechaza_el_modelo_anterior_sin_tocar_nada(cfg, base_vacia):
@@ -36,7 +24,7 @@ def test_sobre_v3_existente_solo_agrega_v4_sin_perder_datos(cfg, base_vacia):
     conn.execute("ALTER TABLE usuarios DROP COLUMN correo")  # como el v3 original
     antes = conn.execute("SELECT count(*) FROM hist_interacciones").fetchone()[0]
     assert preparar_base(conn) is False
-    assert version_esquema(conn) == 7
+    assert version_esquema(conn) == 8
     assert conn.execute("SELECT count(*) FROM hist_interacciones").fetchone()[0] == antes == 204
     assert conn.execute("SELECT 1 FROM information_schema.columns WHERE table_schema = 'carsystem'"
                         " AND table_name = 'usuarios' AND column_name = 'correo'").fetchone()

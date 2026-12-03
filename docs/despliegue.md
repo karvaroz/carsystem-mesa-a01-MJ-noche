@@ -92,7 +92,7 @@ Requisitos: AWS CLI con sesión iniciada (`aws login`), Terraform 1.17.x, `gh` o
    | `CLOUDFRONT_ID` | `id_distribucion` |
    | `ASG_NOMBRE` | `nombre_asg` |
 7. **Primer despliegue.** En GitHub: Actions → *Desplegar* → Run workflow, sobre `main`. Sube la imagen a ECR, escribe la etiqueta en `/carsystem/prod/app/imagen`, sincroniza `frontend/out/` con el bucket, invalida CloudFront e intenta un *instance refresh* (con 0 servidores no hay nada que reemplazar; si solo ese último paso queda en rojo, siga con el paso 8: la imagen y la interfaz ya se publicaron).
-8. **Encender los servidores.** En `terraform.tfvars` ponga `asg_min = 1` y `asg_deseado = 1` (o quite las dos líneas: son los valores por defecto), y ejecute `terraform plan -out plan.bin`, `terraform apply plan.bin` y `rm plan.bin`. La instancia lee SSM y levanta el contenedor `carsystem-api`; **hasta completar el paso 9 la API no arranca** (se niega a correr con una versión de esquema menor que 6, `app/main.py`), el destino del ALB queda no saludable y, pasado el periodo de gracia (300 s), el Auto Scaling group reemplazaría la instancia. Por eso, **en cuanto termine el `apply`** (antes de que pasen los 300 s), suspenda esas acciones con el comando del paso 9.1.
+8. **Encender los servidores.** En `terraform.tfvars` ponga `asg_min = 1` y `asg_deseado = 1` (o quite las dos líneas: son los valores por defecto), y ejecute `terraform plan -out plan.bin`, `terraform apply plan.bin` y `rm plan.bin`. La instancia lee SSM y levanta el contenedor `carsystem-api`; **hasta completar el paso 9 la API no arranca** (se niega a correr con una versión de esquema menor que la que exige, hoy la 8, `app/main.py`), el destino del ALB queda no saludable y, pasado el periodo de gracia (300 s), el Auto Scaling group reemplazaría la instancia. Por eso, **en cuanto termine el `apply`** (antes de que pasen los 300 s), suspenda esas acciones con el comando del paso 9.1.
 9. **Base de datos.** **Atajo probado (2026-12-02):** con los procesos suspendidos (9.1), `bash infra/prod/migrar-base.sh [ruta/al/python]` abre el túnel, crea los roles con las claves que dejó `cargar-secretos.sh`, concede y retira `rds_superuser` y ejecuta `python -m app.db.cargar`. Corre todo en la máquina local con el Python del proyecto (`psycopg`): no use Docker para conectarse al túnel, porque en Docker Desktop `--network host` no ve los puertos de WSL. Después siga con 9.6. Los pasos de abajo detallan lo mismo a mano. Hace falta una instancia en marcha (paso 8) para el túnel. Nota de orden: el diseño (§8) la describe como un paso de Session Manager; aquí se hace después de encender el servidor porque el túnel necesita un destino.
    1. **Evite que el Auto Scaling group reemplace la instancia mientras trabaja** (cortaría el túnel y cambiaría el identificador). No ejecute `terraform apply` mientras esté suspendido (cómo trata el proveedor de AWS los procesos suspendidos: **sin verificar**):
       ```
@@ -130,7 +130,7 @@ Requisitos: AWS CLI con sesión iniciada (`aws login`), Terraform 1.17.x, `gh` o
       unset DATABASE_URL_ADMIN DATABASE_URL
       ```
       Si va a seguir el camino opcional 9.5, **no** ejecute aquí las líneas de `cargar` ni el último `unset`: 9.5 las reemplaza.
-      Sobre una base vacía crea el modelo v3 con `db/v3` (`schema.sql`, `datos.sql` y `permisos.sql` son la exportación de Supabase del 2026-12-01, ADR-007: trae los datos tal como estaban en esa fecha) y siempre aplica las migraciones v4 y v5, que son idempotentes; luego imprime los conteos esperados por tabla. **Lo escrito en Supabase después de esa exportación no viaja por esta vía.**
+      Sobre una base vacía crea el modelo v3 con `db/v3` (`schema.sql`, `datos.sql` y `permisos.sql` son la exportación de Supabase del 2026-12-01, ADR-007: trae los datos tal como estaban en esa fecha) y aplica las migraciones que falten (`db/migraciones`), que son idempotentes; luego imprime los conteos esperados por tabla. **Lo escrito en Supabase después de esa exportación no viaja por esta vía.**
    5. **Opcional, datos actuales de Supabase** (**sin verificar en RDS**). Este camino **reemplaza** el `python -m app.db.cargar` de 9.4 (no ejecute los dos) y necesita una RDS aún sin el esquema `carsystem`. Primero genere la copia JSON con la URL del dueño en Supabase (pooler de sesión), y después vuelva a exportar **las dos** variables con la URL del dueño en RDS por el túnel (la de 9.4) antes de restaurar y de `cargar`:
       ```
       read -rs URL_SUPABASE_OWNER
@@ -222,8 +222,160 @@ El orden importa: con la imagen nueva y la base en una versión anterior a la 7,
 4. **Desplegar** la aplicación (Actions → *Desplegar*) y esperar a que quede en verde. Si falla, vea «Si *Desplegar* falla». La interfaz se publica antes que la API: hasta que termine el reemplazo, el catálogo se ve sin fotos. Si los servidores aún no tienen los cambios de gerencia (PR 17), tampoco funcionan durante ese rato *Cerradas*, la revisión del precio antes de enviar ni *Resultados*.
 5. **Probar:** suba una foto en *Precios y reglas* → *Fotos*, véala en el catálogo sin sesión y elimínela.
 
+## Publicar el descuento por volumen y la página Marketing
+Decisión: [ADR-010](architecture/decisions/ADR-010-volumen-y-margen.md). Diseño: [DESIGN-MKT-01](design/DESIGN-MKT-01.md). Los pasos los ejecuta el dueño, uno después de otro y el mismo día: ningún agente migra producción, aplica Terraform ni despliega (GOV-AUTH-006). La aprobación APR-MKT-01 no los autoriza.
+
+Los comandos y el SQL se ensayaron el 2026-12-02 en copias locales, con un dueño sin permisos de superusuario como el de RDS. Lo que depende de AWS o de GitHub no se ha ejecutado para esta versión.
+
+### Antes de empezar
+1. **Código.** El cambio está fusionado en `main` con el CI en verde, y su copia local está en ese `main` (`git switch main && git pull`). Fusionar no publica nada. Trabaje en la raíz del repositorio con el entorno de Python activo.
+2. **Conexión.** Abra el túnel (paso 9.2 del runbook) y déjelo abierto. No suspenda procesos del Auto Scaling group. En otra terminal exporte `DATABASE_URL_ADMIN` **y** `DATABASE_URL` con la URL del dueño, como en el paso 9.4, pero sin ejecutar `cargar` ni el último `unset`. Use esa misma terminal hasta terminar el paso 2.
+3. **Para ejecutar el SQL de esta guía** sin instalar `psql`, pegue esto una vez en esa terminal:
+
+```bash
+consulta() {
+  python -c '
+import os, sys, psycopg
+with psycopg.connect(os.environ["DATABASE_URL_ADMIN"], autocommit=True) as c:
+    cur = c.execute(sys.stdin.read())
+    while True:
+        print(cur.statusmessage)
+        if cur.description:
+            print(" | ".join(d.name for d in cur.description))
+            for fila in cur: print(" | ".join(map(str, fila)))
+        if not cur.nextset(): break
+'
+}
+```
+
+Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y termine con una línea que diga solo `FIN`.
+
+4. **Lea dos datos de producción** y guarde el resultado:
+   ```sql
+   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';
+   SELECT regla_id, tipo, porcentaje, vigente_desde, vigente_hasta, activo
+   FROM carsystem.reglas_precio WHERE tipo = 'margen_minimo' ORDER BY vigente_desde;
+   ```
+   **Versión.** Es desconocida hasta que la lea.
+   - **7:** siga.
+   - **Menor que 7:** el paso 2 aplica también las migraciones que falten (v6 y v7 llevan las fotos y las campañas). Siga además «Activar las fotos en un entorno ya desplegado».
+   - **8:** la migración ya se aplicó. No la repita: haga las comprobaciones del paso 2 y siga con el paso 3.
+   - **Mayor que 8, o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
+
+   **Margen.** Rige la regla activa con el `vigente_desde` más reciente que ya empezó y no ha terminado. Es la que vuelve a regir si revierte.
+   - **36,99 o menos (por ejemplo, 20):** siga.
+   - **Más de 36,99 (también 37):** deténgase y pregunte. La migración pondría 36,99 encima y **bajaría** el precio mínimo. En el ensayo con 40, el de la batería EL-401 bajó de $387.800 a $379.463.
+   - **Ninguna regla activa:** deténgase y pregunte. No habría una regla anterior a la cual volver.
+
+### Pasos
+1. **Respaldo.** Anote el SHA que funciona («Despliegue de rutina») y ejecute:
+   ```bash
+   python -m scripts.respaldo
+   ```
+   **Si sale bien** verá `Respaldo creado: …/respaldos/carsystem-AAAAMMDD-HHMMSS.json`. Compruebe que el archivo pesa (`ls -lh respaldos`; una base con los datos iniciales ocupa unos 240 KB). Tiene datos de clientes: no lo comparta ni lo suba al repositorio.
+   **Deténgase** si sale `Traceback` o el archivo no aparece: no migre sin respaldo.
+
+   **No use `--probar` contra producción:** necesita un superusuario, y el dueño de RDS no lo es. Crea otro respaldo y termina con `permission denied to create database`; no daña la base. Para probar el archivo, restáurelo en una base local vacía:
+   ```bash
+   docker compose --profile pruebas up -d postgres-pruebas
+   docker compose exec postgres-pruebas createdb -U postgres prueba_respaldo
+   python -m scripts.respaldo --restaurar respaldos/<archivo>.json --destino postgresql://postgres:pruebas@127.0.0.1:54333/prueba_respaldo
+   docker compose exec postgres-pruebas dropdb -U postgres prueba_respaldo
+   ```
+   La última línea borra la copia, que trae datos de producción: ejecútela aunque la restauración falle.
+   Si `createdb` dice que no puede conectarse, la base local todavía está arrancando: espere unos segundos y repítalo.
+   **Si sale bien** verá `Restaurado respaldos/<archivo>.json`. Todas las filas entran en una sola transacción: si una falla, sale `Traceback` y no queda nada. En ese caso, deténgase.
+
+   En una base local donde sí es superusuario, `--probar` compara los conteos. Con un respaldo de la versión 7 el resultado correcto es este, porque restaurar aplica la v8, que agrega cuatro reglas y su auditoría:
+   ```
+   Prueba de restauración: OK, no falta ninguna fila. El respaldo es de la versión 7 y la copia quedó en la 8: las migraciones agregaron
+     auditoria: 4 más (47 → 51)
+     reglas_precio: 4 más (2 → 6)
+   ```
+   Los totales cambian según la base. Con un respaldo de la versión 8 dice `OK, mismos conteos`. `ERROR, conteos distintos` lista las tablas que no cuadran: si nadie estaba usando la base en ese momento, no confíe en ese respaldo.
+2. **Migración v8.** En la misma terminal:
+   ```bash
+   python -m app.db.cargar
+   ```
+   Solo agrega: columna `subtotal_minimo_cop`, el tipo `volumen`, dos restricciones y un índice. Si la base tiene productos y está en una versión menor a 8, siembra una regla `margen_minimo` de 36,99 y tres tramos (1 % desde $500.000, 2 % desde $1.000.000, 3 % desde $2.000.000), una sola vez: repetirla no pisa lo que gerencia edite. No toca secuencias.
+
+   **Si sale bien** verá `La base ya tenía v3; se aplicó solo lo que faltaba.` y una lista de conteos.
+   **Es normal aunque parezca un error:** la línea `ERR clientes: 13 (esperado 12)`, con el número de clientes que tenga, y que el comando termine con código 1. Compara con los datos originales, y una base en uso ya tiene más clientes. Cuando sale esa lista, la migración **ya se aplicó**. La comprobación que vale es el SQL de abajo.
+   **Deténgase** si:
+   - sale `Base v3 creada y migrada.`: estaba conectado a una base vacía, no a producción;
+   - sale `ERR` en una tabla distinta de `clientes`: la aplicación no agrega filas en las demás;
+   - sale `Traceback`. Las migraciones van en una sola transacción: lea la versión con el SQL de abajo. Si sigue en la anterior, no se aplicó nada. Si el mensaje dice `lock timeout`, una tabla estaba ocupada: espere un minuto y repita el comando. Con otro mensaje, pregunte.
+
+   **Con el atajo** `bash infra/prod/migrar-base.sh` (cierre antes el túnel manual) pasa lo mismo: si hay un `ERR` en `clientes`, termina con `cargar terminó con código 1` en vez de `Base lista`. Después muestra `permiso temporal rds_superuser retirado`; si en su lugar sale `ATENCIÓN`, ejecute el `REVOKE` que indica. Para el SQL de abajo hay que volver a abrir el túnel manual.
+
+   **Cómo comprobarlo:**
+   ```sql
+   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';   -- 8
+   SELECT regla_id, tipo, subtotal_minimo_cop, porcentaje, activo FROM carsystem.reglas_precio
+   WHERE tipo IN ('margen_minimo', 'volumen') ORDER BY regla_id;       -- 36,99 y tres tramos, activos
+   SELECT carsystem.precio_minimo('EL-401');                           -- 379463 si su costo sigue en $277.000
+   ```
+   La regla de margen anterior también sale activa: es normal, rige la más reciente. Los porcentajes se ven con punto (`36.99`). **Deténgase** si la versión no es 8 o falta alguna de las cuatro reglas: no siga con el paso 4.
+
+   **Qué cambia desde este paso, aunque la aplicación anterior siga activa:**
+   - El margen mínimo pasa a 27 % del precio con IVA. Si antes regía 20, con los precios y costos iniciales, la batería EL-401 de un taller sube de $365.800 a $379.500 y el alternador EL-402 de $655.500 a $680.900 (pedidos pequeños).
+   - Los tramos todavía no rigen: la aplicación anterior no los aplica.
+   - En *Precios y reglas*, la aplicación anterior muestra los tres tramos como «Oferta · Todos los clientes · todo el catálogo». **No son ofertas y no se aplican.** Desactivarlos desde ahí da un error («Revise los datos enviados», 422), y editarlos también («Los datos no cumplen una regla del negocio», 409). No los toque; si hace falta desactivarlos, use el SQL de «Revertir».
+
+   **Al terminar las comprobaciones**, ejecute `unset DATABASE_URL_ADMIN DATABASE_URL` y cierre el túnel (Ctrl+C). Así ningún comando posterior usa la base de producción por error.
+3. **Terraform** (en `infra/prod`): `terraform plan -out plan.bin`, léalo entero, `terraform apply plan.bin` y `rm plan.bin`. Publica la ruta `/marketing`; sin este paso, `/marketing/` responde «Página no encontrada».
+   **Si sale bien**, el plan cambia la función `carsystem-rutas` de CloudFront y el `apply` termina en `Apply complete!`.
+   **Es normal** que también traiga cambios de otros PR ya fusionados que aún no se hayan aplicado: la alarma de créditos excedentes de CPU y el presupuesto sin créditos.
+   **No aplique y pregunte** si el plan borra o reemplaza algo, si toca RDS o si cambia algo que no esté en esta lista. Si cambia la plantilla de lanzamiento, faltaba aplicar lo de las fotos: los servidores se reemplazan y hay que esperar `Successful`, como en el paso 3 de «Activar las fotos en un entorno ya desplegado».
+   La página se comprueba después del paso 4, porque llega con la interfaz. Hasta entonces, `/marketing/` muestra un error.
+4. **Desplegar** (Actions → *Desplegar* → Run workflow, sobre `main`, con el CI en verde). Espere a que quede en verde: el reemplazo de los servidores puede tardar hasta 30 minutos. La aplicación nueva y el agente de WhatsApp salen en la misma imagen.
+   **Si sale bien**, el último paso dice `Los servidores ya usan la versión nueva.`
+   **Es normal durante esos minutos:** la interfaz se publica antes que los servidores, así que la interfaz nueva trabaja con la API anterior. *Marketing* muestra «Ocurrió un error.» y *Precios y reglas* muestra el margen solo «sobre el costo» y los tres tramos como «Pedidos desde $0»; los valores guardados están bien. Crear o editar reglas falla con «Revise los datos enviados». No las cambie hasta que termine y después recargue la página.
+   **Si queda en rojo,** no lo repita a ciegas: siga «Si *Desplegar* falla».
+
+   **Cómo comprobarlo, con *Desplegar* en verde:**
+   - `curl -s -o /dev/null -w '%{http_code}\n' https://<dominio>.cloudfront.net/api/marketing` responde 401 (sin sesión). Es el resultado correcto. Si responde 404, todavía atiende la versión anterior.
+   - `/marketing/` carga con un usuario de gerencia y muestra campañas, segmentos, margen y reorden; con un asesor, «sin permiso».
+   - En *Precios y reglas* aparecen el tipo «Volumen», los tres tramos y el margen «27 % del precio con IVA (36,99 % sobre el costo)».
+   - **Un pedido con descuento por volumen.** En *Existencias*, compruebe que MO-202 (kit de distribución) tenga 2 unidades o más, y en *Precios y reglas*, que su precio de lista siga en $420.000 y que no haya una oferta vigente para particulares que lo incluya. Pida en la web **2 MO-202** para un **Chevrolet Sail 2015**, como **Particular**. El total debe ser **$831.600**: $840.000 de lista menos el 1 %, es decir, $415.800 por unidad.
+     Si sale «Un asesor revisa su solicitud», no es una falla del descuento: faltan existencias o algún dato del vehículo no coincide. Si el total es $840.000, el tramo no se aplicó: revise que los tres tramos estén activos y que *Desplegar* haya terminado.
+     Es una solicitud real: crea un cliente, envía el correo y cuenta en los indicadores. Use un correo suyo y no autorice el seguimiento. Después, en la bandeja, pestaña *Por cerrar*, ciérrela como perdida; así no descuenta existencias.
+
+### Revertir
+Hay tres niveles. Empiece por el primero: basta para volver a los precios anteriores.
+
+**1. Solo los precios.** No hace falta tocar el código ni la columna. Con la base en la versión 8 y la aplicación nueva o la anterior, desactive la regla de margen de 36,99 y los tres tramos **por tipo y valor, no por identificador** (el identificador cambia de una base a otra). La regla de margen no se edita en la interfaz, así que este es el SQL exacto. Prepare la conexión y `consulta` como en «Antes de empezar»:
+```sql
+SET search_path TO carsystem, pg_temp;
+BEGIN;
+UPDATE reglas_precio SET activo = false, actualizado_en = now()
+ WHERE activo AND tipo = 'margen_minimo' AND porcentaje = 36.99;
+UPDATE reglas_precio SET activo = false, actualizado_en = now()
+ WHERE activo AND tipo = 'volumen' AND (subtotal_minimo_cop, porcentaje) IN ((500000, 1), (1000000, 2), (2000000, 3));
+COMMIT;
+```
+- **Antes,** confirme con la consulta de «Antes de empezar» que hay otra regla de margen activa. Si no la hay, deténgase y pregunte: la base calcularía el piso con 0 %.
+- **Si sale bien** verá `UPDATE 1` y `UPDATE 3`. Si lo repite, `UPDATE 0` dos veces: es normal, ya estaba hecho.
+- Si el segundo `UPDATE` da menos de 3, gerencia cambió o desactivó un tramo. El que siga activo se desactiva en *Precios y reglas* de la aplicación nueva; la anterior no puede (422), y entonces hay que hacerlo con SQL.
+- Vuelve a regir la regla de margen activa con `vigente_desde` más reciente que quede; los precios ya cotizados no cambian.
+- **Compruebe** con el SQL del paso 2: `activo` en `False` para esas cuatro reglas, y `precio_minimo('EL-401')` con el margen anterior (332400 si era 20 %). La versión sigue en 8: es correcto.
+
+**2. También los servidores.** Compruebe que la imagen existe y escriba el SHA anotado en `/carsystem/prod/app/imagen` («Si *Desplegar* falla», paso 2). Eso solo cambia los servidores que arranquen después. Para reemplazar los que ya están funcionando, inicie un reemplazo con el comando de abajo y espere `Successful`, que se consulta con el comando del paso 1 de esa sección. Sin probar en este repositorio:
+```bash
+aws autoscaling start-instance-refresh --region us-east-2 --auto-scaling-group-name carsystem-api --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200,"InstanceWarmup":420}'
+```
+La aplicación anterior funciona con la base en la versión 8 y no aplica los tramos, pero el margen de 36,99 sigue rigiendo si no hizo el nivel 1. **La interfaz sigue siendo la nueva:** *Marketing* muestra un error, *Precios y reglas* muestra el margen solo «sobre el costo» y los tramos como «Pedidos desde $0», y no se pueden crear ni editar reglas. No lo deje así más de lo necesario: siga con el nivel 3.
+
+**3. Servidores e interfaz.** *Desplegar* publica la imagen y la interfaz del mismo commit, así que repetir el despliegue anterior devuelve las dos. En GitHub: Actions → *Desplegar* → abra la ejecución en verde del SHA que anotó → «Re-run all jobs». GitHub usa el commit de esa ejecución, no el `main` actual, y lo permite hasta 30 días después de la ejecución original. No hace falta el nivel 2. **Sin probar en este repositorio.**
+- **Si sale bien** queda en verde, el enlace *Marketing* desaparece y `/api/marketing` responde 404.
+- Si no permite repetirla, revierta la fusión en `main` con un PR, espere el CI en verde y lance *Desplegar*.
+- La aplicación anterior vuelve a mostrar los tramos como «Oferta · Todos los clientes · todo el catálogo», activos o inactivos según el nivel 1. No se aplican, y solo se desactivan con el SQL del nivel 1.
+- Para publicar otra vez la versión nueva, lance *Desplegar* sobre `main` con el cambio incluido.
+
+**Respaldos.** Un respaldo tomado después de la v8 **no** se restaura con código anterior a la v8: falla con `reglas_precio_tipo_check` y no queda nada a medias. Restáurelo con el código de `main` que incluye `db/migraciones/v8.sql`. Al revés sí funciona: un respaldo anterior a la v8 se restaura con el código nuevo y queda en la versión 8, con las reglas nuevas.
+
 ## Retiro (después de la calificación)
-1. Copia local de la base: `python -m scripts.respaldo` con `DATABASE_URL_ADMIN` apuntando a RDS por el túnel (misma URL del paso 9.4; deja un JSON en `respaldos/`; compruébelo con `--probar` si es necesario).
+1. Copia local de la base: `python -m scripts.respaldo` con `DATABASE_URL_ADMIN` apuntando a RDS por el túnel (misma URL del paso 9.4; deja un JSON en `respaldos/`; para comprobarlo, restáurelo en una base local: paso 1 de «Publicar el descuento por volumen y la página Marketing»).
 2. En `infra/prod/terraform.tfvars` ponga `proteccion_borrado = false` y ejecute `terraform apply` (RDS no se borra con la protección activa).
 3. `terraform destroy` (el bucket del frontend y el repositorio de ECR se vacían solos; RDS se elimina sin instantánea final). Si falla con `DependencyViolation` en las subredes o la VPC, es porque las interfaces de red del VPC origin de CloudFront tardan en liberarse: espere unos minutos y vuelva a ejecutar `terraform destroy`.
 4. Revoque las claves de Gemini y de Make y cambie la contraseña de la base en Supabase (SEC-14).
@@ -252,4 +404,5 @@ Abre http://127.0.0.1:8080. Con `DATABASE_URL` en `.env` el backend usa Supabase
 3. **Contraseña del rol de la API.** En el editor SQL de Supabase: `ALTER ROLE carsystem_api WITH LOGIN PASSWORD '…';`.
 4. **Conexión de la API:** en `.env`, `DATABASE_URL=postgresql://carsystem_api.<ref>:<contraseña>@aws-0-us-west-2.pooler.supabase.com:5432/postgres?sslmode=require`.
 5. **Migración v5.** Esta versión de la aplicación exige la versión de esquema 5 (la API se niega a arrancar con una menor): ejecute `DATABASE_URL_ADMIN=… python -m app.db.cargar` otra vez, que aplica v4 y v5 de forma idempotente, antes de arrancar la aplicación contra Supabase.
-6. **Migraciones v6 (fotos, ADR-008) y v7 (campañas y preguntas de la IA).** La versión actual exige la 7: el mismo comando aplica las que falten.
+6. **Migraciones v6 (fotos, ADR-008) y v7 (campañas y preguntas de la IA).** El mismo comando aplica las que falten.
+7. **Migración v8 (descuento por volumen y margen, ADR-010).** La versión actual exige la 8. Lea antes «Publicar el descuento por volumen y la página Marketing»: cambia precios.

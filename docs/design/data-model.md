@@ -11,6 +11,7 @@
 - Campos de auditoría en las tablas que se editan: `creado_en`, `actualizado_en`, `actualizado_por` (FK a `usuarios`). El historial completo va en `auditoria`.
 - Solo la API abre el archivo (R2-05). Todas las consultas son parametrizadas (SEC-03).
 - **Migración:** desde ADR-007 la base es el modelo carsystem v3 (`db/v3/`) más migraciones aditivas (`db/migraciones/`), aplicadas por `python -m app.db.cargar` con el dueño de las tablas. Este documento describe el modelo anterior; las tablas reales están en `db/v3/schema.sql`.
+- **v8 (ADR-010):** agrega `reglas_precio.subtotal_minimo_cop`, el tipo `volumen`, la restricción y el índice de la tabla `reglas_precio`. En una base con productos y versión anterior a 8 siembra, una sola vez, una regla `margen_minimo` de 36,99 si no existe ya (la anterior se conserva) y tres tramos (1 % desde 500.000, 2 % desde 1.000.000, 3 % desde 2.000.000) si la tabla no tiene ninguno. Con la base vacía no siembra. No toca secuencias.
 - **Retención:** los datos son ficticios [H: PDF p. 4]. Tras la calificación se retira la publicación y se revocan las claves (SEC-14). El plazo de retención para datos reales queda como **[DD-08]**.
 
 ## Tablas
@@ -42,7 +43,7 @@ Carga inicial: un movimiento `saldo_inicial` por SKU con `stock_fisico` (K-5) �
 | Tabla | Columnas clave | Restricciones | Acceso |
 |---|---|---|---|
 | `campanas` | `campana_id` PK (CMP-##), `nombre`, `canal`, `tipo`, fechas, `inversion_cop`, métricas del CSV | `inversion_cop >= 0` | Lectura: gerencia y `/api/kpi` (agregado). Escritura: gerencia desde `/gerencia/campanas` (v7), solo campañas propias; las del expediente y sus métricas no se editan |
-| `reglas_precio` | `id`, `tipo` (`segmento`, `oferta`, `margen_minimo`), `segmento` nulo, `porcentaje`, `vigente_desde`, `vigente_hasta`, auditoría | `porcentaje` entre 0 y 100 | Lectura: sistema y gerencia. Escritura: **solo gerencia** (SEC-02) |
+| `reglas_precio` | `id` (`regla_id`), `tipo` (`segmento`, `oferta`, `margen_minimo`, `volumen`), `segmento` nulo, `sku` nulo, `subtotal_minimo_cop` (v8) nulo, `porcentaje`, `vigente_desde`, `vigente_hasta`, `activo`, auditoría | `porcentaje` entre 0 y 100. v8: `reglas_precio_tipo_check` admite `volumen`; `reglas_precio_volumen_check` exige en `volumen` un `subtotal_minimo_cop` mayor que 0 sin segmento ni SKU, y lo deja nulo en los demás tipos. Índice único parcial `reglas_precio_tramo_activo` sobre `subtotal_minimo_cop` donde `tipo = 'volumen'` y `activo`: un solo tramo activo por valor. La función `precio_minimo()` no cambia | Lectura: sistema y gerencia. Escritura: **solo gerencia** (SEC-02); la regla `margen_minimo` no se edita desde la interfaz |
 | `conocimiento` | `id`, `pregunta`, `respuesta`, `version`, `activo` | — | Lectura: sistema (Gemini). Escritura: gerencia desde `/gerencia/conocimiento` (v7); `data/conocimiento.csv` solo carga las primeras |
 | `prompts` | `id`, `nombre`, `version`, `texto`, `activo` | UNIQUE (`nombre`, `version`) | Lectura: sistema. Escritura: solo por archivo versionado (`app/ia/prompts/*.md`) cargado al arrancar (NEG-06); sin endpoint de escritura |
 | `usuarios` | `id`, `usuario` UNIQUE, `hash_contrasena`, `rol` (asesor/gerencia), `activo`, `intentos_fallidos`, `bloqueado_hasta`, auditoría | `rol` en la lista | Solo gerencia. **El hash nunca sale por la API** |

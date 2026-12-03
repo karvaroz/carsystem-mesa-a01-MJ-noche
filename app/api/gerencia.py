@@ -1,7 +1,9 @@
 """Funciones solo de gerencia: precios, reglas, RFM, usuarios y auditoría (SEC-02, SEC-13)."""
+from contextlib import contextmanager
 from datetime import date
 from typing import Literal
 
+import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -45,9 +47,10 @@ def cambiar_precio(sku: str, datos: Precio, conn=Depends(obtener_conn), u=Depend
 
 
 class Regla(Estricto):
-    tipo: Literal["segmento", "oferta"]
+    tipo: Literal["segmento", "oferta", "volumen"]
     segmento: Literal["Taller", "Particular"] | None = None
     sku: str | None = Field(None, pattern=r"^[A-Z]{2}-\d{3}$")
+    subtotal_minimo_cop: int | None = Field(None, ge=1, le=2_000_000_000)  # solo volumen: pedidos desde este valor de lista
     porcentaje: float = Field(ge=0, le=100)
     vigente_desde: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     vigente_hasta: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
@@ -65,11 +68,18 @@ class Regla(Estricto):
 
 
 def _regla_valida(conn, datos) -> None:
-    """Segmento con segmento, referencia que existe y, si la oferta queda activa, con fecha final.
+    """Segmento con segmento, volumen solo con su valor de pedido, referencia que existe y, si la oferta queda activa, con fecha final.
     hasta ≥ desde (o ≥ hoy si no hay desde): v3 exige vigente_hasta > vigente_desde."""
     from datetime import datetime, timezone
     if datos.tipo == "segmento" and not datos.segmento:
         raise HTTPException(422, "Una regla de segmento necesita el segmento.")
+    if datos.tipo == "volumen":
+        if datos.subtotal_minimo_cop is None:
+            raise HTTPException(422, "Un descuento por volumen necesita el valor del pedido desde el que aplica.")
+        if datos.segmento or datos.sku:
+            raise HTTPException(422, "Un descuento por volumen aplica a todos los clientes y referencias: quite el segmento y el SKU.")
+    elif datos.subtotal_minimo_cop is not None:
+        raise HTTPException(422, "Solo un descuento por volumen lleva el valor mínimo del pedido.")
     if datos.sku and conn.execute("SELECT 1 FROM productos WHERE sku = ?", (datos.sku,)).fetchone() is None:
         raise HTTPException(422, f"La referencia {datos.sku} no existe. Revise el SKU.")
     if datos.tipo == "oferta" and datos.activo and not datos.vigente_hasta:
@@ -77,6 +87,18 @@ def _regla_valida(conn, datos) -> None:
     desde = datos.vigente_desde or datetime.now(timezone.utc).date().isoformat()
     if datos.vigente_hasta and datos.vigente_hasta < desde:
         raise HTTPException(422, "La fecha final de la vigencia es anterior a la inicial (o ya pasó).")
+
+
+@contextmanager
+def _tramo_unico():
+    """Va por fuera de transaccion(): la base ya deshizo todo. El índice único, y no una consulta previa, cubre también
+    dos envíos simultáneos."""
+    try:
+        yield
+    except psycopg.errors.UniqueViolation as e:
+        if e.diag.constraint_name != "reglas_precio_tramo_activo":
+            raise
+        raise HTTPException(409, "Ya hay un tramo activo desde ese valor. Edítelo o desactívelo primero.") from None
 
 
 def _fin_exclusivo(dia: str | None) -> str | None:
@@ -87,9 +109,9 @@ def _fin_exclusivo(dia: str | None) -> str | None:
     return (date.fromisoformat(dia) + timedelta(days=1)).isoformat() + "T00:00:00Z"
 
 
-# Vigencias como 'AAAA-MM-DD' (la interfaz las reenvía al editar). El margen mínimo lo fija MARGEN_MINIMO_PCT al preparar
-# la base: aquí se muestra (GET /margen-minimo) pero no se edita.
-REGLAS = ("SELECT regla_id AS id, tipo, segmento, sku, porcentaje, (vigente_desde AT TIME ZONE 'UTC')::date AS vigente_desde,"
+# Vigencias como 'AAAA-MM-DD' (la interfaz las reenvía al editar). El margen mínimo es otra regla de la base
+# (la siembra la migración v8; MARGEN_MINIMO_PCT solo si no hay una activa): aquí se muestra (GET /margen-minimo) pero no se edita.
+REGLAS = ("SELECT regla_id AS id, tipo, segmento, sku, subtotal_minimo_cop, porcentaje, (vigente_desde AT TIME ZONE 'UTC')::date AS vigente_desde,"
           " ((vigente_hasta AT TIME ZONE 'UTC') - interval '1 day')::date AS vigente_hasta, activo, actualizado_en, actualizado_por"
           " FROM reglas_precio WHERE tipo <> 'margen_minimo'")
 
@@ -101,19 +123,20 @@ def reglas(conn=Depends(obtener_conn), u=Depends(gerencia)):
 
 @router.get("/margen-minimo")
 def margen_minimo(conn=Depends(obtener_conn), cfg=Depends(obtener_cfg), u=Depends(gerencia)):
-    return {"porcentaje": precio.margen_minimo(conn, cfg)}
+    margen = precio.margen_minimo(conn, cfg)
+    return {"porcentaje": margen, "del_precio_pct": precio.margen_del_precio(margen)}
 
 
 @router.post("/reglas-precio", status_code=201)
 def crear_regla(datos: Regla, conn=Depends(obtener_conn), u=Depends(gerencia)):
     _regla_valida(conn, datos)
     t = ahora()
-    with transaccion(conn, usuario_id=u["id"]):
+    with _tramo_unico(), transaccion(conn, usuario_id=u["id"]):
         cur = conn.execute(
-            "INSERT INTO reglas_precio (tipo, segmento, sku, porcentaje, vigente_desde, vigente_hasta, activo,"
-            " actualizado_en, actualizado_por) VALUES (?, ?, ?, ?, COALESCE(?::date::timestamptz, now()), ?, ?, ?, ?) RETURNING regla_id",
-            (datos.tipo, datos.segmento, datos.sku, datos.porcentaje, datos.vigente_desde, _fin_exclusivo(datos.vigente_hasta),
-             datos.activo, t, u["id"]))
+            "INSERT INTO reglas_precio (tipo, segmento, sku, subtotal_minimo_cop, porcentaje, vigente_desde, vigente_hasta, activo,"
+            " actualizado_en, actualizado_por) VALUES (?, ?, ?, ?, ?, COALESCE(?::date::timestamptz, now()), ?, ?, ?, ?) RETURNING regla_id",
+            (datos.tipo, datos.segmento, datos.sku, datos.subtotal_minimo_cop, datos.porcentaje, datos.vigente_desde,
+             _fin_exclusivo(datos.vigente_hasta), datos.activo, t, u["id"]))
         regla_id = cur.fetchone()["regla_id"]
         auditar(conn, u["id"], "crear_regla", "reglas_precio", regla_id, None, datos.model_dump())
     return {"id": regla_id}
@@ -121,18 +144,18 @@ def crear_regla(datos: Regla, conn=Depends(obtener_conn), u=Depends(gerencia)):
 
 @router.put("/reglas-precio/{rid}")
 def editar_regla(rid: int, datos: Regla, conn=Depends(obtener_conn), u=Depends(gerencia)):
-    with transaccion(conn, usuario_id=u["id"]):
-        # El margen mínimo no se edita desde esta pantalla (lo fija MARGEN_MINIMO_PCT al preparar la base).
+    with _tramo_unico(), transaccion(conn, usuario_id=u["id"]):
+        # El margen mínimo no se edita desde esta pantalla (es una regla de la base que siembra la migración v8).
         antes = conn.execute(REGLAS + " AND regla_id = ?", (rid,)).fetchone()
         if antes is None:
             raise HTTPException(404, "Regla no encontrada.")
         _regla_valida(conn, datos)
         conn.execute(
-            "UPDATE reglas_precio SET tipo = ?, segmento = ?, sku = ?, porcentaje = ?,"
+            "UPDATE reglas_precio SET tipo = ?, segmento = ?, sku = ?, subtotal_minimo_cop = ?, porcentaje = ?,"
             " vigente_desde = COALESCE(?::date::timestamptz, vigente_desde), vigente_hasta = ?,"
             " activo = ?, actualizado_en = ?, actualizado_por = ? WHERE regla_id = ?",
-            (datos.tipo, datos.segmento, datos.sku, datos.porcentaje, datos.vigente_desde, _fin_exclusivo(datos.vigente_hasta),
-             datos.activo, ahora(), u["id"], rid))
+            (datos.tipo, datos.segmento, datos.sku, datos.subtotal_minimo_cop, datos.porcentaje, datos.vigente_desde,
+             _fin_exclusivo(datos.vigente_hasta), datos.activo, ahora(), u["id"], rid))
         auditar(conn, u["id"], "editar_regla", "reglas_precio", rid, dict(antes), datos.model_dump())
     return {"id": rid}
 

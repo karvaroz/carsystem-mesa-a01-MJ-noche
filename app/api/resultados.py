@@ -5,15 +5,11 @@ from app.api import kpi
 from app.auth.seguridad import requiere_rol
 from app.db.conexion import fila, filas
 from app.deps import obtener_cfg, obtener_conn
+from app.reglas import marketing
+from app.reglas.ventas import VENTAS
 
 router = APIRouter(prefix="/api", tags=["gerencia"])
 gerencia = requiere_rol("gerencia")
-
-# Ventas del histórico (expediente) y cierres ganados del sistema, en días de Bogotá.
-VENTAS = ("SELECT fecha, cliente_id, valor_cop, sku || ' × ' || cantidad AS detalle, NULL::bigint AS solicitud_id FROM hist_ventas"
-          " UNION ALL SELECT (ci.creado_en AT TIME ZONE 'America/Bogota')::date, s.cliente_id, ci.valor_cop,"
-          " (SELECT string_agg(i.sku || ' × ' || i.cantidad, ', ' ORDER BY i.item_id) FROM solicitud_items i WHERE i.solicitud_id = s.solicitud_id),"
-          " s.solicitud_id FROM cierres ci JOIN solicitudes s ON s.solicitud_id = ci.solicitud_id WHERE ci.resultado = 'ganada'")
 
 
 @router.get("/resultados")
@@ -28,7 +24,8 @@ def resultados(conn=Depends(obtener_conn), cfg=Depends(obtener_cfg), u=Depends(g
         "SELECT COUNT(*) FILTER (WHERE estado = 'en_bandeja') AS sin_responder, COUNT(*) FILTER (WHERE estado = 'precio_enviado') AS por_cerrar,"
         " COALESCE(SUM(valor_cotizado) FILTER (WHERE estado = 'precio_enviado'), 0)::bigint AS valor_por_cerrar FROM solicitudes").fetchone())
     return {**kpi.calcular(conn, cfg), "meses": meses[::-1], "motivos_perdida": motivos, "hoy": hoy,
-            "correo_configurado": bool(cfg.make_webhook_url)}
+            "correo_configurado": bool(cfg.make_webhook_url),
+            "roas_umbral": marketing.umbral_roas(conn, cfg)}
 
 
 @router.get("/clientes/{cliente_id}/compras")
