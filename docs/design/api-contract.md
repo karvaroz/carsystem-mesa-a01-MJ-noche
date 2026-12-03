@@ -124,7 +124,7 @@ Rutas que cambian:
 
 ## Descuento por volumen y página Marketing (2026-12-02)
 
-Esquema v8 ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [DESIGN-MKT-01](DESIGN-MKT-01.md) §6 y §7). La aplicación exigía la versión 8 (hoy exige la 11, por las v9, v10 y v11 de abajo).
+Esquema v8 ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [DESIGN-MKT-01](DESIGN-MKT-01.md) §6 y §7). La aplicación exigía la versión 8 (hoy exige la 12, por las migraciones v9 a v12 de abajo).
 
 | Método y ruta | Rol | Cambio |
 |---|---|---|
@@ -154,7 +154,7 @@ Respuesta de `GET /api/marketing`:
 
 ## Productos (2026-12-03)
 
-Esquema v9 ([ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md), [DESIGN-PROD-01](DESIGN-PROD-01.md) §6, con los cambios de su §14). La aplicación exigía la versión 9 (hoy exige la 11, por PQR y *Proveedores y festivos*). Las rutas de `/api/productos` y `/api/proveedores` son solo para **gerencia**: sin sesión 401, asesor 403. `/api/imagenes` conserva sus permisos: su `GET` y las fotos de solicitudes también las puede usar un asesor. Los modelos Pydantic de `app/api/productos.py` son la fuente del contrato.
+Esquema v9 ([ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md), [DESIGN-PROD-01](DESIGN-PROD-01.md) §6, con los cambios de su §14). La aplicación exigía la versión 9 (hoy exige la 12, por PQR, *Proveedores y festivos* y *Equipo* y *Proceso*). Las rutas de `/api/productos` y `/api/proveedores` son solo para **gerencia**: sin sesión 401, asesor 403. `/api/imagenes` conserva sus permisos: su `GET` y las fotos de solicitudes también las puede usar un asesor. Los modelos Pydantic de `app/api/productos.py` son la fuente del contrato.
 
 | Método y ruta | Cambio |
 |---|---|
@@ -203,12 +203,12 @@ Errores de `PATCH /api/solicitudes/{id}/vendedor`, en el orden en que se comprue
 
 ## PQR (2026-12-03)
 
-Parte 2 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7 (APR-TABLAS-01). Esquema v10. La aplicación exigía la versión 10 (hoy exige la 11, por la v11 de abajo).
+Parte 2 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7 (APR-TABLAS-01). Esquema v10. La aplicación exigía la versión 10 (hoy exige la 12, por la v11 y la v12 de abajo).
 
 | Método y ruta | Rol | Tablas | Entrada → Salida |
 |---|---|---|---|
 | `GET /api/pqr?estado&tipo&q` | asesor, gerencia | pqr, hist_pqr, clientes, productos, empleados, solicitudes, usuarios | `estado`: `abiertas` o `cerradas` (sin él, todas); `tipo`; `q` hasta 80 caracteres: busca en cliente, código, SKU, producto y descripción, sin distinguir mayúsculas, y `%` y `_` son caracteres normales. → hasta 100 filas, nuevas e históricas |
-| `GET /api/pqr/opciones?cliente_id` | asesor, gerencia | empleados, solicitudes, solicitud_items | → `{responsables: [{id, nombre}], ventas: [{id, codigo, fecha, productos}]}`. `ventas`: las solicitudes ganadas de ese cliente, hasta 50, de la más reciente a la más antigua; `productos` es texto («FR-101 × 2») |
+| `GET /api/pqr/opciones?cliente_id` | asesor, gerencia | empleados, solicitudes, solicitud_items | → `{responsables: [{id, nombre}], ventas: [{id, codigo, fecha, productos}]}`. `responsables`: solo las personas activas (v12). `ventas`: las solicitudes ganadas de ese cliente, hasta 50, de la más reciente a la más antigua; `productos` es texto («FR-101 × 2») |
 | `POST /api/pqr` | asesor, gerencia | pqr, clientes, auditoria | Ver abajo → 201 `{id, codigo}` |
 | `PATCH /api/pqr/{id}` | asesor, gerencia | pqr, auditoria | `{tipo, sku, descripcion, responsable}`, los cuatro obligatorios; `sku` y `responsable` admiten `null` → `{id, codigo}`. Solo si está abierta |
 | `POST /api/pqr/{id}/cerrar` | asesor, gerencia | pqr, auditoria | `{respuesta}`, de 5 a 1000 caracteres → `{id, codigo}` |
@@ -226,7 +226,7 @@ Sin sesión, 401; un asesor que reabre, 403. Las históricas solo se leen: ningu
 | `tipo` | `Petición`, `Queja`, `Reclamo` o `Garantía` |
 | `canal` | `WhatsApp`, `Teléfono`, `Mostrador`, `Instagram`, `Facebook`, `Correo` o `Web` |
 | `descripcion` | De 5 a 1000 caracteres |
-| `solicitud_id`, `sku`, `responsable` | Opcionales: una venta ganada de ese cliente, una referencia y el código de un empleado |
+| `solicitud_id`, `sku`, `responsable` | Opcionales: una venta ganada de ese cliente, una referencia y el código de una persona activa |
 | `hist_pqr_id` | Opcional: la PQR histórica abierta, del mismo cliente, que se continúa. Solo una vez |
 
 No acepta `Idempotency-Key`: si se pierde la conexión y se envía otra vez, se crea una segunda PQR.
@@ -238,6 +238,7 @@ No acepta `Idempotency-Key`: si se pierde la conexión y se envía otra vez, se 
 | `id`, `codigo`, `historica` | `id` es nulo en una histórica. `codigo` es `PQR-` más 1000 + `id` (`PQR-1001`), o el histórico (`PQR-07`). `historica` es 0 o 1 |
 | `estado`, `tipo`, `canal`, `descripcion`, `respuesta` | `estado`: `Abierta` o `Cerrada` |
 | `cliente_id`, `cliente`, `sku`, `producto`, `responsable_id`, `responsable` | Códigos y nombres. Sin el correo del cliente |
+| `responsable_activo` (v12) | 1 si el responsable está activo en *Equipo* y 0 si no. Nulo si la PQR no tiene responsable. También en las históricas |
 | `solicitud_id`, `venta` | La venta enlazada y su código COT, o nulos. Siempre nulos en una histórica |
 | `fecha` | `AAAA-MM-DD`, día de creación **en Bogotá**. Una PQR que continúa una histórica lleva la fecha de la histórica |
 | `dias_abierta` | Días calendario desde `fecha` hasta hoy, en Bogotá. Nulo si está cerrada o continuada |
@@ -256,6 +257,7 @@ Orden: primero las abiertas, por `fecha`, de la más antigua a la más reciente;
 | 422 | El cliente no existe | «Ese cliente no existe. Búsquelo de nuevo.» |
 | 422 | La referencia no existe | «Referencia {sku} no existe.» |
 | 422 | El responsable no existe | «Ese responsable no existe.» |
+| 422 | El responsable está inactivo, al registrar o al cambiarlo en una edición. Editar otro dato y conservar el mismo responsable sí se permite | «Esa persona está inactiva: elija otro responsable.» |
 | 422 | La venta no es una solicitud ganada de ese cliente | «Esa venta no es de este cliente.» |
 | 422 | La histórica no existe | «Esa PQR histórica no existe.» |
 | 422 | La histórica es de otro cliente | «La PQR histórica es de otro cliente.» |
@@ -269,7 +271,7 @@ Orden: primero las abiertas, por `fecha`, de la más antigua a la más reciente;
 
 ## Proveedores y festivos (2026-12-03)
 
-Parte 3 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, primera mitad, con los cambios de su §15 (APR-TABLAS-01). Esquema v11: la aplicación exige la versión 11. Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403. Los modelos Pydantic de `app/api/listas.py` son la fuente del contrato.
+Parte 3 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, primera mitad, con los cambios de su §15 (APR-TABLAS-01). Esquema v11. La aplicación exigía la versión 11 (hoy exige la 12, por la v12 de abajo). Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403. Los modelos Pydantic de `app/api/listas.py` son la fuente del contrato.
 
 | Método y ruta | Tablas | Entrada → Salida |
 |---|---|---|
@@ -299,3 +301,70 @@ Parte 3 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, primera mitad, con los c
 **Efecto de los festivos.** Un festivo cuenta como domingo: cerrado todo el día. Lo usan `plazo`, `llamar_antes_de` y `en_horario` del agente de WhatsApp, el correo al vendedor y `horas_habiles` de KPI-01 en `GET /api/kpi`. Los campos de esas respuestas no cambian.
 
 **Auditoría.** Un evento por acción (`crear_festivo`, `editar_festivo`, `eliminar_festivo`, `crear_proveedor`, `editar_proveedor`), con el valor anterior y el nuevo. Guardar sin cambios no escribe nada.
+
+## Equipo y proceso (2026-12-03)
+
+Parte 3 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, segunda mitad, con los cambios de su §15 (APR-TABLAS-01). Esquema v12: la aplicación exige la versión 12. Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403; una escritura sin token CSRF, 403. Los modelos Pydantic de `app/api/equipo.py` son la fuente del contrato. El cambio de las rutas de PQR está en su sección, arriba. Los booleanos (`activo`, `externo`, `es_personal`, `participa_cliente`, `via_grupo`) se envían como `true` o `false` y llegan como 1 o 0, igual que en las demás rutas.
+
+| Método y ruta | Tablas | Entrada → Salida |
+|---|---|---|
+| `GET /api/empleados` | empleados | → `[{id, nombre, cargo, area, jefe_id, jefe, anios, externo, activo}]`, primero las activas y después por nombre. `anios` es el año actual en Bogotá menos `desde`, o nulo |
+| `GET /api/empleados/{id}` | empleados, responsabilidades, empleado_herramientas, accesos, herramientas | → los campos de la persona (abajo) más `id`, `activo` y `version`. Cada herramienta y cada acceso trae también su `nombre` |
+| `POST /api/empleados` | las cuatro primeras de arriba, auditoria | Los campos de la persona → 201 `{id}`. El código lo asigna la API: el más alto más 1, desde `E10` hasta `E99`. Nace activa |
+| `PUT /api/empleados/{id}` | las mismas | Los campos de la persona más `activo` y `version`, todos obligatorios → `{id, version}`. Reemplaza los datos y las tres listas en una transacción: o queda todo o no cambia nada |
+| `GET /api/areas` | areas, empleados | → `[{area, responsabilidad, personas}]`, por nombre. `personas` cuenta las activas |
+| `PUT /api/areas/{area}` | areas, auditoria | `{responsabilidad}`, de 5 a 300 caracteres → `{area}` |
+| `GET /api/herramientas` | herramientas, empleado_herramientas, accesos, empleados | → `[{id, nombre, tipo, es_personal, riesgo, usan: [{id, nombre, activo}], acceso: [{id, nombre, activo, nivel}]}]`, por nombre |
+| `POST /api/herramientas` | herramientas, auditoria | `{nombre, tipo, es_personal, riesgo}` → 201 `{id}` |
+| `PUT /api/herramientas/{id}` | herramientas, auditoria | `{tipo, es_personal, riesgo}` → `{id}`. Enviar `nombre` da 422: no cambia después de crearla |
+| `GET /api/proceso` | etapas_proceso, etapa_responsables, empleados | → `[{etapa, nombre, participa_cliente, responsables: [{id, nombre, activo, via_grupo}], version}]`, las 9 en orden |
+| `PUT /api/proceso/{etapa}` | etapas_proceso, etapa_responsables, auditoria | `{nombre, participa_cliente, responsables: [{id, via_grupo}], version}` → `{etapa, version}`. Reemplaza los responsables |
+
+Ninguna ruta borra personas, herramientas, áreas ni etapas, ni agrega áreas o etapas.
+
+**Campos de la persona**
+
+| Campo | Regla |
+|---|---|
+| `nombre`, `cargo` | De 3 a 80 caracteres; de 2 a 80 |
+| `area` | `Gerencia`, `Comercial`, `Operaciones`, `Administración` o `Mercadeo` |
+| `desde` | Año, de 1950 al actual, o nulo |
+| `reporta_a` | Código del jefe, o nulo |
+| `externo`, `horas_semana` | Booleano; de 1 a 60, o nulo |
+| `responsabilidades` | Lista ordenada de hasta 20 textos, de 3 a 200 caracteres |
+| `herramientas` | Hasta 40 `{id, detalle}`, sin repetir. `detalle` hasta 120 caracteres, o nulo (vacío queda nulo) |
+| `accesos` | Hasta 40 `{id, nivel}`, sin repetir. `nivel`: `Propietaria`, `Administradora`, `Edición`, `Consulta`, `Compartido` u `Ocasional` |
+
+**Herramienta y etapa.** Una herramienta lleva `nombre` de 2 a 80 caracteres; `tipo`: `Equipo`, `Software`, `Cuenta`, `Registro digital` o `Registro en papel`; `es_personal`, que admite nulo («Sin dato»); y `riesgo` hasta 300, o nulo. Una etapa lleva `nombre` de 3 a 120 y hasta 40 responsables; sin ninguno también es válida. Ningún texto admite saltos de línea ni caracteres de control o invisibles, y los campos desconocidos dan 422.
+
+**`version`.** Es una huella del contenido de la persona o de la etapa. El `PUT` devuelve la que entregó el `GET`: si el contenido cambió entre tanto, responde 409 y no guarda nada. Que cambie el nombre del jefe o de una herramienta no es un choque. Las áreas y las herramientas no la usan: queda el último guardado.
+
+**Errores**
+
+| Código | Cuándo | Mensaje |
+|---|---|---|
+| 404 | No existe la persona, el área, la herramienta o la etapa | «Persona no encontrada.», «Área no encontrada.», «Herramienta no encontrada.» o «Etapa no encontrada.» |
+| 409 | `version` no coincide (persona o etapa) | «Otra persona cambió estos datos. Cierre esta ventana y ábrala de nuevo para ver los actuales.» |
+| 422 | El jefe o una herramienta de la persona no existe | «Ese jefe no existe.» o «Esa herramienta no existe.» |
+| 422 | Una herramienta se repite en `herramientas` o en `accesos` | «No repita la misma herramienta.» |
+| 422 | Se reporta a sí misma | «Nadie puede reportarse a sí mismo.» |
+| 422 | El jefe elegido depende de esa persona, en cualquier nivel | «{jefe} ya depende de {persona}: elija otro jefe.» |
+| 422 | El jefe está inactivo. También al reactivar a alguien cuyo jefe está inactivo. Una persona inactiva puede conservar el que ya tenía | «{jefe} está inactivo: elija otro jefe.» |
+| 409 | Desactivar a quien tiene personas activas a cargo | «{persona} tiene personas activas a cargo: {nombres}. Asígneles otro jefe primero.» |
+| 409 | `E99` ya está usado | «No quedan códigos para más personas.» |
+| 409 | Ya existe una herramienta con ese nombre, sin distinguir mayúsculas | «Ya existe la herramienta {nombre guardado}.» |
+| 422 | Un responsable de la etapa no existe o se repite | «Esa persona no existe.» o «No repita la misma persona.» |
+| 422 | Se agrega a la etapa una persona inactiva. Quien ya estaba puede quedarse | «{nombre} está inactivo: elija a otra persona.» |
+
+**Dos cambios a la vez.** Todas las escrituras toman el mismo bloqueo: dos personas no pueden formar un círculo de jefes guardando al tiempo; la segunda recibe el 422.
+
+**Auditoría.** Un evento por acción. Guardar sin cambios no escribe nada.
+
+| Evento | Qué guarda |
+|---|---|
+| `crear_empleado` | Código, área y estado |
+| `editar_empleado` | Código; área y estado, antes y después, si cambiaron; `nombre: "corregido"`; y en `secciones`, cuáles cambiaron entre «datos», «responsabilidades», «herramientas» y «accesos» |
+| `editar_area`, `crear_herramienta`, `editar_herramienta` | Valor anterior y nuevo |
+| `editar_etapa` | `nombre` y `participa_cliente`, si cambiaron; `secciones: "responsables"`, si cambiaron las personas |
+
+De una persona nunca guarda el nombre, el cargo, el jefe, las responsabilidades, el detalle de una herramienta ni el nivel de un acceso, porque la auditoría no se puede borrar.

@@ -12,7 +12,7 @@ Marcas: **[H]** hecho verificado en las fuentes · **[S]** supuesto · **[D]** d
 |---|---|---|---|
 | `cliente` | Talleres y particulares [H: CLI-01 segmento] | Ninguna | Buscar en el catálogo, enviar una solicitud, darse de baja del seguimiento |
 | `asesor` | Área comercial (E02–E05) [H: 01-nuestra-empresa] | Usuario y contraseña | Ver la bandeja, editar y confirmar borradores, cerrar solicitudes; registrar, actualizar y cerrar PQR |
-| `gerencia` | Gerencia (E01) [H] | Usuario y contraseña | Todo lo del asesor, más cambiar precios y reglas, ver RFM, gestionar usuarios, mantener proveedores y festivos, ver auditoría y reabrir PQR |
+| `gerencia` | Gerencia (E01) [H] | Usuario y contraseña | Todo lo del asesor, más cambiar precios y reglas, ver RFM, gestionar usuarios, mantener proveedores, festivos, equipo y proceso, ver auditoría y reabrir PQR |
 | `sistema` | Procesos internos de la API | — | Calcular precios, llamar a Gemini y a Make, programar recordatorios |
 | `powerbi` | Power BI Desktop | Ninguna o token de solo lectura [DD-11] | Leer `/api/kpi` |
 
@@ -26,6 +26,10 @@ La coordinación comercial autoriza hoy los descuentos a talleres [H: 03-operaci
 | Compatibilidad | SKU ↔ (marca, línea, año desde/hasta, motor, nota), normalizada a mano desde el texto libre. Desde v9 gerencia la escribe en el formulario del producto; «requiere asesor» lo calcula la API (falta marca, línea o algún año) | gerencia | Derivada de `productos.compatibilidad` [S: normalización manual] |
 | Proveedor | Nombre comercial de quien surte el producto; se agrega en el formulario de producto o en *Proveedores y festivos* y solo lo ve gerencia. Su nombre se corrige y cambia en todos sus productos; no se repite (sin distinguir mayúsculas) y nunca se borra | gerencia | Tabla de v3; desde v9 la API puede crear proveedores (ADR-011) y desde v11, cambiar su nombre |
 | Festivo | Fecha y nombre de un día en que no se atiende, completo. Solo se agregan, corrigen y borran fechas desde mañana (Bogotá): las demás ya afectaron plazos e indicadores | gerencia | Tabla de v3, con los de julio a diciembre de 2026; desde v11 se mantiene en *Proveedores y festivos* ([DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §5.3) |
+| Persona del equipo | Alguien que trabaja en la empresa: datos, jefe, responsabilidades en orden, herramientas que usa y accesos con su nivel. Tiene un código que no cambia ni se reutiliza. Nunca se borra: quien se va queda inactivo. No es su cuenta de acceso (Usuario) ni el Vendedor al que el agente asigna compras | gerencia | Tabla `empleados` de v3, con 9 personas; desde v12 se mantiene en *Equipo* ([DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §5.3) |
+| Área | Una de las cinco de la empresa, con su responsabilidad. Son fijas; solo cambia el texto | gerencia | Tabla de v3; desde v12, en *Equipo* |
+| Herramienta | Equipo, programa, cuenta o registro que usa el personal, con su riesgo y si es personal. Se agrega y se corrige; su nombre no cambia y no se borra | gerencia | Tabla de v3; desde v12, en *Equipo* |
+| Etapa del proceso | Una de las nueve de la atención a un cliente, con sus responsables («Por grupo» si es del grupo completo). No se agregan, quitan ni reordenan | gerencia | Tabla de v3; desde v12, en *Proceso* |
 | Existencia | Saldo por SKU: mínimo, tiempo de reposición, costo promedio | sistema (por movimientos) | `inventario.csv`, saldo inicial = `stock_fisico` [H + K-5] |
 | MovimientoStock | Entrada, salida por venta o ajuste; el saldo se calcula, no se edita | sistema / gerencia (ajuste) | Propuesta §4.5 [H] |
 | Cliente | Ficha: segmento, condición de pago, autorización de datos | sistema (al crear la solicitud), gerencia | `clientes.csv` [H] |
@@ -41,7 +45,7 @@ La coordinación comercial autoriza hoy los descuentos a talleres [H: 03-operaci
 | PQR | Petición, queja, reclamo o garantía de un cliente, con responsable y respuesta (v10) | asesor, gerencia | Nueva ([DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §5.2) |
 | Histórico | Cotizaciones, ventas, interacciones y PQR de jul–sep, de solo lectura, para líneas base | — (solo lectura) | CSV [H] |
 
-Relaciones: Cliente 1—N Solicitud · Solicitud 1—N SolicitudItem N—1 Producto · Producto N—1 Proveedor · Producto 1—N Compatibilidad · Producto 1—1 Existencia 1—N MovimientoStock · Solicitud 0—1 Cierre · Solicitud 0—2 Recordatorio · Solicitud N—0..1 Campaña · Cliente 1—N PQR · PQR N—0..1 Solicitud ganada, Producto y Empleado responsable · PQR 0..1—0..1 PQR histórica (la que continúa).
+Relaciones: Cliente 1—N Solicitud · Solicitud 1—N SolicitudItem N—1 Producto · Producto N—1 Proveedor · Producto 1—N Compatibilidad · Producto 1—1 Existencia 1—N MovimientoStock · Solicitud 0—1 Cierre · Solicitud 0—2 Recordatorio · Solicitud N—0..1 Campaña · Cliente 1—N PQR · PQR N—0..1 Solicitud ganada, Producto y Empleado responsable · PQR 0..1—0..1 PQR histórica (la que continúa) · Persona N—1 Área · Persona N—0..1 Persona (su jefe) · Persona N—N Herramienta (la usa, o tiene acceso) · Etapa N—N Persona (responsables).
 
 ## 3. Flujo y estados de la Solicitud
 
@@ -79,6 +83,18 @@ stateDiagram-v2
 - Las 10 históricas no se editan. Una abierta (PQR-07 y PQR-08) se continúa una sola vez, con una PQR nueva del mismo cliente enlazada a ella. Deja de contarse como abierta, y la nueva cuenta los días desde la fecha de la histórica.
 - Los días abiertos son días calendario en Bogotá. No hay plazo límite ni alerta: lo define la dueña ([TD-02] de DESIGN-TABLAS-01).
 
+### Estados de una persona del equipo
+
+| Estado | Pasa a | Quién | Condición |
+|---|---|---|---|
+| (nueva) | Activa | gerencia | Nombre, cargo y área. Si tiene jefe, debe estar activo |
+| Activa | Inactiva | gerencia | Sin personas activas a cargo: primero se les asigna otro jefe |
+| Inactiva | Activa | gerencia | Sin jefe o con uno activo: si el suyo está inactivo, se elige otro |
+
+- Nadie se reporta a sí mismo ni a alguien que dependa de él, en ningún nivel.
+- A una persona inactiva no se le asigna nada nuevo: no se ofrece como jefe, ni como responsable de una PQR o de una etapa, y la API la rechaza. Donde ya estaba, sigue, con la marca «Inactivo»: desactivarla no reasigna sus PQR abiertas ni sus etapas.
+- Desactivarla no cierra su cuenta de acceso ni detiene la asignación de compras por WhatsApp: eso se hace aparte, en *Usuarios* y en *Vendedores*.
+
 ## 4. Reglas de negocio
 
 | ID | Regla | Fuente |
@@ -112,6 +128,10 @@ stateDiagram-v2
 | Compra confirmada la víspera de un festivo, después de cerrar | El agente promete el siguiente día de atención después del festivo, con su nombre («el miércoles desde las 7:30 a. m.»). Si faltan 7 días o más, agrega la fecha |
 | Nadie cargó los festivos del año siguiente | La página lo avisa; esos días cuentan como de atención normal |
 | Dos personas agregan el mismo proveedor a la vez, con distintas mayúsculas | Se crea uno; la otra persona recibe 409 |
+| Dos personas editan a la misma persona del equipo, o la misma etapa, a la vez | Se guarda la primera; la otra recibe 409 y debe abrirla de nuevo para ver los datos actuales |
+| Dos personas cambian jefes a la vez, A bajo B y B bajo A | Se guarda uno solo; el otro recibe 422, porque formaría un círculo |
+| El responsable de una PQR abierta ya no trabaja en la empresa | Se ve «Inactivo». Se pueden corregir los demás datos sin cambiarlo; si se cambia, solo por alguien activo |
+| Se continúa una PQR histórica cuyo responsable está inactivo | La nueva empieza «Sin responsable» |
 | Recordatorio para un cliente que se dio de baja | No se envía (verificación al momento del envío) |
 
 ## 6. Comprobación cruzada (ARC-DES-011)
