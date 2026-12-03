@@ -2,18 +2,19 @@
 
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
+import Image from "next/image"
 import { Suspense, useCallback, useEffect, useState } from "react"
 
 import { CargandoTarjetas, EstadoError, EstadoVacio } from "@/components/estados"
 import { Portada } from "@/components/fotos"
+import { Insignia } from "@/components/insignia"
 import { Pagina } from "@/components/pagina"
 import { useRecurso } from "@/components/recurso"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { api, ApiError, pesos, type Ficha } from "@/lib/api"
-import { agregar, MAX_ITEMS, MAX_UNIDADES, recordarCampana } from "@/lib/cotizacion"
-import { cn } from "@/lib/utils"
+import { agregar, limitar, MAX_ITEMS, MAX_UNIDADES, recordarCampana, useCesta } from "@/lib/cotizacion"
 
 const NO_EXISTE = "no_existe" as const
 
@@ -33,10 +34,8 @@ function anios(desde: number | null, hasta: number | null) {
   if (desde != null && hasta != null) return desde === hasta ? String(desde) : `${desde}–${hasta}`
   if (desde != null) return `desde ${desde}`
   if (hasta != null) return `hasta ${hasta}`
-  return "todos los años"
+  return ""
 }
-
-const limitar = (n: number) => Math.max(1, Math.min(MAX_UNIDADES, Math.trunc(n) || 1))
 
 function Contenido() {
   const params = useSearchParams()
@@ -44,7 +43,7 @@ function Contenido() {
   const campana = params.get("c")
   useEffect(() => { if (campana) recordarCampana(campana) }, [campana])
 
-  // Vehículo y campaña viajan de ida y vuelta entre el catálogo, la ficha y la cotización.
+  // El vehículo y la campaña pasan de la ficha a la cotización. El catálogo solo recupera la campaña (c).
   const conservar = new URLSearchParams()
   for (const k of ["marca", "linea", "anio", "c"]) if (params.get(k)) conservar.set(k, params.get(k)!)
   const hacia = (ruta: string) => ruta + (conservar.size ? "?" + conservar : "")
@@ -53,7 +52,9 @@ function Contenido() {
   const cargar = useCallback(async (): Promise<Ficha | typeof NO_EXISTE> => {
     if (!sku) return NO_EXISTE
     try {
-      return await api<Ficha>("GET", "/api/catalogo/" + encodeURIComponent(sku))
+      const f = await api<Ficha>("GET", "/api/catalogo/" + encodeURIComponent(sku))
+      // /api/catalogo/vehiculos responde 200 con una lista: solo vale la ficha del SKU pedido.
+      return f && !Array.isArray(f) && f.sku === sku ? f : NO_EXISTE
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) return NO_EXISTE
       throw e
@@ -62,16 +63,24 @@ function Contenido() {
   const recurso = useRecurso(cargar)
 
   const [cantidad, setCantidad] = useState("1")
-  const [resultado, setResultado] = useState<"agregado" | "sumado" | "lleno" | null>(null)
+  const cesta = useCesta()
+  type Resultado = { tipo: "agregado" | "sumado" | "lleno"; total: number; tope: boolean; n: number }
+  const [resultado, setResultado] = useState<Resultado | null>(null)
+  const [elegida, setElegida] = useState("")
+  const [avisoN, setAvisoN] = useState(0)
+  const [rotas, setRotas] = useState<string[]>([])
 
   const migas = [{ texto: "Catálogo", href: hacia("/") }]
   if (recurso.estado === "cargando") {
     return <Pagina titulo="Repuesto" migas={[...migas, { texto: "Repuesto" }]}><CargandoTarjetas /></Pagina>
   }
-  if (recurso.estado === "error") {
-    return <Pagina titulo="Repuesto" migas={[...migas, { texto: "Repuesto" }]}><EstadoError mensaje={recurso.mensaje} reintentar={recurso.recargar} /></Pagina>
+  if (recurso.estado === "error" || recurso.estado === "sin_permiso") {
+    return (
+      <Pagina titulo="Repuesto" migas={[...migas, { texto: "Repuesto" }]}>
+        <EstadoError mensaje={recurso.estado === "error" ? recurso.mensaje : "No tiene permiso para ver esta información."} reintentar={recurso.estado === "error" ? recurso.recargar : undefined} />
+      </Pagina>
+    )
   }
-  if (recurso.estado !== "listo") return null
   if (recurso.datos === NO_EXISTE) {
     return (
       <Pagina titulo="Referencia no encontrada" migas={[...migas, { texto: "No encontrada" }]}>
@@ -85,24 +94,49 @@ function Contenido() {
   const n = limitar(Number(cantidad))
   const ajustar = (delta: number) => { setCantidad(String(limitar(n + delta))); setResultado(null) }
   const sumar = () => {
+    const antes = cesta.find((i) => i.sku === f.sku)?.cantidad ?? 0
+    const tipo = agregar({ sku: f.sku, producto: f.producto, precio_cop: f.precio_cop }, n)
     setCantidad(String(n))
-    setResultado(agregar({ sku: f.sku, producto: f.producto, precio_cop: f.precio_cop }, n))
+    setResultado({ tipo, n, total: limitar(antes + n), tope: antes + n > MAX_UNIDADES })
+    setAvisoN((k) => k + 1)
   }
+  const fotos = f.fotos ?? []
+  const principal = fotos.find((x) => x.url === elegida) ?? fotos[0]
+  const ordenadas = principal ? [principal, ...fotos.filter((x) => x !== principal)] : []
 
   return (
     <Pagina titulo={f.producto} migas={[...migas, { texto: f.producto }]}>
       <div className="grid gap-6 md:grid-cols-2">
-        <div className="relative grid h-[260px] place-items-center overflow-hidden rounded-2xl bg-[linear-gradient(145deg,#f5f8fb,#eaf0f5)] sm:h-[340px]">
-          <Portada fotos={f.fotos} nombre={f.producto} ilustracion={<Ilustracion />} />
+        <div className="grid min-w-0 content-start gap-3">
+          <div className="relative grid h-[260px] place-items-center overflow-hidden rounded-2xl bg-[linear-gradient(145deg,#f5f8fb,#eaf0f5)] sm:h-[340px]">
+            <Portada fotos={ordenadas} nombre={f.producto} ilustracion={<Ilustracion />} />
+          </div>
+          {fotos.length > 1 && (
+            <div role="group" aria-label="Fotos del repuesto" className="flex flex-wrap gap-2">
+              {fotos.map((x, i) => {
+                const rota = rotas.includes(x.url)
+                const activa = x === principal
+                return (
+                  <button key={x.id} type="button" disabled={rota} aria-current={activa ? "true" : undefined}
+                    aria-label={rota ? `Foto ${i + 1} de ${fotos.length} no disponible` : `Ver foto ${i + 1} de ${fotos.length}`}
+                    onClick={() => setElegida(x.url)}
+                    className={`relative size-14 overflow-hidden rounded-lg border bg-white outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 ${activa ? "border-2 border-navy" : "border-line"}`}>
+                    {rota
+                      ? <span aria-hidden className="grid size-full place-items-center text-xs text-[#5b6b7b]">×</span>
+                      : <Image src={x.url} alt="" fill className="object-cover" onError={() => setRotas((r) => [...r, x.url])} />}
+                    {activa && <span aria-hidden className="absolute right-0.5 bottom-0.5 grid size-4 place-items-center rounded-full bg-navy text-[10px] leading-none text-white">✓</span>}
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </div>
 
         <div className="grid min-w-0 content-start gap-4">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-extrabold tracking-[.7px] text-[#6d7d8d] uppercase">{f.categoria}</span>
             <span className="text-[#6d7d8d]">Ref. {f.sku}</span>
-            <span className={cn("rounded-full px-2 py-1 text-[10px] font-extrabold", f.disponible ? "bg-ok-bg text-ok" : "bg-[#fff5d9] text-[#9b6a00]")}>
-              {f.disponible ? "Disponible" : "Bajo pedido"}
-            </span>
+            <Insignia tono={f.disponible ? "ok" : "alerta"}>{f.disponible ? "Disponible" : "Bajo pedido"}</Insignia>
           </div>
           {f.marca_repuesto && <p className="text-sm text-[#4e6072]">Marca: {f.marca_repuesto}</p>}
           <p className="text-3xl font-extrabold tracking-tight text-navy">
@@ -124,10 +158,16 @@ function Contenido() {
           </div>
 
           <div role="status" aria-live="polite" className="text-sm">
-            {resultado === "lleno" && <p className="rounded-xl bg-[#fdecec] px-3 py-2 text-[#b3261e]">Su cotización ya tiene {MAX_ITEMS} referencias, el máximo por solicitud.</p>}
-            {(resultado === "agregado" || resultado === "sumado") && (
-              <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-ok-bg px-3 py-2 text-ok">
-                <span>{resultado === "sumado" ? "Se sumaron las unidades a su cotización." : "Agregado a su cotización."}</span>
+            {resultado?.tipo === "lleno" && <p key={avisoN} className="rounded-xl bg-[#fdecec] px-3 py-2 text-[#b3261e]">Su cotización ya tiene {MAX_ITEMS} referencias, el máximo por solicitud.</p>}
+            {resultado && resultado.tipo !== "lleno" && (
+              <p key={avisoN} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-ok-bg px-3 py-2 text-ok">
+                <span>
+                  {resultado.tope
+                    ? `Se llegó al máximo de ${MAX_UNIDADES} unidades de esta referencia. Su cotización tiene ${resultado.total}.`
+                    : resultado.tipo === "sumado"
+                      ? `${resultado.n === 1 ? "Se sumó 1 unidad" : `Se sumaron ${resultado.n} unidades`}. Su cotización tiene ${resultado.total} de esta referencia.`
+                      : `Agregado a su cotización: ${resultado.total} ${resultado.total === 1 ? "unidad" : "unidades"}.`}
+                </span>
                 <Link href={hacia("/solicitud/")} className="font-bold underline">Ver cotización</Link>
               </p>
             )}
@@ -146,7 +186,7 @@ function Contenido() {
               return (
                 <li key={i} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-[#edf0f3] pb-2 last:border-0 last:pb-0">
                   <b>{c.marca ? `${c.marca}${c.linea ? " " + c.linea : ""}` : "Varias marcas"}</b>
-                  <span>{anios(c.anio_desde, c.anio_hasta)}</span>
+                  {anios(c.anio_desde, c.anio_hasta) && <span>{anios(c.anio_desde, c.anio_hasta)}</span>}
                   {c.motor && <span className="text-[#4e6072]">Motor {c.motor}</span>}
                   {c.nota && <span className="text-[#4e6072]">{c.nota}</span>}
                   {porConfirmar && <span className="rounded-full bg-[#eaf2f9] px-2 py-0.5 text-xs font-bold text-navy-2">Un asesor lo confirma</span>}

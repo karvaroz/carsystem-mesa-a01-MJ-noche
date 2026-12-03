@@ -25,7 +25,8 @@ def test_ficha_completa_sin_datos_internos(cliente):
     f = cliente.get("/api/catalogo/FR-101").json()
     assert f["referencia_fabricante"] == "FT-D1729" and f["especificacion"] and f["garantia_meses"] >= 0
     assert {"marca": "Mazda", "linea": "3"}.items() <= f["compatibilidades"][0].items()
-    assert not {"proveedor_id", "costo_promedio_cop", "existencias", "saldo"} & set(f)
+    assert set(f) == {"sku", "producto", "categoria", "precio_cop", "marca_repuesto", "garantia_meses", "disponible",
+                      "especificacion", "referencia_fabricante", "fotos", "compatibilidades"}
     assert cliente.get("/api/catalogo/ZZ-999").status_code == 404
 
 

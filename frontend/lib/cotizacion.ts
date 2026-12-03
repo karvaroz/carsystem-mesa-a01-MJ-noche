@@ -7,7 +7,8 @@ import { useSyncExternalStore } from "react"
 export type ItemCesta = { sku: string; producto: string; precio_cop: number; cantidad: number }
 export const MAX_ITEMS = 5 // la API acepta hasta 5 referencias por solicitud
 export const MAX_UNIDADES = 50 // por referencia
-const limitar = (n: number) => Math.max(1, Math.min(MAX_UNIDADES, n))
+/** Unidades válidas de una referencia: entero de 1 a 50. Lo que no es un número finito cuenta como 1. */
+export const limitar = (n: number) => (Number.isFinite(n) ? Math.max(1, Math.min(MAX_UNIDADES, Math.trunc(n))) : 1)
 
 const CLAVE = "carsystem_cotizacion"
 const VACIA: ItemCesta[] = []
