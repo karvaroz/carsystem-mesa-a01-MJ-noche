@@ -1,0 +1,15 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { sugerirSku, precioAutomatico } from "../lib/producto.mjs"
+
+const P = [["FR-101", "Frenos"], ["FR-102", "Frenos"], ["EL-401", "Eléctrico"], ["FR-109", "Motor"]].map(([sku, categoria]) => ({ sku, categoria }))
+test("sigue el número más alto del prefijo, aunque esté en otra categoría", () => assert.equal(sugerirSku(P, "Frenos"), "FR-110"))
+test("categoría sin productos: sin sugerencia", () => assert.equal(sugerirSku(P, "Filtros"), ""))
+test("prefijo agotado: sin sugerencia", () => assert.equal(sugerirSku([{ sku: "FR-999", categoria: "Frenos" }], "Frenos"), ""))
+test("empate de prefijos: el primero en orden alfabético", () =>
+  assert.equal(sugerirSku([{ sku: "ZZ-100", categoria: "Motor" }, { sku: "MO-201", categoria: "Motor" }], "Motor"), "MO-202"))
+test("precio automático solo con marca, línea y los dos años", () => {
+  const v = { marca: "Mazda", linea: "3", anio_desde: "2014", anio_hasta: "2019" }
+  assert.equal(precioAutomatico(v), true)
+  for (const k of Object.keys(v)) assert.equal(precioAutomatico({ ...v, [k]: " " }), false)
+})
