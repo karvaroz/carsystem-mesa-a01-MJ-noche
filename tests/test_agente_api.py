@@ -339,6 +339,79 @@ def test_en_el_piso_sin_descuento_no_hay_regla(api, cfg_agente):
     assert r["cotizacion"]["items"][0]["precio_unitario"] == 205_500 and r["cotizacion"]["items"][0]["regla"] is None
 
 
+def preparar(api, codigo) -> dict:
+    r = api.post(f"/api/agente/compra/{codigo}/preparar", headers=H)
+    assert r.status_code == 200, r.text
+    return r.json()["resumen"]
+
+
+def confirmar(api, codigo) -> dict:
+    return api.post(f"/api/agente/compra/{codigo}/confirmar", headers=H, json={}).json()
+
+
+def correo_al_vendedor(api, codigo) -> str:
+    assert confirmar(api, codigo)["ok"]
+    s = salida(api, codigo, "Listo.")
+    assert s["avisar_vendedor"] is True
+    return s["correo"]["html"]
+
+
+def test_el_correo_al_vendedor_dice_el_descuento_de_una_cotizacion_web_sin_cambios(api):
+    cot = cotizacion(api, items=TRES)
+    mensaje(api, cot["codigo"])
+    assert preparar(api, cot["codigo"])["items"][0]["regla"] == "Descuento 6 %"
+    assert "$186.100</td><td>Descuento 6 %</td>" in correo_al_vendedor(api, cot["codigo"])
+
+
+def test_una_linea_en_el_piso_sin_cambios_dice_descuento_ajustado(api, cfg_agente):
+    conectar(cfg_agente, cfg_agente.database_url_admin).execute("UPDATE existencias SET costo_promedio_cop = 140000 WHERE sku = 'FR-102'")
+    cot = cotizacion(api, items=[{"sku": "FR-102", "cantidad": 1}])
+    mensaje(api, cot["codigo"])
+    assert preparar(api, cot["codigo"])["items"][0]["regla"] == "Descuento ajustado"
+    assert "<td>Descuento ajustado</td>" in correo_al_vendedor(api, cot["codigo"])
+
+
+@pytest.mark.parametrize("lista_nueva", [210_000, 187_000])
+def test_si_la_lista_cambia_el_correo_no_llama_lista_al_precio_cotizado(api, cfg_agente, lista_nueva):
+    cot = cotizacion(api, items=TRES)
+    mensaje(api, cot["codigo"])
+    conectar(cfg_agente, cfg_agente.database_url_admin).execute("UPDATE productos SET precio_cop = ? WHERE sku = 'FR-102'", (lista_nueva,))
+    assert preparar(api, cot["codigo"])["total"] == 558_300
+    correo = correo_al_vendedor(api, cot["codigo"])
+    assert "$186.100</td><td>Precio cotizado</td>" in correo and "Lista" not in correo
+
+
+@pytest.mark.parametrize("lista_nueva", [198_000, 210_000])  # el precio calculado coincide con el guardado, o no
+def test_una_regla_antigua_de_precio_minimo_no_sale_por_el_agente(api, cfg_agente, lista_nueva):
+    admin = conectar(cfg_agente, cfg_agente.database_url_admin)
+    admin.execute("UPDATE existencias SET costo_promedio_cop = 140000 WHERE sku = 'FR-102'")
+    cot = cotizacion(api, items=[{"sku": "FR-102", "cantidad": 1}])
+    mensaje(api, cot["codigo"])
+    admin.execute("UPDATE solicitud_items SET regla = 'Precio mínimo' WHERE solicitud_id = ?", (cot["id"],))
+    admin.execute("UPDATE productos SET precio_cop = ? WHERE sku = 'FR-102'", (lista_nueva,))
+    ver = api.get(f"/api/agente/cotizacion/{cot['codigo']}", headers=H)
+    assert ver.json()["items"][0]["regla"] == "Descuento ajustado" and "mínimo" not in ver.text
+    assert preparar(api, cot["codigo"])["items"][0]["regla"] == "Descuento ajustado"
+    assert "mínimo" not in correo_al_vendedor(api, cot["codigo"])
+
+
+@pytest.mark.parametrize("vencimiento", ["now() - interval '5 hours'", "NULL"])
+def test_una_cotizacion_que_vence_antes_del_si_se_prepara_otra_vez(api, cfg_agente, vencimiento):
+    cot = cotizacion(api, items=[{"sku": "FR-102", "cantidad": 1}])
+    mensaje(api, cot["codigo"])
+    assert preparar(api, cot["codigo"])["total"] == 188_100
+    admin = conectar(cfg_agente, cfg_agente.database_url_admin)
+    admin.execute("UPDATE productos SET precio_cop = 210000 WHERE sku = 'FR-102'")
+    admin.execute(f"UPDATE solicitudes SET vigencia_hasta = {vencimiento} WHERE codigo = ?", (cot["codigo"],))
+    r = confirmar(api, cot["codigo"])
+    assert r["ok"] is False and "preparar_compra" in r["error"] and "total" in r["error"]
+    assert admin.execute("SELECT COUNT(*) FROM vendedores WHERE ultima_asignacion IS NOT NULL").fetchone()[0] == 0
+    s = salida(api, cot["codigo"], "Un momento.")
+    assert s["avisar_vendedor"] is False and s["correo"] is None
+    assert preparar(api, cot["codigo"])["total"] == 199_500
+    assert "$199.500</td><td>Descuento 5 %</td>" in correo_al_vendedor(api, cot["codigo"])
+
+
 def test_limites_de_mensaje(api, cfg_agente):
     cot = cotizacion(api)
     assert mensaje(api, cot["codigo"] + " " + "x" * 1001)["modo"] == "respuesta_fija"

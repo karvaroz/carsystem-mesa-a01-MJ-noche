@@ -100,21 +100,32 @@ def _solicitud(conn, codigo: str, bloquear: bool = False):
     return s
 
 
+def _vencida(s) -> bool:
+    return not s["vigencia_hasta"] or s["vigencia_hasta"] <= ahora()
+
+
+def _regla(l: Linea) -> str | None:
+    """Texto del descuento de una línea; None es precio de lista. Lo lee el cliente: no debe saber que existe un precio mínimo."""
+    if not l.descuento_pct:
+        return None
+    return "Descuento ajustado" if l.limitado_por_margen else f"Descuento {l.descuento_pct:g} %"
+
+
+def _regla_guardada(item) -> str | None:
+    """Texto cuando el cálculo de hoy ya no explica el precio guardado: no se sabe qué descuento tuvo ni si era el de lista."""
+    if item["regla"] == "Precio mínimo":  # texto de versiones anteriores
+        return "Descuento ajustado"
+    return item["regla"] or (None if item["precio_unitario"] is None else "Precio cotizado")
+
+
 def _recalcular(conn, cfg, s) -> None:
     """Precios con el motor de la web, regla aplicada, total y vigencia renovada."""
     items = filas(conn.execute("SELECT item_id, sku, cantidad FROM solicitud_items WHERE solicitud_id = ? ORDER BY item_id",
                                (s["id"],)).fetchall())
     lineas, total, vigencia = cotizar(conn, cfg, s["segmento"], items)
     for it, l in zip(items, lineas):
-        if l.limitado_por_margen:
-            # El cliente lee esta regla: no debe saber que existe un precio mínimo.
-            regla = "Descuento ajustado" if l.descuento_pct else None
-        elif l.descuento_pct:
-            regla = f"Descuento {l.descuento_pct:g} %"
-        else:
-            regla = None
         conn.execute("UPDATE solicitud_items SET precio_unitario = ?, regla = ? WHERE item_id = ?",
-                     (l.precio_unitario, regla, it["item_id"]))
+                     (l.precio_unitario, _regla(l), it["item_id"]))
     conn.execute("UPDATE solicitudes SET valor_cotizado = ?, vigencia_hasta = ?, actualizado_en = ? WHERE solicitud_id = ?",
                  (total, vigencia, ahora(), s["id"]))
 
@@ -150,9 +161,13 @@ def ver_cotizacion(conn, cfg, codigo: str) -> dict:
         " p.precio_cop AS precio_lista, i.precio_unitario, i.regla, (i.cantidad * i.precio_unitario)::BIGINT AS subtotal,"
         " i.origen FROM solicitud_items i JOIN productos p ON p.sku = i.sku LEFT JOIN saldo_actual sa ON sa.sku = i.sku"
         " WHERE i.solicitud_id = ? ORDER BY i.item_id", (s["id"],)).fetchall())
-    # Un descuento es real si explica el precio guardado y no lo recortó el piso.
     lineas, _, _ = cotizar(conn, cfg, s["segmento"], items)
-    aplicadas = {l.sku: l for l, i in zip(lineas, items) if not l.limitado_por_margen and l.precio_unitario == i["precio_unitario"]}
+    aplicadas = {}  # un descuento es real si explica el precio guardado y no lo recortó el piso
+    for i, l in zip(items, lineas):
+        coincide = l.precio_unitario == i["precio_unitario"]
+        i["regla"] = _regla(l) if coincide else _regla_guardada(i)  # la web y la bandeja guardan el precio sin este texto
+        if coincide and not l.limitado_por_margen:
+            aplicadas[l.sku] = l
     promos = _promociones(conn, s, items, aplicadas)
     pct = [l.descuento_pct for l in aplicadas.values()] + [p["pct"] for p in promos]
     dinero = ([s["valor_cotizado"]] + [i["precio_unitario"] for i in items] + [i["subtotal"] for i in items]
@@ -261,7 +276,7 @@ def preparar_compra(conn, cfg, codigo: str) -> dict:
             raise Rechazo("La cotización no está disponible para compra; un asesor la revisa.")
         if s["estado_conversacion"] == "compra_confirmada":
             raise Rechazo(f"La compra ya está confirmada; te contactará {s['vendedor_nombre']}.")
-        if not s["vigencia_hasta"] or s["vigencia_hasta"] <= ahora():  # vigente: conserva precios, total y vigencia
+        if _vencida(s):  # si sigue vigente, conserva precios, total y vigencia
             _recalcular(conn, cfg, s)
         _conversacion(conn, s["id"], estado="confirmando")
     vista = ver_cotizacion(conn, cfg, codigo)
@@ -276,6 +291,8 @@ def confirmar_compra(conn, cfg, codigo: str, resumen: str | None, objeciones: st
         s = _solicitud(conn, codigo, bloquear=True)
         if s["estado_conversacion"] != "confirmando":
             return {"ok": False, "error": "Primero usa preparar_compra, muestra el resumen y pregunta si confirma."}
+        if _vencida(s):  # venció entre el resumen y el «sí»: no se vende al precio viejo
+            return {"ok": False, "error": "La cotización venció. Usa preparar_compra otra vez, muestra el total nuevo y pregunta si confirma."}
         v = conn.execute("SELECT vendedor_id AS id, nombre FROM vendedores WHERE activo"
                          " ORDER BY ultima_asignacion NULLS FIRST, vendedor_id"
                          " LIMIT 1 FOR UPDATE SKIP LOCKED").fetchone()
