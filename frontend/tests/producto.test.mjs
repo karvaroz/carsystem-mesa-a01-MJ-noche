@@ -13,3 +13,7 @@ test("precio automático solo con marca, línea y los dos años", () => {
   assert.equal(precioAutomatico(v), true)
   for (const k of Object.keys(v)) assert.equal(precioAutomatico({ ...v, [k]: " " }), false)
 })
+test("SKU que no cumple ^[A-Z]{2}-[0-9]{3}$ no cuenta: sin sugerencia", () =>
+  assert.equal(sugerirSku([{ sku: "fr-101", categoria: "Frenos" }, { sku: "FR-0001", categoria: "Frenos" }], "Frenos"), ""))
+test("SKU que no cumple no cambia el siguiente válido", () =>
+  assert.equal(sugerirSku([{ sku: "FR-101", categoria: "Frenos" }, { sku: "fr-101", categoria: "Frenos" }, { sku: "FR-0001", categoria: "Frenos" }], "Frenos"), "FR-102"))

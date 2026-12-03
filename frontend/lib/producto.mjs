@@ -1,3 +1,6 @@
+/** Patrón estricto de SKU: dos letras mayúsculas, guion y tres dígitos. Los SKU que no lo cumplen se ignoran. */
+const SKU_RE = /^([A-Z]{2})-([0-9]{3})$/
+
 /**
  * Sugiere el siguiente SKU libre de una categoría: el prefijo (dos letras) más usado en la categoría,
  * en orden alfabético si hay empate, y el número más alto con ese prefijo en TODOS los productos, más uno.
@@ -11,14 +14,14 @@ export function sugerirSku(productos, categoria) {
   if (!delCategoria.length) return ""
   const cuenta = new Map()
   for (const p of delCategoria) {
-    const m = /^([A-Za-z]{2})-(\d+)$/.exec(p.sku)
+    const m = SKU_RE.exec(p.sku)
     if (m) cuenta.set(m[1], (cuenta.get(m[1]) ?? 0) + 1)
   }
   if (!cuenta.size) return ""
   const prefijo = [...cuenta.entries()].sort(([a, na], [b, nb]) => nb - na || (a < b ? -1 : a > b ? 1 : 0))[0][0]
   let maximo = 0
   for (const p of productos) {
-    const m = /^([A-Za-z]{2})-(\d+)$/.exec(p.sku)
+    const m = SKU_RE.exec(p.sku)
     if (m && m[1] === prefijo) maximo = Math.max(maximo, Number(m[2]))
   }
   const siguiente = maximo + 1
