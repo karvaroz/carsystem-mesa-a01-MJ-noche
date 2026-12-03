@@ -168,7 +168,7 @@ Requisitos: AWS CLI con sesión iniciada (`aws login`), Terraform 1.17.x, `gh` o
       ```
     - Los indicadores no están abiertos: `curl -s -o /dev/null -w '%{http_code}\n' https://<dominio>.cloudfront.net/api/kpi` responde 401 (sin `?token=`); con `?token=<KPI_TOKEN>` responde 200.
     - Los logs aparecen en el grupo `/carsystem/prod/api` de CloudWatch.
-12. **Make.** Apunte el escenario del agente a `https://<dominio>.cloudfront.net/api/agente/` (ver [make-agente.md](make-agente.md)).
+12. **Make.** Apunte el escenario del agente a `https://<dominio>.cloudfront.net/api/agente/` (ver [make-agente.md](make-agente.md)). Clic por clic: [Meta](meta-whatsapp-paso-a-paso.md) y [Make](make-paso-a-paso.md).
 13. **Anote la URL** en este documento (marcador `<dominio>`) y avise al jurado.
 
 ## Despliegue de rutina

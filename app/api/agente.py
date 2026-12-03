@@ -6,11 +6,11 @@ agente no puede consultar otra cotización.
 """
 import hmac
 import json
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from app.agente import servicio
 from app.auth.seguridad import requiere_rol
@@ -44,6 +44,11 @@ class Salida(Estricto):
     mensaje_id: str = Field(min_length=1, max_length=200)
     codigo: str = Field(pattern=CODIGO)
     respuesta: str = Field(max_length=8000)
+    # Agente sin herramientas (docs/make-agente.md): la API ejecuta la intención. Sin ella, solo se revisa el texto.
+    intencion: str | None = Field(None, max_length=200)
+    acciones: str | None = Field(None, max_length=4000)  # lista JSON escrita por la IA
+    resumen_conversacion: str | None = Field(None, max_length=4000)
+    objeciones: str | None = Field(None, max_length=4000)
 
 
 async def _cuerpo(request: Request, modelo):
@@ -98,6 +103,17 @@ class Carrito(BaseModel):
     acciones: list[Accion] = Field(min_length=1, max_length=10)
 
 
+_LISTA_ACCIONES = TypeAdapter(Annotated[list[Accion], Field(max_length=10)])
+
+
+def _acciones(texto: str | None) -> list[dict] | None:
+    """Mismas reglas que /carrito. None si la IA escribió algo inválido: el cliente recibe una respuesta, no un error."""
+    try:
+        return [a.model_dump() for a in _LISTA_ACCIONES.validate_json(texto or "[]")]
+    except ValidationError:
+        return None
+
+
 @router.post("/carrito/{codigo}", dependencies=[Depends(clave_agente)])
 def carrito(codigo: str, datos: Carrito, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
     return _negocio(lambda: servicio.modificar_carrito(conn, cfg, codigo, [a.model_dump() for a in datos.acciones]))
@@ -123,7 +139,9 @@ def confirmar(codigo: str, datos: Confirmacion | None = None, conn=Depends(obten
 @router.post("/salida", dependencies=[Depends(clave_agente)])
 async def salida(request: Request, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
     d = await _cuerpo(request, Salida)
-    return _negocio(lambda: servicio.salida(conn, cfg, d.mensaje_id, d.codigo, d.respuesta))
+    return _negocio(lambda: servicio.salida(
+        conn, cfg, d.mensaje_id, d.codigo, d.respuesta, (d.intencion or "").lower() or None, _acciones(d.acciones),
+        d.resumen_conversacion, d.objeciones))
 
 
 # ---------- Gestión de vendedores (gerencia) ----------
