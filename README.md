@@ -167,6 +167,7 @@ python -m scripts.respaldo --probar     # respaldo + prueba de restauración (SE
 - [x] Infraestructura en AWS con Terraform y primer despliegue
 - [ ] Descuento por volumen, margen del 27 % y página *Marketing*: código listo ([ADR-010](docs/architecture/decisions/ADR-010-volumen-y-margen.md), [diseño](docs/design/DESIGN-MKT-01.md)). Antes de publicar falta: autorización de la dueña para fusionar y desplegar; respaldo, migración v8, `terraform apply` (ruta `/marketing`) y *Desplegar*, en ese orden ([guía](docs/despliegue.md#publicar-el-descuento-por-volumen-y-la-página-marketing)); leer la versión de la base de producción (hoy desconocida); y confirmar con el equipo si el costo promedio incluye IVA, porque de eso depende el 27 %. Sin verificar: el `ROAS_UMBRAL` de producción. Siguen sin aprobar la oferta de inauguración y Carsystem Puntos
 - [ ] Fotos de productos y solicitudes, con subida directa a S3 (fase 2): código listo ([ADR-008](docs/architecture/decisions/ADR-008-fotos-s3.md)); faltan las migraciones v6 y v7, `terraform apply` y el despliegue
+- [ ] Ficha de producto y pedido en la web: código listo ([ADR-009](docs/architecture/decisions/ADR-009-pedido-web.md), [diseño](docs/design/pedido-web.md)), sin desplegar. Faltan las decisiones de la dueña y los pasos de la [guía](docs/despliegue.md#publicar-el-pedido-web): respaldo, migraciones, Terraform, Make y *Desplegar*
 - [ ] Retiro del entorno de AWS después de la evaluación
 
 El análisis del caso y los datos de origen están en [bootcamp_carsystem](https://github.com/karvaroz/bootcamp_carsystem).

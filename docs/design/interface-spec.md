@@ -6,6 +6,7 @@
 
 1. **Cliente:** catálogo → filtra por marca, línea y año → ve disponibilidad → "Solicitar precio" → formulario → confirmación con precio y vigencia (rama con existencias) o "un asesor te responde" (rama sin existencias) → correo.
 2. **Asesor:** login → bandeja ordenada por urgencia y antigüedad → abre la solicitud → edita el borrador → confirma (sale el precio) → más tarde cierra con resultado y motivo.
+   Con un pedido web: abre «Requieren acción», habla con el cliente y confirma el pedido → al entregarlo, lo cierra como venta en «Por cerrar».
 3. **Gerencia:** login → lo mismo que el asesor, más precios y reglas, RFM, usuarios y auditoría.
 
 ## Pantallas
@@ -20,12 +21,13 @@
 | Botón flotante de WhatsApp | en `/`, `/repuesto/` y `/solicitud/`; no sale en `/pedido/` | público (oculto con sesión del equipo) | `GET /api/contacto` | Sin número o si la API falla, no sale · con una cotización con precio en esa pestaña, abre el chat con su código, hasta que se pide en `/pedido/`; si no, «Hola, quiero cotizar un repuesto» | — |
 | Baja | `/baja?token=` | público | `POST /api/seguimiento/baja` | — · — · "Enlace inválido o vencido" · "Listo, no te escribiremos más" | — |
 | Login | `/login` | público | `POST /api/auth/login` | — · — · "Usuario o contraseña incorrectos" (mismo mensaje para ambos casos) · redirige a bandeja | Bloqueo tras intentos fallidos |
-| Bandeja | `/bandeja` | asesor, gerencia | `GET /api/bandeja`, `PATCH …/borrador`, `POST …/confirmar`, `/api/imagenes` (fotos de la solicitud; en *Cerradas*, «Ver fotos» solo para gerencia: ver y eliminar) | "Cargando" · "Sin solicitudes pendientes" · "Gemini no disponible: escribe la respuesta tú" · "Precio enviado" · "Compra confirmada por WhatsApp" (va primero en *Por cerrar*), con código de cotización y vendedor | El borrador no puede quedar vacío al confirmar. Solo gerencia ve «Ver conversación» (en *Requieren acción* y *Por cerrar*, si hay mensajes) y «Cambiar vendedor» (si la compra está confirmada por WhatsApp y sin cerrar) |
+| Bandeja | `/bandeja` | asesor, gerencia | `GET /api/bandeja`, `PATCH …/borrador`, `POST …/confirmar`, `POST …/pedido/confirmar`, `/api/imagenes` (fotos de la solicitud; en *Cerradas*, «Ver fotos» solo para gerencia: ver y eliminar) | "Cargando" · "Sin solicitudes pendientes" · "Gemini no disponible: escribe la respuesta tú" · "Precio enviado" · "Compra confirmada por WhatsApp", con código de cotización y vendedor · con 100 filas: «Se muestran las primeras 100 solicitudes y puede haber más» | El borrador no puede quedar vacío al confirmar. Solo gerencia ve «Ver conversación» (en *Requieren acción* y *Por cerrar*, si hay mensajes) y «Cambiar vendedor» (si la compra está confirmada por WhatsApp y sin cerrar; nunca en un pedido web) |
+| Confirmar pedido | diálogo en bandeja | asesor, gerencia | `POST …/pedido/confirmar` | «Confirmando…» · — · el mensaje de la API queda en el diálogo, tal como llega y con el foco · «#{id}: pedido confirmado» y pasa a *Por cerrar* | Con crédito, el recordatorio de SR-25. Con la reserva vencida, lo dice |
 | Cambiar vendedor | diálogo en bandeja | gerencia | `GET /api/vendedores`, `PATCH /api/solicitudes/{id}/vendedor` | … · «No hay otro vendedor activo.» con enlace a *Vendedores* · el mensaje de la API queda en el diálogo · «#{id}: ahora la atiende {nombre}.» y se recarga la bandeja | Ofrece los vendedores activos, sin el actual. «Cambiar» se habilita al elegir uno. Avisa que la aplicación no le informa al nuevo vendedor |
 | Conversación | diálogo en bandeja | gerencia | `GET /api/solicitudes/{id}/conversacion` | … · «Aún no hay mensajes.» · error con reintento · resumen de la IA y objeciones, si existen, y los mensajes en orden, con «Cliente» o «Agente» y la hora | Solo lectura, sin el número de WhatsApp. «Corregido por el sistema» marca los mensajes del agente que la API reemplazó. Con 200 mensajes: «Se muestran los 200 mensajes más recientes.» La lista se recorre con teclado |
-| Cierre | modal en bandeja | asesor, gerencia | `POST …/cierre` | — · — · "No hay existencias suficientes" (409) · "Cerrada" | Motivo obligatorio si es perdida (lista cerrada) |
+| Cierre | modal en bandeja | asesor, gerencia | `POST …/cierre` | — · — · el mensaje de la API queda en el diálogo, tal como llega y con el foco (existencias, total cambiado) · "Cerrada" | Motivo obligatorio si es perdida (lista cerrada). Si la venta usaría unidades apartadas por pedidos sin confirmar, muestra el aviso de la API y la casilla «Acepto usar esas unidades», sin marcar; hasta marcarla no se puede registrar. Si la venta cambia o se cierra el diálogo, se pregunta otra vez. En un pedido web de un cliente con crédito, el recordatorio de SR-25 |
 | Registrar pedido | `/cotizar` | asesor, gerencia | `GET /api/clientes`, `POST /api/solicitudes/equipo` | … · «No está registrado» · … · precio en pantalla, o «Quedó en la bandeja» | Cliente, repuesto, canal y autorización Ley 1581 obligatorios |
-| Existencias | `/existencias` | asesor, gerencia | `GET /api/existencias` | … · — · … · tabla con reorden resaltado | — |
+| Existencias | `/existencias` | asesor, gerencia | `GET /api/existencias` | … · — · … · tabla con reorden resaltado; debajo del saldo, «5 reservadas» si hay unidades apartadas por pedidos web | El CSV trae la columna «Reservado» |
 | Precios y reglas | `/gerencia/precios` | gerencia | `PUT /api/productos/{sku}/precio`, `/api/reglas-precio`, `GET /api/margen-minimo`, `/api/imagenes` (botón «Fotos» por referencia) | … · … · … · "Guardado"; un tramo repetido muestra en el formulario el mensaje de la API (409) | Precio > 0; porcentaje 0–100; el tipo «Volumen» pide «Pedido desde ($)» (1 a 2.000.000.000) y oculta segmento y SKU. El margen se muestra como «27 % del precio con IVA (36,99 % sobre el costo)», sin editarlo |
 | RFM | `/gerencia/rfm` | gerencia | `GET /api/rfm` | … | — |
 | Clientes | `/gerencia/clientes` | gerencia | `GET, POST, PUT /api/clientes` | … · «Ningún cliente coincide» · … · «Cliente creado» o «Cliente actualizado» | Al crear, autorización Ley 1581 obligatoria; cambiar el tipo pide confirmación. El correo se cambia o se quita sin mostrar el registrado (SR-18). Si no hubo respuesta al crear, pide buscar al cliente antes de reintentar |
@@ -33,13 +35,31 @@
 | Vendedores | `/gerencia/vendedores/` | gerencia | `GET /api/vendedores`, `PATCH /api/vendedores/{id}` | … · «No hay vendedores cargados» · error con reintento; sin permiso para el asesor · «{nombre} ya no recibe compras.» o «{nombre} vuelve a recibir compras.» | Desactivar pide confirmación y dice que las compras nuevas irán a los demás activos; si es el único activo, avisa que el agente no podrá confirmar compras por WhatsApp. Activar no pide confirmación. No se crean ni se borran vendedores |
 | Preguntas de la IA | `/gerencia/conocimiento` | gerencia | `/api/conocimiento` | … · «Aún no hay preguntas» · … · «Pregunta actualizada» | Sin precios ni descuentos |
 | Usuarios | `/gerencia/usuarios` | gerencia | `/api/usuarios` | … | Contraseña con la política de [DD-07] |
-| Auditoría | `/gerencia/auditoria` | gerencia | `GET /api/auditoria` | … | — |
+| Auditoría | `/gerencia/auditoria` | gerencia | `GET /api/auditoria` | … | Los eventos del pedido web tienen nombre propio. En una venta que usó unidades apartadas dice cuántas, de qué producto y qué solicitudes afecta |
 | Resultados | `/gerencia/` | gerencia | `GET /api/resultados` | … | La tabla de campañas colorea el ROAS con `roas_umbral`; si es nulo, va sin color |
 | Marketing | `/marketing/` | gerencia | `GET /api/marketing?corte=` | Tarjetas de carga · «Aún no hay campañas», «Sin clientes hasta esa fecha» y «Sin referencias» por sección · error con reintento; sin permiso para el asesor · tablas y escenario | Solo lectura. Corte «Hoy» o «30 sep 2026» |
 | Indicadores | `/indicadores/` | gerencia (menú de Gerencia) | `GET /api/kpi/publico` | Tarjetas de carga · «Sin datos» por indicador · mensaje y reintento · tarjetas y tablas | Sin datos personales. Sin sesión lleva al ingreso; el asesor ve «no disponible para su rol». El ROAS va sin color |
 | Cambiar mi contraseña | `/cuenta` | asesor, gerencia | `POST /api/auth/contrasena` | … · … · … · "Contraseña actualizada" | Contraseña con la política de [DD-07] |
 
 Un asesor que abre una ruta de `/gerencia/*` recibe 403 de la API; la interfaz muestra "No tienes permiso".
+
+## Pedidos web en la bandeja
+
+La página conserva el orden de la API; no ordena por su cuenta:
+- *Requieren acción:* primero los pedidos web por confirmar con la reserva activa. El resto va por urgencia y antigüedad.
+- *Por cerrar:* 1) pedidos web confirmados, 2) compras confirmadas por WhatsApp, 3) pedidos web sin confirmar con la reserva activa, 4) el resto, incluidos los pedidos con la reserva vencida.
+
+| Elemento | Qué muestra |
+|---|---|
+| Insignias | «Pedido web», con «Por confirmar» o «Confirmado» |
+| Bloque del pedido | Entrega, dirección y municipio si es a domicilio, teléfono como enlace de llamada con «teléfono sin verificar», y notas. Lo que escribió el cliente sale como texto, nunca como HTML |
+| Reserva | «Unidades apartadas hasta …», «Reserva vencida: revise existencias» o, si está confirmado, «… hasta que cierre la solicitud» |
+| Pago | «Contado» o «Crédito a 30 días», en todas las solicitudes |
+| Repuestos | «hay 12 (5 reservadas para otros: 2 confirmadas, que no se pueden usar, y 3 sin confirmar)» |
+| Botones | «Confirmar pedido» es el principal mientras esté por confirmar; «Cerrar solicitud» sigue disponible |
+| Indicadores | Una solicitud que está en las dos listas cuenta una vez: en *Requieren acción*, no en *Por cerrar* |
+
+El teléfono, la dirección y las notas solo salen en la bandeja y con la solicitud abierta. No van a la dirección de la página, al almacenamiento del navegador, a la consola, a la búsqueda ni al CSV.
 
 ## Menú *Gerencia*
 

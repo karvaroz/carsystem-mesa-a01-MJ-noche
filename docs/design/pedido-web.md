@@ -1,10 +1,10 @@
 # Ficha de producto y pedido en la web
 
-**Estado:** Aprobado por el dueño en la conversación del 2026-12-02 (`DESIGN-FICHA-01`, `DESIGN-PEDIDO-WEB-01` y las propuestas PD-01 a PD-08); registro de aprobación APR-PEDIDO-WEB-01 (K088), firmado por el dueño en el [plan](../superpowers/plans/2026-12-02-ficha-y-pedido-web.md) · **Fecha:** 2026-12-02 · **Playbook:** K083
+**Estado:** Implementado en el código, **sin desplegar**: falta publicarlo con la [guía](../despliegue.md#publicar-el-pedido-web). Aprobado por el dueño en la conversación del 2026-12-02 (`DESIGN-FICHA-01`, `DESIGN-PEDIDO-WEB-01` y las propuestas PD-01 a PD-08); registro de aprobación APR-PEDIDO-WEB-01 (K088), firmado por el dueño en el [plan](../superpowers/plans/2026-12-02-ficha-y-pedido-web.md) · **Fecha:** 2026-12-02 · **Playbook:** K083
 **Dos entregas que se aprueban por separado:** `DESIGN-FICHA-01` (ficha de producto, sin cambios en la base) y `DESIGN-PEDIDO-WEB-01` (pedido en la web, con migración v9).
 **Decisión de arquitectura:** [ADR-009](../architecture/decisions/ADR-009-pedido-web.md)
 
-Es diseño, no código: describe lo que se **propone**. Lo que existe hoy está en los demás documentos de esta carpeta, que se actualizan al implementar.
+El texto conserva el tiempo de la propuesta («hoy» es antes de implementarla). El contrato, los datos y las pantallas vigentes están en los demás documentos de esta carpeta.
 Marcas: **[H]** hecho verificado en el código o los datos · **[S]** supuesto del autor, por confirmar · **[PD-xx]** decisión del dueño (§10).
 
 ## 1. Qué se busca
@@ -102,7 +102,7 @@ Si se descontara lo que apartan todos, A y B se bloquearían entre sí aunque al
 | Se cierra la venta de un pedido confirmado mientras otro sin confirmar aparta las mismas unidades | Se entrega sin aviso: sus unidades ya son suyas. Si al cerrar se agregan otras que están apartadas, sale el aviso de BR-19 solo por esas. Ejemplo: saldo 12, pedido propio confirmado de 5 y otro sin confirmar de 7; cerrar 5 no avisa y cerrar 6 avisa por 1. El otro pedido queda en la bandeja |
 | Se agregan productos al cerrar un pedido | Rige la regla de volumen de [DESIGN-MKT-01](DESIGN-MKT-01.md) §4.2: el tramo de lo agregado sale solo de lo agregado, y lo ya pedido conserva su precio, también si se suman unidades. El valor de la venta es la suma de todo y es el total que muestra el enlace; `total_cop` sigue siendo lo que aceptó el cliente |
 | Gerencia cambia un tramo, un precio o el margen con la cotización vigente | El total no cambia y el pedido se acepta con el que se mostró. Cambia solo si el cliente modifica el carrito por WhatsApp o si vence y WhatsApp la renueva: entonces la página responde que el total cambió |
-| Hay más de 100 solicitudes en una lista de la bandeja | La lista se corta en 100 filas. En `abiertas` van primero los pedidos web confirmados, después las compras por WhatsApp y después los pedidos web que todavía apartan unidades; en `pendientes`, solo estos últimos van primero. Así, muchos pedidos falsos vencidos no tapan una solicitud urgente ni una compra por WhatsApp. La página lo avisará (tarea de pantallas) |
+| Hay más de 100 solicitudes en una lista de la bandeja | La lista se corta en 100 filas. En `abiertas` van primero los pedidos web confirmados, después las compras por WhatsApp y después los pedidos web que todavía apartan unidades; en `pendientes`, solo estos últimos van primero. Así, muchos pedidos falsos vencidos no tapan una solicitud urgente ni una compra por WhatsApp. La página lo avisa |
 | El total de la cotización cambia después del pedido (la versión anterior, durante un despliegue) | 409 al confirmar y al cerrar como venta, con el total aceptado y el actual; no cambia nada. Un pedido ya confirmado sigue respondiendo 200 al repetir la confirmación, pero tampoco se cierra como venta. Cerrar como perdida siempre se puede. Los productos agregados al cerrar no cuentan como cambio |
 | Alguien confirma un pedido mientras el mostrador lee el aviso de BR-19 | El cierre vuelve a revisar: esas unidades ya están protegidas y da 409 sin ofrecer la opción |
 | Make caído | El pedido queda guardado y visible en la bandeja. La página no afirma que salió un correo |
@@ -166,15 +166,20 @@ El borrado corre en el ciclo de seguimiento (`seguimiento.ciclo`, que el bucle r
 
 ### Despliegue y regreso
 
-1. Respaldo y migración v9 (la ejecuta el dueño). `python -m app.db.cargar` aplica las que falten en orden: si la base sigue en v7, también la v8 (marketing), que **cambia precios** ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md)). La versión anterior de la aplicación funciona con v9.
-2. Rutas `respuesta` (botón) y `pedido` en Make.
-3. Aplicación con `VERSION = 9`.
-4. `terraform apply` con las páginas `/repuesto` y `/pedido` en `rutas.js`, **antes** de publicar la interfaz [H: comentario de `rutas.js`].
-5. Interfaz.
+Los pasos, con lo que se comprueba en cada uno, están en [despliegue.md](../despliegue.md#publicar-el-pedido-web). El orden es:
 
-**Mientras las dos versiones corren a la vez** (durante el paso 3, y al regresar), la anterior no conoce los pedidos: no respeta sus reservas y WhatsApp puede cambiar una cotización que ya tiene pedido. Si el total cambió, el personal ve un 409 con los dos totales al confirmar o al cerrar como venta; llama al cliente, cierra la solicitud como perdida y registra una nueva.
+1. Respaldo y migraciones (las ejecuta el dueño). `python -m app.db.cargar` aplica las que falten en orden: si la base sigue en v7, también la v8 (marketing), que **cambia precios** ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md)). La versión anterior de la aplicación funciona con la base migrada.
+2. `terraform apply` con las páginas `/repuesto` y `/pedido` en `rutas.js`, **antes** de publicar la interfaz [H: comentario de `rutas.js`].
+3. En Make, la ruta `pedido` y la llave de duplicados de `aviso_asesor`, antes de que la API las use.
+4. *Desplegar*: publica la interfaz y después los servidores. Así la página existe antes de que salga el primer enlace.
+5. En Make, el botón «Confirmar pedido» del correo `respuesta`, que necesita el `pedido_url` de la API nueva.
 
-Para regresar, se publica la versión anterior; la tabla queda sin uso y no se borra. Los pedidos abiertos deben atenderse antes, porque la versión anterior no los muestra ni respeta sus reservas.
+**Mientras las dos versiones corren a la vez** (durante el paso 4, y al regresar), la anterior no conoce los pedidos: no respeta sus reservas y WhatsApp puede cambiar una cotización que ya tiene pedido. Si el total cambió, el personal ve un 409 con los dos totales al confirmar o al cerrar como venta; llama al cliente, cierra la solicitud como perdida y registra una nueva.
+
+- **Ese 409 solo existe en la versión nueva.** Si la petición llega a un servidor anterior, la venta se cierra con un total que el cliente no aceptó. El personal **no cierra pedidos web** hasta que la anterior esté apagada del todo.
+- **El agente de WhatsApp de la versión anterior** también puede confirmar una compra en una solicitud que ya tiene un pedido web. La solicitud queda con las dos marcas: es un solo pedido, y el personal lo aclara con el cliente.
+
+Para regresar, se publica la versión anterior; la tabla queda sin uso y no se borra. Los pedidos abiertos deben atenderse antes, porque la versión anterior no los muestra ni respeta sus reservas. Tampoco borra los datos de entrega a los 30 días: hay que hacerlo a mano ([guía](../despliegue.md#volver-a-la-versión-anterior-al-pedido-web)).
 
 ## 6. API
 
@@ -232,7 +237,7 @@ Continúa la numeración de [threat-model.md](../security/threat-model.md). Nive
 | ID | Propiedad | Mitiga | ASVS 5.0.0 (sección) | Elemento | Prueba |
 |---|---|---|---|---|---|
 | SR-21 | El enlace lleva una firma HMAC de 128 bits y el prefijo `pedido:`. No sirve uno de baja, ni al revés, y no aparece en registros | TH-16 | 8.2, 14.2 | §6 | Token alterado, de otro tipo o ajeno → 404 |
-| SR-22 | El cliente no envía productos, cantidades ni precios. `total_esperado` solo se compara | TH-18 | 2.2, 2.3 | `POST /api/pedido` | Campo extra → 422; total distinto → 409 |
+| SR-22 | El cliente no envía productos, cantidades ni precios. `total_esperado` solo se compara. No se confirma ni se cierra como venta un pedido si el total de la cotización ya no es el que aceptó el cliente | TH-18 | 2.2, 2.3 | `POST /api/pedido`, `…/pedido/confirmar`, `…/cierre` | Campo extra → 422; total distinto al pedir, al confirmar o al cerrar como venta → 409; cerrar como perdida → 201 |
 | SR-23 | La reserva vence, hay límite de peticiones por IP y de 3 pedidos por conexión en 24 horas, el asesor puede cancelar y un pedido sin confirmar no impide vender en el mostrador | TH-15 | 2.4 | BR-13, BR-19, BR-20, §6 | Vencida → unidades disponibles; petición N+1 → 429; cuarto pedido → 429 sin apartar nada |
 | SR-24 | Teléfono y dirección no salen por el enlace, Make, Gemini, KPI ni auditoría; el personal los ve solo con la solicitud abierta, y se borran en el plazo | TH-17 | 14.2 | §5 | Buscar el teléfono en cada salida y en `auditoria` → no aparece |
 | SR-25 | La bandeja marca el teléfono del pedido como no verificado y muestra la condición de pago del cliente | TH-20 | 2.3 | `GET /api/bandeja`, procedimiento de abajo | Pedido de un cliente con crédito → `telefono_verificado: false`, `Crédito` y los días |
@@ -241,7 +246,7 @@ Continúa la numeración de [threat-model.md](../security/threat-model.md). Nive
 
 **Riesgos residuales:**
 - **TH-15:** el límite por conexión (BR-20) frena a quien usa una sola, pero con varias conexiones (2 bastarían si 4 pedidos apartan todo) todavía se puede apartar el inventario hasta que venza la reserva o un asesor cancele. Eso ya no detiene el mostrador (BR-19), pero sí las ventas por la web y por WhatsApp. A cambio, los clientes que comparten una conexión (un taller, una red celular) comparten los 3 pedidos.
-- **TH-16:** quien reciba el enlace reenviado puede ver la cotización y confirmarla. El asesor llama antes de entregar.
+- **TH-16:** quien reciba el enlace reenviado puede ver la cotización y confirmarla. También quien lo recibió en un correo que después se corrigió: ese enlace sigue sirviendo para ver la cotización y pedir hasta que venza. El asesor llama antes de entregar y, si el cliente tiene crédito, sigue SR-25.
 - **TH-19:** lo cubre la llamada del asesor [PD-07].
 - **TH-20:** la API avisa, no impide: depende de que el personal siga el procedimiento.
 
@@ -327,6 +332,12 @@ El ejemplo usa el descuento de 5 % para taller [H: `app/db/cargar.py`].
 ### Bandeja
 
 El pedido aparece primero en «Requieren acción» mientras su reserva siga activa, con la etiqueta **Pedido web**. Muestra entrega, teléfono, dirección, notas y hasta cuándo están apartadas las unidades. Botones: **Confirmar pedido**, **Cerrar solicitud** (venta entregada o perdida). Una vez confirmado pasa a «Por cerrar», que va en este orden (decisión del dueño del 2026-12-03): 1) pedidos web confirmados, 2) compras confirmadas por WhatsApp, 3) pedidos web sin confirmar con la reserva activa y 4) el resto, incluidos los pedidos web vencidos; dentro de cada grupo, urgencia y antigüedad. Con la reserva vencida muestra «Reserva vencida: revise existencias». Junto al teléfono dice que no está verificado y, si el cliente tiene crédito, recuerda el procedimiento de §7. Si el cierre responde con `campos.usar_apartadas_sin_confirmar`, muestra ese texto y ofrece vender de todos modos (BR-19).
+
+**Cómo quedó:**
+- **Aceptar el aviso de BR-19** es una casilla. Vale para un solo envío: se descarta si la venta cambia, si la API la rechaza o si se cierra el diálogo.
+- **Unidades apartadas:** cada repuesto separa las confirmadas («no se pueden usar») de las que están sin confirmar.
+- **Indicadores:** una solicitud que está en las dos listas cuenta una sola vez: en «Requieren acción», no en «Por cerrar».
+- **Lista cortada:** con 100 filas dice que puede haber más y que la búsqueda solo revisa esas.
 
 ### Accesibilidad y celular
 

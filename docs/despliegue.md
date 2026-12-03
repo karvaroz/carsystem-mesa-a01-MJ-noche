@@ -92,7 +92,7 @@ Requisitos: AWS CLI con sesión iniciada (`aws login`), Terraform 1.17.x, `gh` o
    | `CLOUDFRONT_ID` | `id_distribucion` |
    | `ASG_NOMBRE` | `nombre_asg` |
 7. **Primer despliegue.** En GitHub: Actions → *Desplegar* → Run workflow, sobre `main`. Sube la imagen a ECR, escribe la etiqueta en `/carsystem/prod/app/imagen`, sincroniza `frontend/out/` con el bucket, invalida CloudFront e intenta un *instance refresh* (con 0 servidores no hay nada que reemplazar; si solo ese último paso queda en rojo, siga con el paso 8: la imagen y la interfaz ya se publicaron).
-8. **Encender los servidores.** En `terraform.tfvars` ponga `asg_min = 1` y `asg_deseado = 1` (o quite las dos líneas: son los valores por defecto), y ejecute `terraform plan -out plan.bin`, `terraform apply plan.bin` y `rm plan.bin`. La instancia lee SSM y levanta el contenedor `carsystem-api`; **hasta completar el paso 9 la API no arranca** (se niega a correr con una versión de esquema menor que la que exige, hoy la 8, `app/main.py`), el destino del ALB queda no saludable y, pasado el periodo de gracia (300 s), el Auto Scaling group reemplazaría la instancia. Por eso, **en cuanto termine el `apply`** (antes de que pasen los 300 s), suspenda esas acciones con el comando del paso 9.1.
+8. **Encender los servidores.** En `terraform.tfvars` ponga `asg_min = 1` y `asg_deseado = 1` (o quite las dos líneas: son los valores por defecto), y ejecute `terraform plan -out plan.bin`, `terraform apply plan.bin` y `rm plan.bin`. La instancia lee SSM y levanta el contenedor `carsystem-api`; **hasta completar el paso 9 la API no arranca** (se niega a correr con una versión de esquema menor que la que exige: `VERSION` en `app/db/conexion.py`), el destino del ALB queda no saludable y, pasado el periodo de gracia (300 s), el Auto Scaling group reemplazaría la instancia. Por eso, **en cuanto termine el `apply`** (antes de que pasen los 300 s), suspenda esas acciones con el comando del paso 9.1.
 9. **Base de datos.** **Atajo probado (2026-12-02):** con los procesos suspendidos (9.1), `bash infra/prod/migrar-base.sh [ruta/al/python]` abre el túnel, crea los roles con las claves que dejó `cargar-secretos.sh`, concede y retira `rds_superuser` y ejecuta `python -m app.db.cargar`. Corre todo en la máquina local con el Python del proyecto (`psycopg`): no use Docker para conectarse al túnel, porque en Docker Desktop `--network host` no ve los puertos de WSL. Después siga con 9.6. Los pasos de abajo detallan lo mismo a mano. Hace falta una instancia en marcha (paso 8) para el túnel. Nota de orden: el diseño (§8) la describe como un paso de Session Manager; aquí se hace después de encender el servidor porque el túnel necesita un destino.
    1. **Evite que el Auto Scaling group reemplace la instancia mientras trabaja** (cortaría el túnel y cambiaría el identificador). No ejecute `terraform apply` mientras esté suspendido (cómo trata el proveedor de AWS los procesos suspendidos: **sin verificar**):
       ```
@@ -223,14 +223,127 @@ El orden importa: con la imagen nueva y la base en una versión anterior a la 7,
 5. **Probar:** suba una foto en *Precios y reglas* → *Fotos*, véala en el catálogo sin sesión y elimínela.
 
 ## Publicar la página Vendedores y las conversaciones de WhatsApp
-Esta parte no cambia la base. Si la base todavía no está en la versión 8, haga primero la sección siguiente. Si el código que publica ya incluye el pedido web, necesita además la versión 9 («Despliegue y regreso» del [diseño](design/pedido-web.md)): sin ella la API no arranca.
+Esta parte no cambia la base. Si el código que publica ya incluye el pedido web, siga «Publicar el pedido web», que también publica esta parte, y haga además la comprobación del paso 3: sin la migración del pedido web la API no arranca. Si no, y la base todavía no está en la versión 8, haga primero la sección siguiente.
 1. **Terraform** (en `infra/prod`): `terraform plan -out plan.bin`, léalo entero, `terraform apply plan.bin` y `rm plan.bin`. Publica la ruta `/gerencia/vendedores`; sin este paso, la página responde «Página no encontrada».
 2. **Desplegar,** como en «Despliegue de rutina». Mientras se reemplazan los servidores, la interfaz nueva trabaja con la API anterior: «Ver conversación» no aparece hasta que terminen.
 3. **Comprobar** con un usuario de gerencia: *Gerencia › Vendedores* muestra los vendedores, y la bandeja muestra «Ver conversación» en una solicitud abierta con mensajes. Con un asesor, la página dice que no está disponible para su rol.
 
 Para revertir, publique la versión anterior: no hay datos que deshacer.
 
+## Publicar el pedido web
+Decisión: [ADR-009](architecture/decisions/ADR-009-pedido-web.md). Diseño: [pedido-web.md](design/pedido-web.md). Los pasos los ejecuta el dueño, en este orden y el mismo día: ningún agente migra producción, aplica Terraform, edita Make ni despliega (GOV-AUTH-006). APR-PEDIDO-WEB-01 no los autoriza.
+
+Las consultas SQL, la salida de `--probar` y la restauración con el código anterior se ensayaron el 2026-12-03 en copias locales con datos sintéticos y un superusuario. Lo que depende de AWS, GitHub, Make o WhatsApp **no se ha ejecutado**.
+
+### Decisiones del dueño antes de empezar
+No empiece si falta alguna:
+- [ ] **Costo del domicilio (PD-02).** Hoy la página dice que el asesor lo informa al llamar. Decida si se publica así.
+- [ ] **Texto de la autorización de datos (PD-08):** lo revisa quien responda por la Ley 1581. Anote qué versión aprobó y cuándo: la base guarda la fecha de cada autorización, no el texto.
+- [ ] **Archivos de `respaldos/`:** quién los borra y en qué plazo. Desde esta versión traen teléfonos y direcciones en texto legible, y nada los borra solo.
+- [ ] **Riesgos residuales** TH-15, TH-16, TH-19 y TH-20 ([modelo de amenazas](security/threat-model.md)): aceptados, con nombre y fecha.
+- [ ] **Procedimiento de crédito (SR-25):** el personal lo conoce. Antes de confirmar un pedido web de un cliente con crédito, o de cerrarlo como venta, llama a un contacto que ya estaba en los registros de la empresa, **nunca al teléfono del pedido**, o exige pago de contado.
+- [ ] **Aviso al personal:** no cerrar pedidos web desde que empieza *Desplegar* hasta que quede en verde. El servidor anterior no comprueba que el total sea el que aceptó el cliente.
+
+### Pasos
+1. **Código y conexión.** Haga «Antes de empezar» de la sección siguiente (Marketing): `main` con el CI en verde, túnel, las dos variables, la función `consulta` y la lectura de la versión y del margen. Las paradas sobre el **margen** valen aquí: si la base está en una versión menor que 8, esta publicación también cambia precios. Para la **versión** no use la lista de esa sección, sino esta comparación con la que exige el código (al escribir esta guía, 9; si otra migración se fusiona antes, cambia):
+   ```bash
+   python -c 'from app.db.conexion import VERSION; print(VERSION)'
+   ```
+   Mire también qué hay en la base. El número solo no basta:
+   ```sql
+   SELECT to_regclass('carsystem.pedidos') AS pedidos,
+          EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'carsystem'
+                  AND table_name = 'reglas_precio' AND column_name = 'subtotal_minimo_cop') AS volumen;
+   ```
+   - **Versión menor que la del código:** siga. `pedidos` debe salir `None`.
+   - **La misma, con `pedidos` en `carsystem.pedidos` y `volumen` en `True`:** las migraciones ya se aplicaron. Haga las comprobaciones del paso 3 y siga con el 4.
+   - **Versión 8 o mayor y `volumen` en `False`, o la misma del código y `pedidos` en `None`: deténgase y pregunte.** `cargar` solo mira el número y no aplicaría la migración que falta. Ninguna base real puede quedar con el pedido web y sin la v8.
+2. **Respaldo.** Anote el SHA que funciona («Despliegue de rutina») y siga el paso 1 de «Publicar el descuento por volumen…», con sus paradas. No migre sin respaldo.
+3. **Migraciones: primero la v8 (marketing), después la del pedido web.** Un solo comando aplica las que falten, en ese orden:
+   ```bash
+   python -m app.db.cargar
+   ```
+   La salida, lo que es normal y cuándo detenerse están en el paso 2 de esa misma sección. La del pedido web solo agrega la tabla `pedidos` y la vista `disponible_actual`; la aplicación anterior sigue funcionando.
+   **Cómo comprobarlo:**
+   ```sql
+   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';
+   SELECT to_regclass('carsystem.pedidos') AS pedidos, to_regclass('carsystem.disponible_actual') AS vista;
+   SELECT grantee, string_agg(privilege_type, ', ' ORDER BY privilege_type) AS permisos
+   FROM information_schema.role_table_grants WHERE table_schema = 'carsystem' AND table_name = 'pedidos' GROUP BY grantee;
+   SELECT pg_get_userbyid(defaclrole) AS rol, defaclnamespace::regnamespace AS esquema, defaclobjtype AS tipo, defaclacl AS permisos
+   FROM pg_default_acl;
+   ```
+   - La versión es la que exige el código, y existen la tabla y la vista.
+   - En `pedidos`, `carsystem_api` tiene `INSERT, SELECT, UPDATE`, sin `DELETE`. El único otro rol es el dueño.
+   - `pg_default_acl` no da permisos sobre tablas nuevas (`tipo` = `r`) del esquema `carsystem`, ni para todos los esquemas (`esquema` = `-`). **Deténgase** si aparece alguno para un rol distinto del dueño: ese rol leería teléfonos y direcciones.
+
+   Si la base estaba en una versión menor que 8, haga también las comprobaciones de precios de ese paso 2.
+4. **Terraform** (en `infra/prod`), **antes de publicar la interfaz**: `terraform plan -out plan.bin`, léalo entero, `terraform apply plan.bin` y `rm plan.bin`. Debe cambiar la función `carsystem-rutas` de CloudFront, con `/pedido` y las demás páginas que falten. Sin este paso, los enlaces de los pedidos muestran «Página no encontrada». Qué es normal y cuándo no aplicar: paso 3 de la sección siguiente.
+   - **IPv6 en la entrada:** debe estar apagado. El código no lo enciende (`is_ipv6_enabled` no aparece en `infra/`). Compruébelo en la distribución: `aws cloudfront get-distribution-config --id <CLOUDFRONT_ID> --query DistributionConfig.IsIPV6Enabled` responde `false`. Si responde `true`, revise BR-20 antes de seguir: el límite diario cuenta redes /64, y quien tenga una red mayor obtiene muchas.
+   - **`SECRET_KEY`:** todos los servidores usan el mismo valor, el de `/carsystem/prod/app/SECRET_KEY`. No lo cambie durante la publicación: los enlaces ya enviados dejarían de servir, y con dos valores a la vez fallarían según el servidor que responda.
+5. **Make, antes de *Desplegar*** ([make-correos.md](make-correos.md)). La API nueva usa estas rutas desde el primer pedido, y Make responde 200 aunque falte una:
+   - **`aviso_asesor`:** agregue `motivo` a la llave de duplicados (`solicitud_id` + `tipo` + `motivo`). Sin eso, se pierde el aviso del pedido de una solicitud que ya había avisado.
+   - **`pedido`:** cree la ruta, con su correo. Inserte el `nombre` **como texto** (`escapeHTML` si el correo es HTML): lo escribió quien cotizó.
+   - **Historial de ejecuciones:** revise cuánto tiempo guarda Make los datos que recibe. Trae nombre, correo y el enlace del pedido, que sirve para pedir hasta que vence la cotización.
+   - **Instrucciones del agente:** agregue una línea sobre `pedido_web`, por ejemplo: «Si el contexto trae `pedido_web: true`, el cliente ya pidió en la web: no ofrezcas comprar ni cambiar productos por WhatsApp; para cambiar los datos de entrega, dile que un asesor le ayuda». La API ya rechaza esos cambios; la línea evita que el agente los ofrezca.
+
+   **Cómo comprobarlo:** envíe al escenario un `pedido` de prueba con un correo suyo y `<b>Prueba</b>` como nombre. El correo debe mostrar las etiquetas como texto.
+6. **Desplegar** (Actions → *Desplegar*, sobre `main`) y esperar a que quede en verde. Publica la interfaz, con la página `/pedido/`, y después los servidores: así la página existe antes de que la API nueva envíe el primer enlace. Mientras se reemplazan, las dos versiones responden a la vez: **nadie cierra pedidos web**. La bandeja nueva funciona con la API anterior, pero no muestra pedidos hasta que termine.
+   **Si queda en rojo,** siga «Si *Desplegar* falla».
+   **Cómo comprobarlo, con *Desplegar* en verde:**
+   - `curl -s -o /dev/null -w '%{http_code}\n' https://<dominio>.cloudfront.net/pedido/` responde 200.
+   - `curl -s https://<dominio>.cloudfront.net/api/pedido` responde «Este enlace no es válido.» Si dice otra cosa, todavía atiende la versión anterior.
+7. **Make, después de *Desplegar*:** agregue el botón «Confirmar pedido» al correo `respuesta`, solo si `pedido_url` trae un valor. La API anterior no lo enviaba: puesto antes, el botón habría quedado sin enlace.
+8. **Prueba con pedidos reales.** Use una referencia con varias unidades y un correo suyo. Aparta unidades y cuenta en los indicadores.
+   - Pida un precio en la web y confirme el pedido. Llegan el correo al cliente y el aviso al personal.
+   - En la bandeja sale primero, con «Pedido web» y «teléfono sin verificar». Confírmelo: pasa a *Por cerrar*, y *Existencias* muestra las unidades reservadas.
+   - Abra el enlace del cliente varias veces: siempre responde. Si a veces dice «Este enlace no es válido», los servidores tienen distinta `SECRET_KEY`.
+   - **`REDES_PROXY`:** haga otro pedido desde **otra red** (por ejemplo, los datos del celular). En CloudWatch (`/carsystem/prod/api`) no debe aparecer «Una petición llegó desde una red de REDES_PROXY sin CloudFront-Viewer-Address válida». En la base debe haber dos claves distintas, una por red. Son direcciones IP: no las comparta.
+     ```sql
+     SELECT clave, count(*) FROM carsystem.eventos_limite WHERE clave LIKE 'pedido24h:%' GROUP BY clave;
+     ```
+     Una sola clave para las dos redes significa que todos los clientes comparten los 3 pedidos del día: corríjalo antes de anunciar el servicio.
+   - **Dirección falsificada.** Una sola petición, contra su propio dominio:
+     ```bash
+     curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<dominio>.cloudfront.net/api/auth/login \
+       -H 'Content-Type: application/json' -H 'CloudFront-Viewer-Address: 203.0.113.7:443' -d '{"usuario":"prueba-humo","contrasena":"x"}'
+     ```
+     Responde 401. Antes de un minuto, `SELECT count(*) FROM carsystem.eventos_limite WHERE clave = 'login:203.0.113.7';` debe dar 0: CloudFront puso la dirección real. Si da 1, **deténgase:** cualquiera se salta los límites.
+   - **Agente de WhatsApp, una vez cada una:** envíe el saludo que abre la página del pedido («Hola, tengo una pregunta sobre mi pedido o cotización COT-…») y pida cambiar la dirección de entrega. El agente no debe decir que la cambió ni ofrecer otra compra.
+   - Cierre las solicitudes de prueba como perdidas: liberan las unidades. El enlace del cliente dice «Cancelado».
+
+   Al terminar, ejecute `unset DATABASE_URL_ADMIN DATABASE_URL` y cierre el túnel.
+
+### Volver a la versión anterior al pedido web
+La versión anterior funciona con la base migrada: no deshaga la migración ni borre la tabla. Pero **no muestra los pedidos, no respeta sus reservas, no abre los enlaces de los clientes y no borra los datos de entrega.**
+
+1. **Atienda los pedidos abiertos antes de volver.** Mientras la bandeja nueva funcione, llame a cada cliente y cierre la solicitud: como venta si ya se entregó, o como perdida si no. Si no alcanza a cerrar alguno, avísele al cliente y anote dónde corresponda el número de la solicitud: en la versión anterior sale como una cotización más, y otra persona puede vender sus unidades. Esta consulta los lista sin datos personales:
+   ```sql
+   SELECT s.solicitud_id, s.codigo, p.entrega, p.confirmado_en IS NOT NULL AS confirmado, p.reservado_hasta
+   FROM carsystem.pedidos p JOIN carsystem.solicitudes s USING (solicitud_id)
+   WHERE s.estado = 'precio_enviado' ORDER BY s.solicitud_id;
+   ```
+   Repítala al terminar el paso 3: pueden entrar pedidos hasta que se apague el último servidor nuevo.
+2. **En Make,** quite el botón «Confirmar pedido» del correo `respuesta`. Los correos ya enviados conservan un enlace que dejará de abrir.
+3. **Publique la versión anterior** con los niveles 2 y 3 de «Revertir» (sección siguiente). Los precios no cambian con esto: si también quiere los anteriores, haga el nivel 1.
+4. **Borre los datos de entrega a mano,** porque la versión anterior no lo hace. Ejecútelo el mismo día y después **una vez por semana**, hasta publicar de nuevo esta versión o hasta que dé 0 y no queden pedidos con datos. Borra lo mismo que el sistema (teléfono, municipio, dirección y notas de las solicitudes cerradas hace más de 30 días) y deja un evento por pedido. No se puede deshacer:
+   ```sql
+   SET search_path TO carsystem, pg_temp;
+   WITH borrados AS (
+     UPDATE pedidos p SET telefono = NULL, municipio = NULL, direccion = NULL, notas = NULL, datos_borrados_en = now()
+     WHERE p.datos_borrados_en IS NULL
+       AND EXISTS (SELECT 1 FROM cierres c WHERE c.solicitud_id = p.solicitud_id AND c.creado_en < now() - interval '30 days')
+     RETURNING p.solicitud_id)
+   SELECT count(registrar_evento(NULL, 'borrar_datos_pedido', 'solicitudes', solicitud_id::text, NULL, NULL)) AS borrados FROM borrados;
+   SELECT count(*) AS con_datos FROM pedidos WHERE datos_borrados_en IS NULL;
+   ```
+   Un pedido que nadie cierra conserva sus datos: ciérrelo.
+
+**Respaldos.** Un respaldo con pedidos **no** se restaura con el código anterior: falla con `syntax error` en `INSERT INTO "pedidos" ()` y no queda nada a medias. Restáurelo con el código que incluye el pedido web. Esto se suma a la nota de [ADR-010](architecture/decisions/ADR-010-volumen-y-margen.md) sobre la v8. Al revés sí funciona: un respaldo anterior se restaura con el código nuevo y queda con la tabla `pedidos` vacía. Restaurar un respaldo trae de vuelta datos de entrega ya borrados; esta versión los borra otra vez en su primera pasada.
+
 ## Publicar el descuento por volumen y la página Marketing
+**Si el código que publica ya incluye el pedido web, siga «Publicar el pedido web»** y use esta sección solo donde aquella la cita: el mismo `cargar` aplica las dos migraciones y la base queda en la versión que exige el código, no en la 8.
+
 Decisión: [ADR-010](architecture/decisions/ADR-010-volumen-y-margen.md). Diseño: [DESIGN-MKT-01](design/DESIGN-MKT-01.md). Los pasos los ejecuta el dueño, uno después de otro y el mismo día: ningún agente migra producción, aplica Terraform ni despliega (GOV-AUTH-006). La aprobación APR-MKT-01 no los autoriza.
 
 Los comandos y el SQL se ensayaron el 2026-12-02 en copias locales, con un dueño sin permisos de superusuario como el de RDS. Lo que depende de AWS o de GitHub no se ha ejecutado para esta versión.
@@ -268,7 +381,8 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
    - **7:** siga.
    - **Menor que 7:** el paso 2 aplica también las migraciones que falten (v6 y v7 llevan las fotos y las campañas). Siga además «Activar las fotos en un entorno ya desplegado».
    - **8:** la migración ya se aplicó. No la repita: haga las comprobaciones del paso 2 y siga con el paso 3.
-   - **Mayor que 8, o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
+   - **Mayor que 8:** si es la que exige el código, las migraciones ya se aplicaron; siga «Publicar el pedido web». Si no, deténgase y pregunte.
+   - **Un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
 
    **Margen.** Rige la regla activa con el `vigente_desde` más reciente que ya empezó y no ha terminado. Es la que vuelve a regir si revierte.
    - **36,99 o menos (por ejemplo, 20):** siga.
@@ -294,13 +408,14 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
    Si `createdb` dice que no puede conectarse, la base local todavía está arrancando: espere unos segundos y repítalo.
    **Si sale bien** verá `Restaurado respaldos/<archivo>.json`. Todas las filas entran en una sola transacción: si una falla, sale `Traceback` y no queda nada. En ese caso, deténgase.
 
-   En una base local donde sí es superusuario, `--probar` compara los conteos. Con un respaldo de la versión 7 el resultado correcto es este, porque restaurar aplica la v8, que agrega cuatro reglas y su auditoría:
+   En una base local donde sí es superusuario, `--probar` compara los conteos. Con un respaldo de la versión 7 el resultado correcto es como este, porque restaurar aplica las migraciones que faltan: la v8 agrega cuatro reglas y su auditoría, y la del pedido web, una tabla vacía. Cada migración posterior puede agregar más líneas:
    ```
-   Prueba de restauración: OK, no falta ninguna fila. El respaldo es de la versión 7 y la copia quedó en la 8: las migraciones agregaron
-     auditoria: 4 más (47 → 51)
-     reglas_precio: 4 más (2 → 6)
+   Prueba de restauración: OK, no falta ninguna fila. El respaldo es de la versión 7 y la copia quedó en la 9: las migraciones agregaron
+     auditoria: 4 más (36 → 40)
+     pedidos: tabla nueva, 0 filas
+     reglas_precio: 4 más (0 → 4)
    ```
-   Los totales cambian según la base. Con un respaldo de la versión 8 dice `OK, mismos conteos`. `ERROR, conteos distintos` lista las tablas que no cuadran: si nadie estaba usando la base en ese momento, no confíe en ese respaldo.
+   Los totales cambian según la base. Con un respaldo de la versión que exige el código dice `OK, mismos conteos`. `ERROR, conteos distintos` lista las tablas que no cuadran: si nadie estaba usando la base en ese momento, no confíe en ese respaldo.
 2. **Migración v8.** En la misma terminal:
    ```bash
    python -m app.db.cargar
@@ -318,12 +433,12 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
 
    **Cómo comprobarlo:**
    ```sql
-   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';   -- 8
+   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';   -- la que exige el código
    SELECT regla_id, tipo, subtotal_minimo_cop, porcentaje, activo FROM carsystem.reglas_precio
    WHERE tipo IN ('margen_minimo', 'volumen') ORDER BY regla_id;       -- 36,99 y tres tramos, activos
    SELECT carsystem.precio_minimo('EL-401');                           -- 379463 si su costo sigue en $277.000
    ```
-   La regla de margen anterior también sale activa: es normal, rige la más reciente. Los porcentajes se ven con punto (`36.99`). **Deténgase** si la versión no es 8 o falta alguna de las cuatro reglas: no siga con el paso 4.
+   La regla de margen anterior también sale activa: es normal, rige la más reciente. Los porcentajes se ven con punto (`36.99`). **Deténgase** si la versión es menor que la que exige el código o falta alguna de las cuatro reglas: no siga con el paso 4.
 
    **Qué cambia desde este paso, aunque la aplicación anterior siga activa:**
    - El margen mínimo pasa a 27 % del precio con IVA. Si antes regía 20, con los precios y costos iniciales, la batería EL-401 de un taller sube de $365.800 a $379.500 y el alternador EL-402 de $655.500 a $680.900 (pedidos pequeños).
@@ -366,7 +481,7 @@ COMMIT;
 - **Si sale bien** verá `UPDATE 1` y `UPDATE 3`. Si lo repite, `UPDATE 0` dos veces: es normal, ya estaba hecho.
 - Si el segundo `UPDATE` da menos de 3, gerencia cambió o desactivó un tramo. El que siga activo se desactiva en *Precios y reglas* de la aplicación nueva; la anterior no puede (422), y entonces hay que hacerlo con SQL.
 - Vuelve a regir la regla de margen activa con `vigente_desde` más reciente que quede; los precios ya cotizados no cambian.
-- **Compruebe** con el SQL del paso 2: `activo` en `False` para esas cuatro reglas, y `precio_minimo('EL-401')` con el margen anterior (332400 si era 20 %). La versión sigue en 8: es correcto.
+- **Compruebe** con el SQL del paso 2: `activo` en `False` para esas cuatro reglas, y `precio_minimo('EL-401')` con el margen anterior (332400 si era 20 %). La versión de la base no cambia: es correcto.
 
 **2. También los servidores.** Compruebe que la imagen existe y escriba el SHA anotado en `/carsystem/prod/app/imagen` («Si *Desplegar* falla», paso 2). Eso solo cambia los servidores que arranquen después. Para reemplazar los que ya están funcionando, inicie un reemplazo con el comando de abajo y espere `Successful`, que se consulta con el comando del paso 1 de esa sección. Sin probar en este repositorio:
 ```bash
@@ -413,4 +528,5 @@ Abre http://127.0.0.1:8080. Con `DATABASE_URL` en `.env` el backend usa Supabase
 4. **Conexión de la API:** en `.env`, `DATABASE_URL=postgresql://carsystem_api.<ref>:<contraseña>@aws-0-us-west-2.pooler.supabase.com:5432/postgres?sslmode=require`.
 5. **Migración v5.** Esta versión de la aplicación exige la versión de esquema 5 (la API se niega a arrancar con una menor): ejecute `DATABASE_URL_ADMIN=… python -m app.db.cargar` otra vez, que aplica v4 y v5 de forma idempotente, antes de arrancar la aplicación contra Supabase.
 6. **Migraciones v6 (fotos, ADR-008) y v7 (campañas y preguntas de la IA).** El mismo comando aplica las que falten.
-7. **Migración v8 (descuento por volumen y margen, ADR-010).** La versión actual exige la 8. Lea antes «Publicar el descuento por volumen y la página Marketing»: cambia precios.
+7. **Migración v8 (descuento por volumen y margen, ADR-010).** Lea antes «Publicar el descuento por volumen y la página Marketing»: cambia precios.
+8. **Migración del pedido web (ADR-009).** El mismo comando la aplica, después de la v8. Lea antes «Publicar el pedido web».
