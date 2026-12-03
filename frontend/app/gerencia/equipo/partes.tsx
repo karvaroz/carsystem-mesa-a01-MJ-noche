@@ -1,35 +1,13 @@
 "use client"
 
-// Piezas de los formularios de Equipo y Proceso: texto largo, fila que se elige de una lista y quitar sin perder el foco.
+// Piezas de los formularios de Equipo y Proceso: fila que se elige de una lista y quitar sin perder el foco.
 import { flushSync } from "react-dom"
 
 import { Insignia } from "@/components/insignia"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
-import { Textarea } from "@/components/ui/textarea"
-import { ApiError } from "@/lib/api"
 import type { Fila } from "@/lib/equipo"
-
-/** Para DialogoFormulario: ancho en el escritorio, y si es largo se desplaza por dentro. */
-export const ANCHO = "max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-2xl"
-
-/** El navegador cuenta los espacios y la API no: sin esto, un nombre de solo espacios recibiría un error en inglés. */
-export function exigirTexto(que: string, texto: string, minimo: number) {
-  if (texto.trim().length < minimo) throw new ApiError(`${que}: escriba al menos ${minimo} caracteres.`, 422)
-}
-
-/** Texto que ocupa varias líneas en pantalla pero es uno solo: la API no admite saltos de línea. */
-export function AreaTexto({ id, etiqueta, valor, cambiar, ...props }: {
-  id: string; etiqueta: string; valor: string; cambiar: (v: string) => void
-} & Omit<React.ComponentProps<"textarea">, "id" | "value" | "onChange">) {
-  return (
-    <div className="grid min-w-0 grid-cols-1 gap-1.5">
-      <Label htmlFor={id}>{etiqueta}</Label>
-      <Textarea id={id} rows={2} className="min-h-9" value={valor} onChange={(e) => cambiar(e.target.value.replace(/\s*[\r\n]+/g, " "))} {...props} />
-    </div>
-  )
-}
 
 /** El botón de quitar desaparece con su fila: el foco pasa al de agregar, que pudo estar inactivo hasta ese momento. */
 export function quitarYEnfocar(quitar: () => void, agregar: HTMLButtonElement | null) {

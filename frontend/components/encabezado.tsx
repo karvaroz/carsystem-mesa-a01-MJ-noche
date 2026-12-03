@@ -45,6 +45,7 @@ const GERENCIA = [
     { href: "/gerencia/conocimiento/", texto: "Preguntas de la IA" },
     { href: "/gerencia/usuarios/", texto: "Usuarios" },
     { href: "/gerencia/auditoria/", texto: "Auditoría" },
+    { href: "/gerencia/diagnostico/", texto: "Diagnóstico" },
   ] },
 ]
 const boton = "flex h-10 items-center gap-2 rounded-xl border border-line bg-white px-3 text-sm font-semibold text-navy hover:border-[#c9d5df]"
