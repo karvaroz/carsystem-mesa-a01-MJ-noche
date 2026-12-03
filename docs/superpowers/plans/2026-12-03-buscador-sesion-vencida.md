@@ -1,6 +1,6 @@
 # TASK-BUSCADOR-01: keep the form when the session expires during the customer search
 
-**Type:** BUGFIX · **Status:** DONE, accepted by Karina Vargas Rios on 2026-12-03 in the conversation, after local verification by the independent reviewer; not merged or deployed · **Addresses:** non-blocking note 2 of the [PQR review](2026-12-03-pqr.md#independent-review-k024-k025) · **Base:** `claude/pqr` at `394d132`; merge after it
+**Type:** BUGFIX · **Status:** DONE, accepted by Karina Vargas Rios on 2026-12-03 in the conversation, after local verification by the independent reviewer; merged into `main` in PR 45 (`c1db166`), not deployed · **Addresses:** non-blocking note 2 of the [PQR review](2026-12-03-pqr.md#independent-review-k024-k025) · **Base:** `claude/pqr` at `394d132`; merge after it
 
 **Root cause.** `BuscadorCliente` passed every error to `useManejarError`, which answers a 401 with `router.push("/login/…")`. That unmounts the form, and `useAvisoSinGuardar` covers only link clicks and page unload.
 
@@ -28,8 +28,8 @@ justification: "The node --test suite does not render React components; a perman
 risk_accepted: "No automated test stops this defect from coming back."
 approver: "Karina Vargas Rios"
 granted_at: "2026-12-03"
-expires_at: "2026-12-10"
-review_at: "2026-12-10"
+expires_at: "2026-12-31"   # extended from 2026-12-10 by the approver on 2026-12-03, with APR-LOGIN-01
+review_at: "2026-12-31"
 ```
 
 ## Evidence (local, 2026-12-03)
@@ -63,9 +63,11 @@ The script, on each screen and width: types the message or description; simulate
 A separate agent session, read only, approved `c254c90` and then its correction `10369bc`, with a security pass without findings. It rebuilt the interface from the source (identical to the committed `out`), ran the checks of RUN-11 and the browser script (60 of 60), and wrote its own script: the first version failed 6 checks on `394d132`, and the final one passes 48 of 48, including late answers, two 401 in a row and a network failure.
 
 - Corrected after the first review: the message was not linked to the field, and this file said `main` instead of `origin/main`.
-- Open, non-blocking: the known limit above, and WVR-BUSCADOR-01, which needs a renewal or a permanent test by 2026-12-10.
+- Open, non-blocking: the known limit above, and WVR-BUSCADOR-01, which needs a renewal or a permanent test by 2026-12-31.
 - Not verified: CI, staging, production, other browsers and a real screen reader.
 
 ## Found outside this task (not fixed)
+
+Fixed later in [TASK-LOGIN-01](2026-12-03-bucle-ingreso.md).
 
 With an expired session, any page that calls `router.push("/login/…")` enters an endless loop between `/login/` and that page (seen in run 09). `ProveedorSesion` keeps the old user after a 401, and `app/login/page.tsx` sends anyone with a user back. Both files are the same on `origin/main` (`8faeaf4`).
