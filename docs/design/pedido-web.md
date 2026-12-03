@@ -73,11 +73,11 @@ stateDiagram-v2
 | BR-12 | **Disponible = saldo − reservado.** Reservado es la suma de los pedidos abiertos que están confirmados o cuya `reservado_hasta` no ha pasado. Nunca se muestra menos de 0 |
 | BR-13 | La reserva sin confirmar dura hasta [PD-03]. Al vencer libera las unidades, pero **no cancela el pedido**: sigue en la bandeja con aviso |
 | BR-14 | Confirmar un pedido revisa **siempre** las unidades de todos sus productos, aunque la reserva siga activa: hacen falta saldo − lo apartado por **otros pedidos confirmados**. Lo que apartan otros pedidos sin confirmar no lo impide. Si no alcanza, 409 con el producto y las unidades que quedan. Cambió con BR-19 (2026-12-02) |
-| BR-15 | Cerrar una venta, propia o de mostrador, no puede usar unidades apartadas por **otros** pedidos confirmados. Las de pedidos sin confirmar, solo con BR-19 |
+| BR-15 | Cerrar una venta, propia o de mostrador, no puede usar unidades apartadas por **otros** pedidos confirmados. Las de pedidos sin confirmar, solo con BR-19, salvo para entregar las unidades de un pedido propio ya confirmado |
 | BR-16 | Al crear el pedido se cancelan los recordatorios pendientes |
 | BR-17 | Domicilio solo en Medellín, Bello, Itagüí, Envigado y Sabaneta [H: `data/conocimiento.csv`]. Los demás recogen en el local |
 | BR-18 | WhatsApp no prepara ni confirma una compra si algún producto no alcanza, contando lo que apartan otros pedidos (la misma cuenta de BR-15). Se le dice al cliente qué producto y cuántas unidades quedan, no se asigna vendedor y la conversación vuelve a `abierta`: hace falta otro resumen para comprar. Decisión del dueño del 2026-12-02, posterior a la aprobación de este diseño |
-| BR-19 | Al cerrar una venta, el personal puede usar unidades apartadas por **otros** pedidos **sin confirmar**, después de un aviso que dice cuántas y de qué producto. La auditoría del cierre guarda los productos, las unidades usadas y las solicitudes afectadas. Esos pedidos no se cancelan: siguen en la bandeja y confirmarlos vuelve a revisar las unidades (BR-14). Solo vale para el cierre del personal: el catálogo, el precio automático, WhatsApp y los pedidos web nuevos siguen respetando lo apartado. Decisión del dueño del 2026-12-02, posterior a la aprobación de este diseño; modifica BR-15 |
+| BR-19 | Al cerrar una venta, el personal puede usar unidades apartadas por **otros** pedidos **sin confirmar**, después de un aviso que dice cuántas usaría, de cuántas apartadas y de qué producto. Las unidades de un pedido propio confirmado no necesitan aviso; las que se agreguen al cerrarlo, sí. La auditoría del cierre guarda los productos, las unidades usadas y las solicitudes afectadas. Esos pedidos no se cancelan: siguen en la bandeja y confirmarlos vuelve a revisar las unidades (BR-14). Solo vale para el cierre del personal: el catálogo, el precio automático, WhatsApp y los pedidos web nuevos siguen respetando lo apartado. Decisión del dueño del 2026-12-02, posterior a la aprobación de este diseño; modifica BR-15 |
 | BR-20 | Desde una misma conexión se crean como máximo 3 pedidos web en 24 horas. Conexión: la IPv4 completa o la red /64 en IPv6. Solo cuentan los pedidos creados: repetir uno que ya existe o fallar no gasta el límite. Las direcciones de más de 24 horas se borran al crear el siguiente pedido. Decisión del dueño del 2026-12-02, posterior a la aprobación de este diseño |
 
 **Cuál se puede confirmar cuando no alcanza para todos (BR-14):** el primero que confirme el personal. Ejemplo: hay 12 unidades, los pedidos A y B apartan 6 cada uno y el mostrador vende 6 (BR-19). Quedan 6 para dos pedidos.
@@ -99,7 +99,8 @@ Si se descontara lo que apartan todos, A y B se bloquearían entre sí aunque al
 | El agente de WhatsApp cambia el carrito mientras el cliente confirma | Bloqueo de la fila y comparación de `total_esperado`: gana uno y el otro recibe un mensaje claro |
 | Un conteo físico deja el saldo por debajo de lo reservado | Disponible = 0; la bandeja marca el faltante |
 | Ese conteo deja menos unidades que las de los pedidos **confirmados** | Ninguno de esos pedidos se puede cerrar como venta (BR-15: las unidades de cada uno están apartadas por los otros) hasta que el personal cancele alguno o registre una entrada |
-| Se cierra la venta de un pedido confirmado mientras otro sin confirmar aparta las mismas unidades | Sale el aviso de BR-19 y el personal decide; el otro pedido queda en la bandeja |
+| Se cierra la venta de un pedido confirmado mientras otro sin confirmar aparta las mismas unidades | Se entrega sin aviso: sus unidades ya son suyas. Si al cerrar se agregan otras que están apartadas, sale el aviso de BR-19 solo por esas. Ejemplo: saldo 12, pedido propio confirmado de 5 y otro sin confirmar de 7; cerrar 5 no avisa y cerrar 6 avisa por 1. El otro pedido queda en la bandeja |
+| Hay más de 100 solicitudes en una lista de la bandeja | La lista se corta en 100 filas. Los pedidos web van primero en `abiertas`, y en `pendientes` solo los que todavía apartan unidades, para que muchos pedidos falsos vencidos no tapen una solicitud urgente. La página lo avisará (tarea de pantallas) |
 | Alguien confirma un pedido mientras el mostrador lee el aviso de BR-19 | El cierre vuelve a revisar: esas unidades ya están protegidas y da 409 sin ofrecer la opción |
 | Make caído | El pedido queda guardado y visible en la bandeja. La página no afirma que salió un correo |
 | `SECRET_KEY` cambia | Los enlaces anteriores dejan de servir (ya pasa con los de baja) |
@@ -137,7 +138,7 @@ Si se descontara lo que apartan todos, A y B se bloquearían entre sí aunque al
 | Catálogo y ficha (`disponible`) | `saldo_actual` | `disponible_actual` |
 | Precio automático (`_motivo_bandeja`) | `saldo_actual` | `disponible_actual` |
 | Agente de WhatsApp (carrito, alternativas, existencias que muestra) | saldo | `disponible_actual` |
-| Cierre ganado | saldo | saldo − reservado por **otros** pedidos; con el aviso aceptado, saldo − reservado por otros **confirmados** (BR-19) |
+| Cierre ganado | saldo | saldo − reservado por **otros** pedidos, salvo las unidades de un pedido propio confirmado; con el aviso aceptado, saldo − reservado por otros **confirmados** (BR-19) |
 | Confirmar un pedido | — | saldo − reservado por otros **confirmados** (BR-14) |
 | Bandeja y Existencias | saldo | saldo y, aparte, reservado |
 | Reorden (BR-05) | saldo | sin cambio |
@@ -186,7 +187,7 @@ El enlace es `{APP_URL}/pedido/#<token>`, con token `firmar("pedido:<solicitud_i
 | Ruta que cambia | Cambio |
 |---|---|
 | `POST /api/solicitudes` | Con precio, agrega `pedido_url` |
-| `GET /api/bandeja` | Cada solicitud agrega `condicion_pago` y `dias_credito` del cliente, y `pedido` con los datos de entrega y `telefono_verificado` (`null` si no hay pedido o está cerrada). Cada producto agrega `reservado_otros` y `reservado_otros_confirmado`. Los pedidos por confirmar salen en `pendientes`, primero |
+| `GET /api/bandeja` | Cada solicitud agrega `condicion_pago` y `dias_credito` del cliente, y `pedido` con los datos de entrega y `telefono_verificado` (`null` si no hay pedido o está cerrada). Cada producto agrega `reservado_otros` y `reservado_otros_confirmado`. Los pedidos por confirmar salen en `pendientes`, primero si la reserva sigue activa; en `abiertas`, los pedidos web van primero y los confirmados antes que los demás. Máximo 100 filas por lista |
 | `POST /api/solicitudes/{id}/cierre` | Aplica BR-15; el 409 dice cuántas unidades están reservadas. Agrega `usar_apartadas_sin_confirmar` (BR-19) |
 | Todas las de `/api/` | `Cache-Control: no-store`, salvo que la ruta fije su propio valor |
 | `GET /api/existencias` | Agrega `reservado` |
@@ -223,7 +224,7 @@ Continúa la numeración de [threat-model.md](../security/threat-model.md). Nive
 | SR-24 | Teléfono y dirección no salen por el enlace, Make, Gemini, KPI ni auditoría; el personal los ve solo con la solicitud abierta, y se borran en el plazo | TH-17 | 14.2 | §5 | Buscar el teléfono en cada salida y en `auditoria` → no aparece |
 | SR-25 | La bandeja marca el teléfono del pedido como no verificado y muestra la condición de pago del cliente | TH-20 | 2.3 | `GET /api/bandeja`, procedimiento de abajo | Pedido de un cliente con crédito → `telefono_verificado: false`, `Crédito` y los días |
 
-**Antes de confirmar un pedido de un cliente con crédito**, el personal **llama a un contacto que ya estaba en el registro de la empresa**, nunca al teléfono del pedido, o exige **pago de contado**. El sistema no guarda un teléfono del cliente: ese contacto se busca fuera de él.
+**Antes de confirmar un pedido de un cliente con crédito, o de cerrarlo como venta** (se puede cerrar sin confirmar), el personal **llama a un contacto que ya estaba en el registro de la empresa**, nunca al teléfono del pedido, o exige **pago de contado**. El sistema no guarda un teléfono del cliente: ese contacto se busca fuera de él.
 
 **Riesgos residuales:**
 - **TH-15:** el límite por conexión (BR-20) frena a quien usa una sola, pero con varias conexiones (2 bastarían si 4 pedidos apartan todo) todavía se puede apartar el inventario hasta que venza la reserva o un asesor cancele. Eso ya no detiene el mostrador (BR-19), pero sí las ventas por la web y por WhatsApp. A cambio, los clientes que comparten una conexión (un taller, una red celular) comparten los 3 pedidos.
@@ -299,7 +300,7 @@ El ejemplo usa el descuento de 5 % para taller [H: `app/db/cargar.py`].
 
 ### Bandeja
 
-El pedido aparece primero en «Requieren acción», con la etiqueta **Pedido web**. Muestra entrega, teléfono, dirección, notas y hasta cuándo están apartadas las unidades. Botones: **Confirmar pedido**, **Cerrar solicitud** (venta entregada o perdida). Una vez confirmado pasa a «Por cerrar». Con la reserva vencida muestra «Reserva vencida: revise existencias». Junto al teléfono dice que no está verificado y, si el cliente tiene crédito, recuerda el procedimiento de §7. Si el cierre responde con `campos.usar_apartadas_sin_confirmar`, muestra ese texto y ofrece vender de todos modos (BR-19).
+El pedido aparece primero en «Requieren acción» mientras su reserva siga activa, con la etiqueta **Pedido web**. Muestra entrega, teléfono, dirección, notas y hasta cuándo están apartadas las unidades. Botones: **Confirmar pedido**, **Cerrar solicitud** (venta entregada o perdida). Una vez confirmado pasa a «Por cerrar». Con la reserva vencida muestra «Reserva vencida: revise existencias». Junto al teléfono dice que no está verificado y, si el cliente tiene crédito, recuerda el procedimiento de §7. Si el cierre responde con `campos.usar_apartadas_sin_confirmar`, muestra ese texto y ofrece vender de todos modos (BR-19).
 
 ### Accesibilidad y celular
 

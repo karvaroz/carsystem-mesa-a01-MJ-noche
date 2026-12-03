@@ -14,7 +14,7 @@ from app.ia import gemini
 from app.integraciones import make, seguimiento
 from app.reglas import campanas
 from app.reglas.fotos import fotos_de
-from app.reglas.pedidos import exigir_unidades_de_venta, sql_apartado_por_otros
+from app.reglas.pedidos import confirmado_propio, exigir_unidades_de_venta, sql_apartado_por_otros
 from app.reglas.precio import TOTAL_MAXIMO, TotalFueraDeRango, cotizar
 
 router = APIRouter(prefix="/api", tags=["solicitudes"])
@@ -328,11 +328,14 @@ def bandeja(estado: Literal["pendientes", "abiertas", "cerradas"] = "pendientes"
     orden = f"{ORDEN_URGENCIA}, s.first_message_at, s.solicitud_id"
     if estado == "pendientes":
         # Una solicitud cerrada nunca vuelve a la bandeja, aunque su correo siga pendiente.
-        por_confirmar = "(pe.solicitud_id IS NOT NULL AND pe.confirmado_en IS NULL)"  # pedido web: va primero
+        por_confirmar = "(pe.solicitud_id IS NOT NULL AND pe.confirmado_en IS NULL)"
         where = f"(s.estado = 'en_bandeja' OR (s.estado = 'precio_enviado' AND (s.envio_pendiente OR {por_confirmar})))"
-        orden = f"{por_confirmar} DESC, {orden}"
+        # Primero los pedidos que todavía apartan unidades; los vencidos, en su orden: muchos no deben tapar lo urgente.
+        orden = f"({por_confirmar} AND pe.reservado_hasta > now()) DESC, {orden}"
     elif estado == "abiertas":
         where = "s.estado = 'precio_enviado'"
+        # Un pedido confirmado solo aparece aquí y aparta unidades hasta que se cierre: no puede quedar fuera de las 100 filas.
+        orden = f"CASE WHEN pe.confirmado_en IS NOT NULL THEN 0 WHEN pe.solicitud_id IS NOT NULL THEN 1 ELSE 2 END, {orden}"
     else:
         where, orden = "s.estado IN ('ganada', 'perdida')", "ci.creado_en DESC, ci.cierre_id DESC"
         if resultado:
@@ -495,6 +498,7 @@ def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obte
         t = ahora()
         valor, apartadas = None, {}
         if datos.resultado == "ganada":
+            propio = confirmado_propio(conn, sid)  # antes de agregar productos: lo agregado no está apartado para este cliente
             if datos.items_adicionales:
                 adicionales = [i.model_dump() for i in datos.items_adicionales]
                 lineas, _, _ = cotizar(conn, cfg, s["segmento"], adicionales)
@@ -506,7 +510,7 @@ def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obte
                     [(sid, l.sku, l.cantidad, l.precio_unitario) for l in lineas])
             items = filas(conn.execute("SELECT sku, SUM(cantidad) AS cantidad, SUM(cantidad * precio_unitario)::BIGINT AS valor"
                                        " FROM solicitud_items WHERE solicitud_id = ? GROUP BY sku", (sid,)).fetchall())
-            apartadas = exigir_unidades_de_venta(conn, sid, items, datos.usar_apartadas_sin_confirmar)
+            apartadas = exigir_unidades_de_venta(conn, sid, items, propio, datos.usar_apartadas_sin_confirmar)
             valor = sum(it["valor"] for it in items)
             if valor > TOTAL_MAXIMO:
                 raise TotalFueraDeRango("El valor de la venta supera el máximo permitido. Divida el pedido.")

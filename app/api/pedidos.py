@@ -120,6 +120,7 @@ def crear_pedido(datos: PedidoIn, request: Request, response: Response, sid: int
             respuesta["plazo"] = plazo
     finally:  # el pedido ya está guardado: se avisa aunque falle la respuesta, y un aviso que falla no la cambia
         if creado:
+            conn.close()  # ya no hace falta: cada aviso abre la suya y así hay una sola a la vez
             _avisar(cfg, sid, datos.entrega, plazo)
     if not creado:
         response.status_code = 200
@@ -132,7 +133,7 @@ def confirmar_pedido(sid: int, conn=Depends(obtener_conn), u=Depends(personal)):
 
 
 def _avisar(cfg, sid: int, entrega: str, plazo: str) -> None:
-    """Un intento por aviso, cada uno con su conexión: la de la petición pudo caerse. Nunca lanza."""
+    """Un intento por aviso, cada uno con su conexión: que se caiga una no afecta al otro. Nunca lanza."""
     for aviso in (_avisar_al_personal, _avisar_al_cliente):
         try:
             with closing(conectar(cfg)) as conn:

@@ -31,7 +31,7 @@
 | `POST /api/seguimiento/baja` | público (token firmado del correo) | solicitudes | `{token}` → 200 | SEC-11 |
 | `POST /api/auth/login` | público | usuarios, sesiones | `{usuario, contrasena}` → 200 + cookie | SEC-01 |
 | `POST /api/auth/logout` | asesor, gerencia | sesiones | → 204 | SEC-01 |
-| `GET /api/bandeja?estado` | asesor, gerencia | solicitudes, solicitud_items, clientes | → lista con urgencia, borrador, antigüedad, `condicion_pago`, `dias_credito` y `pedido` (ver «Pedido web: personal»). `pendientes` empieza por los pedidos web sin confirmar | R1-08, RP-01 |
+| `GET /api/bandeja?estado` | asesor, gerencia | solicitudes, solicitud_items, clientes | → lista con urgencia, borrador, antigüedad, `condicion_pago`, `dias_credito` y `pedido` (ver «Pedido web: personal»). Como máximo 100 filas por lista. `pendientes` empieza por los pedidos web sin confirmar con la reserva activa (los vencidos van en el orden normal). `abiertas` empieza por los pedidos web: primero los confirmados y después los demás | R1-08, RP-01 |
 | `PATCH /api/solicitudes/{id}/borrador` | asesor, gerencia | solicitudes, auditoria | `{borrador}` → 200 | R1-08 |
 | `POST /api/solicitudes/{id}/confirmar` | asesor, gerencia | solicitudes, reglas_precio, auditoria | → 200 `{precio, vigencia_hasta}`; precio calculado por la API; llama a Make | R1-08, BR-01 |
 | `POST /api/solicitudes/{id}/pedido/confirmar` | asesor, gerencia | pedidos, movimientos_stock, auditoria | Sin cuerpo → 200 `{confirmado_en}`; repetirlo devuelve la misma fecha. 404 sin pedido web; 409 si la solicitud está cerrada o no alcanzan las unidades (BR-14) | RP-06 |
@@ -65,11 +65,11 @@
 
 - **`pedido` en la bandeja:** `{entrega, telefono, telefono_verificado, municipio, direccion, notas, creado_en, reservado_hasta, reserva_vencida, confirmado_en}`. Es `null` sin pedido web y en toda solicitud cerrada (SR-18). `telefono_verificado` es siempre `false`: lo escribió quien tenía el enlace (SR-25). `reserva_vencida` es `false` si el pedido está confirmado.
 - **Productos de la bandeja:** `existencias` es el saldo físico. `reservado_otros` son las unidades que apartan los pedidos activos de otras solicitudes, y `reservado_otros_confirmado`, la parte de los confirmados.
-- **Vender lo apartado sin confirmar (BR-19):** si la venta no alcanza **solo** por pedidos sin confirmar, el 409 trae una marca que la página puede reconocer. Repetir el cierre con `usar_apartadas_sin_confirmar: true` (booleano estricto) lo completa. Vale para todos los productos del cierre, también `items_adicionales`: si a uno no le alcanza el saldo menos lo confirmado por otros, el 409 no trae la marca y no se vende nada.
+- **Vender lo apartado sin confirmar (BR-19):** si la venta no alcanza **solo** por pedidos sin confirmar, el 409 trae una marca que la página puede reconocer, con las unidades que usaría y las que hay apartadas. Las unidades de un pedido propio **confirmado** se entregan sin aviso; lo que se agregue al cerrarlo, no. Repetir el cierre con `usar_apartadas_sin_confirmar: true` (booleano estricto) lo completa. Vale para todos los productos del cierre, también `items_adicionales`: si a uno no le alcanza el saldo menos lo confirmado por otros, el 409 no trae la marca y no se vende nada.
 
 ```json
 {"error": {"codigo": "CONFLICTO", "mensaje": "No hay existencias suficientes de FR-101 (quedan 12, 6 reservadas para otros pedidos).",
-           "campos": {"usar_apartadas_sin_confirmar": "Unidades apartadas por pedidos sin confirmar: 6 de FR-101."}}}
+           "campos": {"usar_apartadas_sin_confirmar": "Esta venta usaría 2 de las 6 unidades de FR-101 apartadas por pedidos sin confirmar."}}}
 ```
 
 - **Auditoría:** `confirmar_pedido` guarda solo quién y cuándo. Si se usó lo apartado, `cierre_ganada` agrega `apartadas_sin_confirmar: {sku: unidades usadas}` y `pedidos_afectados: [solicitud_id]`: los pedidos sin confirmar que apartaban esos productos.

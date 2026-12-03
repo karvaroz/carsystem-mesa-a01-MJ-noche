@@ -60,27 +60,41 @@ class SinUnidades(HTTPException):
         self.campos = campos
 
 
-def exigir_unidades_de_venta(conn, solicitud_id: int, items: list[dict], usar_sin_confirmar: bool) -> dict:
+def confirmado_propio(conn, solicitud_id: int) -> dict[str, int]:
+    """Unidades por sku del pedido de esta solicitud, si está confirmado. Se lee antes de agregar productos al cierre."""
+    return {f["sku"]: f["cantidad"] for f in conn.execute(
+        "SELECT i.sku, i.cantidad FROM pedidos p JOIN solicitud_items i ON i.solicitud_id = p.solicitud_id"
+        " WHERE p.solicitud_id = ? AND p.confirmado_en IS NOT NULL", (solicitud_id,)).fetchall()}
+
+
+def _aviso_de_uso(usadas: dict[str, int], apartadas: dict[str, int]) -> str:
+    partes = [f"la única unidad de {sku}" if apartadas[sku] == 1 else f"{n} de las {apartadas[sku]} unidades de {sku}"
+              for sku, n in usadas.items()]
+    lista = " y ".join(filter(None, [", ".join(partes[:-1]), partes[-1]]))
+    return f"Esta venta usaría {lista} {'apartada' if list(apartadas.values()) == [1] else 'apartadas'} por pedidos sin confirmar."
+
+
+def exigir_unidades_de_venta(conn, solicitud_id: int, items: list[dict], propio: dict[str, int], usar_sin_confirmar: bool) -> dict:
     """Se llama con el bloqueo global tomado. Lo físico y lo confirmado por otros nunca se pasan por alto; lo apartado sin
-    confirmar, solo con usar_sin_confirmar. Devuelve lo que se agrega a la auditoría: vacío si no hizo falta usarlo."""
+    confirmar, solo con usar_sin_confirmar. propio (confirmado_propio): esas unidades ya son de este cliente y se entregan sin
+    aviso. Devuelve lo que se agrega a la auditoría: vacío si no hizo falta usar lo apartado."""
     avisos, apartadas, usadas = [], {}, {}
     for it in sorted(items, key=lambda i: i["sku"]):
-        sku, cantidad = it["sku"], it["cantidad"]
+        sku, cantidad, suyas = it["sku"], it["cantidad"], propio.get(it["sku"], 0)
         saldo, otros = saldo_de(conn, sku), reservado_por_otros(conn, sku, solicitud_id)
-        if saldo - otros >= cantidad:
-            continue
-        avisos.append(f"No hay existencias suficientes de {sku} (quedan {saldo}"
-                      + (f", {otros} reservadas para otros pedidos" if otros else "") + ").")
         confirmadas = reservado_por_otros(conn, sku, solicitud_id, solo_confirmados=True)
+        aviso = (f"No hay existencias suficientes de {sku} (quedan {saldo}"
+                 + (f", {otros} reservadas para otros pedidos" if otros else "") + ").")
         if saldo - confirmadas < cantidad:
-            raise HTTPException(409, avisos[-1])
-        apartadas[sku] = otros - confirmadas
-        usadas[sku] = cantidad - max(0, saldo - otros)
+            raise HTTPException(409, aviso)
+        usa = (cantidad - suyas) - max(0, saldo - otros - suyas)
+        if usa > 0:
+            avisos.append(aviso)
+            apartadas[sku], usadas[sku] = otros - confirmadas, usa
     if not usadas:
         return {}
     if not usar_sin_confirmar:
-        raise SinUnidades(avisos[0], {"usar_apartadas_sin_confirmar": "Unidades apartadas por pedidos sin confirmar: "
-                                      + ", ".join(f"{n} de {sku}" for sku, n in apartadas.items()) + "."})
+        raise SinUnidades(avisos[0], {"usar_apartadas_sin_confirmar": _aviso_de_uso(usadas, apartadas)})
     afectados = conn.execute(
         "SELECT DISTINCT p.solicitud_id FROM pedidos p JOIN solicitudes q ON q.solicitud_id = p.solicitud_id"
         " JOIN solicitud_items i ON i.solicitud_id = p.solicitud_id WHERE i.sku = ANY(?::text[]) AND p.solicitud_id <> ?"

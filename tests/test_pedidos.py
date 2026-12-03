@@ -1121,7 +1121,7 @@ def test_la_venta_avisa_y_puede_usar_lo_apartado_sin_confirmar(cliente, cfg):
     h = entrar(cliente, "asesor1")
     for usar in (None, False):
         r = ganar(cliente, h, venta, usar)
-        assert marca(r) == "Unidades apartadas por pedidos sin confirmar: 6 de FR-101."
+        assert marca(r) == "Esta venta usaría 2 de las 6 unidades de FR-101 apartadas por pedidos sin confirmar."
         assert mensaje_error(r) == "No hay existencias suficientes de FR-101 (quedan 12, 6 reservadas para otros pedidos)."
     assert disponible(conectar(cfg)) == (12, 6, 6) and auditados(cfg, "cierre_ganada") == []
     r = ganar(cliente, h, venta, True)
@@ -1179,7 +1179,7 @@ def test_varios_productos_todo_o_nada(cliente, cfg):
     h = entrar(cliente, "asesor1")
     extra = [{"sku": "FI-601", "cantidad": antes["FI-601"] - 8}]  # libres: saldo − 10
     r = ganar(cliente, h, venta, items_adicionales=extra)
-    assert marca(r) == "Unidades apartadas por pedidos sin confirmar: 10 de FI-601, 6 de FR-101."
+    assert marca(r) == "Esta venta usaría 2 de las 10 unidades de FI-601 y 2 de las 6 unidades de FR-101 apartadas por pedidos sin confirmar."
     # Un tercer producto que no alcanza ni usando lo apartado: no se ofrece ni se vende nada.
     for usar in (False, True):
         r = ganar(cliente, h, venta, usar, items_adicionales=[*extra, {"sku": "FR-102", "cantidad": antes["FR-102"] + 1}])
@@ -1213,8 +1213,7 @@ def test_un_pedido_confirmado_siempre_tiene_sus_unidades(cliente, cfg):
     r = confirmar(cliente, g, a)
     assert r.status_code == 409 and "FR-101 Pastillas de freno delanteras (pide 6, quedan 0)" in mensaje_error(r)
     assert marca(ganar(cliente, g, a, True)) is None  # ni cerrándolo se le quitan las unidades a B
-    assert marca(ganar(cliente, g, b)) == "Unidades apartadas por pedidos sin confirmar: 6 de FR-101."
-    assert ganar(cliente, g, b, True).status_code == 201
+    assert ganar(cliente, g, b).status_code == 201  # sus unidades ya son suyas: se entrega sin aviso
     assert disponible(conectar(cfg))[0] == 0
     # A no queda bloqueado para siempre: cuando entra mercancía, se puede confirmar.
     entra = cliente.post("/api/existencias/FR-101/movimientos", json={"tipo": "entrada", "cantidad": 6, "nota": "Reposición"}, headers=g)
@@ -1229,6 +1228,107 @@ def test_si_se_cancela_el_confirmado_el_otro_se_puede_confirmar(cliente, cfg):
     assert confirmar(cliente, h, a).status_code == 200 and confirmar(cliente, h, b).status_code == 409
     assert cliente.post(f"/api/solicitudes/{a}/cierre", json={"resultado": "perdida", "motivo": "Precio"}, headers=h).status_code == 201
     assert confirmar(cliente, h, b).status_code == 200
+
+
+@pytest.mark.parametrize("usar", [False, True])
+def test_un_pedido_confirmado_se_entrega_sin_aviso(cliente, cfg, usar):
+    propio = con_pedido(cliente, cfg, 5, "a@example.com", confirmado=True)
+    con_pedido(cliente, cfg, 7, "b@example.com")
+    conectar(cfg).execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, nota) VALUES ('FR-101', 'garantia', -7, 'prueba')")
+    r = ganar(cliente, entrar(cliente, "asesor1"), propio, usar)  # queda justo lo suyo, y el otro sigue apartando 7
+    assert r.status_code == 201, r.text
+    assert set(json.loads(auditados(cfg, "cierre_ganada")[0]["despues"])) == {"estado", "motivo", "valor_cop"}
+
+
+def test_un_pedido_confirmado_con_una_unidad_mas_si_avisa(cliente, cfg):
+    propio = con_pedido(cliente, cfg, 5, "a@example.com", confirmado=True)
+    otro = con_pedido(cliente, cfg, 7, "b@example.com")
+    h = entrar(cliente, "asesor1")
+    extra = [{"sku": "FR-101", "cantidad": 1}]
+    assert marca(ganar(cliente, h, propio, items_adicionales=extra)) == (
+        "Esta venta usaría 1 de las 7 unidades de FR-101 apartadas por pedidos sin confirmar.")
+    assert marca(ganar(cliente, h, propio, True, items_adicionales=[{"sku": "FR-101", "cantidad": 8}])) is None  # 13 de 12
+    assert ganar(cliente, h, propio, True, items_adicionales=extra).status_code == 201
+    evento = json.loads(auditados(cfg, "cierre_ganada")[0]["despues"])
+    assert evento["apartadas_sin_confirmar"] == {"FR-101": 1} and evento["pedidos_afectados"] == [otro]
+
+
+def test_un_pedido_confirmado_con_otro_producto_apartado_si_avisa(cliente, cfg):
+    conn = conectar(cfg)
+    propio = con_pedido(cliente, cfg, 5, "a@example.com", confirmado=True)
+    otro = con_pedido(cliente, cfg, 7, "b@example.com")
+    agregar_item(conn, otro, "FI-601", disponible(conn, "FI-601")[0])
+    h = entrar(cliente, "asesor1")
+    extra = [{"sku": "FI-601", "cantidad": 2}]
+    assert marca(ganar(cliente, h, propio, items_adicionales=extra)).startswith("Esta venta usaría 2 de las ")
+    assert "FR-101" not in marca(ganar(cliente, h, propio, items_adicionales=extra))
+    assert ganar(cliente, h, propio, True, items_adicionales=extra).status_code == 201
+    evento = json.loads(auditados(cfg, "cierre_ganada")[0]["despues"])
+    assert evento["apartadas_sin_confirmar"] == {"FI-601": 2} and evento["pedidos_afectados"] == [otro]
+
+
+def test_un_pedido_sin_confirmar_si_avisa_al_cerrarlo(cliente, cfg):
+    a, _ = (con_pedido(cliente, cfg, 6, f"{x}@example.com") for x in "ab")
+    conectar(cfg).execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, nota) VALUES ('FR-101', 'garantia', -6, 'prueba')")
+    assert "6 de las 6 unidades" in marca(ganar(cliente, entrar(cliente, "asesor1"), a))
+
+
+def test_un_conteo_bajo_no_deja_entregar_lo_confirmado_por_otro(cliente, cfg):
+    a, b = (con_pedido(cliente, cfg, 5, f"{x}@example.com", confirmado=True) for x in "ab")
+    con_pedido(cliente, cfg, 2, "c@example.com")
+    conectar(cfg).execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, nota) VALUES ('FR-101', 'garantia', -3, 'prueba')")
+    h = entrar(cliente, "asesor1")
+    assert [marca(ganar(cliente, h, x, True)) for x in (a, b)] == [None, None]  # 9 − 5 del otro < 5
+
+
+def test_el_aviso_con_una_sola_unidad_apartada(cliente, cfg):
+    conn = conectar(cfg)
+    venta = cotizar(cliente, 12)["id"]
+    a = con_pedido(cliente, cfg, 1, "a@example.com")
+    h = entrar(cliente, "asesor1")
+    assert marca(ganar(cliente, h, venta)) == "Esta venta usaría la única unidad de FR-101 apartada por pedidos sin confirmar."
+    agregar_item(conn, a, "FI-601", 3)
+    extra = [{"sku": "FI-601", "cantidad": disponible(conn, "FI-601")[0]}]
+    assert marca(ganar(cliente, h, venta, items_adicionales=extra)) == (
+        "Esta venta usaría 3 de las 3 unidades de FI-601 y la única unidad de FR-101 apartadas por pedidos sin confirmar.")
+
+
+def cien_iguales(cfg, sid, con_pedido_vencido=False) -> None:
+    """100 copias más antiguas de una cotización. Como administrador y sin triggers: el reloj de v3 no deja elegir la fecha."""
+    with psycopg.connect(cfg.database_url_admin) as admin:
+        admin.execute("SET session_replication_role = replica")
+        ids = admin.execute(
+            "INSERT INTO carsystem.solicitudes (cliente_id, canal, estado, valor_cotizado, vigencia_hasta, first_message_at, price_sent_at,"
+            " autoriza_datos) SELECT cliente_id, canal, estado, valor_cotizado, vigencia_hasta, first_message_at - interval '1 day',"
+            " price_sent_at, true FROM carsystem.solicitudes, generate_series(1, 100) WHERE solicitud_id = %s RETURNING solicitud_id", (sid,)).fetchall()
+        if con_pedido_vencido:
+            admin.execute("INSERT INTO carsystem.pedidos (solicitud_id, entrega, telefono, total_cop, autoriza_datos_en, reservado_hasta)"
+                          " SELECT x, 'recoger', '3001112233', 128000, now(), now() - interval '1 minute' FROM unnest(%s::bigint[]) x",
+                          ([i[0] for i in ids],))
+
+
+def test_un_pedido_confirmado_no_se_pierde_entre_cien_cotizaciones(cliente, cfg):
+    cien_iguales(cfg, cotizar(cliente, correo="viejo@example.com")["id"])
+    sin_confirmar, cot = cotizar(cliente, correo="s@example.com"), cotizar(cliente, correo="otro@example.com")
+    assert pedir(cliente, sin_confirmar).status_code == pedir(cliente, cot).status_code == 201
+    h = entrar(cliente, "asesor1")
+    assert confirmar(cliente, h, cot["id"]).status_code == 200
+    abiertas = cliente.get("/api/bandeja", params={"estado": "abiertas"}).json()
+    assert len(abiertas) == 100 and [s["id"] for s in abiertas[:2]] == [cot["id"], sin_confirmar["id"]]
+    assert (abiertas[0]["pedido"]["telefono"], abiertas[0]["pedido"]["direccion"]) == ("3001112233", "Calle 10 # 20-30")
+    resto = [(s["first_message_at"], s["id"]) for s in abiertas[2:]]
+    assert resto == sorted(resto) and not [s for s in abiertas[2:] if s["pedido"]]
+
+
+def test_cien_pedidos_vencidos_no_tapan_una_solicitud_urgente(cliente, cfg):
+    cien_iguales(cfg, cotizar(cliente, correo="falso@example.com")["id"], con_pedido_vencido=True)
+    urgente = cliente.post("/api/solicitudes", json=solicitud(vehiculo=None)).json()["id"]
+    conectar(cfg).execute("UPDATE solicitudes SET urgencia = 'alta' WHERE solicitud_id = ?", (urgente,))
+    activo = con_pedido(cliente, cfg, 1, "a@example.com")
+    entrar(cliente, "asesor1")
+    lista = cliente.get("/api/bandeja").json()
+    assert len(lista) == 100 and [s["id"] for s in lista[:2]] == [activo, urgente]
+    assert all(s["pedido"]["reserva_vencida"] for s in lista[2:])
 
 
 def en_orden(cfg, *acciones) -> list:
@@ -1265,6 +1365,25 @@ def test_venta_de_mostrador_y_confirmacion_a_la_vez(cliente, cfg, primero):
         assert disponible(conectar(cfg)) == (12, 12, 0)
 
 
+@pytest.mark.parametrize("primero", ["venta", "pedido"])
+def test_venta_de_mostrador_y_pedido_nuevo_a_la_vez(cliente, cfg, primero):
+    venta, viejo = cotizar(cliente, 12)["id"], con_pedido(cliente, cfg, 4, "a@example.com")
+    nuevo = cotizar(cliente, 8, correo="b@example.com")
+    h = entrar(cliente, "asesor1")
+    acciones = {"venta": lambda: ganar(cliente, h, venta, True), "pedido": lambda: pedir(cliente, nuevo, total=8 * 128000)}
+    orden = [primero, *(k for k in acciones if k != primero)]
+    r = dict(zip(orden, en_orden(cfg, *(acciones[k] for k in orden))))
+    assert r["venta"].status_code == 201 and disponible(conectar(cfg))[0] == 0  # nunca por debajo de 0
+    evento = json.loads(auditados(cfg, "cierre_ganada")[0]["despues"])
+    if primero == "venta":  # el pedido nuevo respeta el saldo: no se crea
+        assert r["pedido"].status_code == 409 and fila_pedido(cfg, nuevo["id"]) is None
+        assert evento["apartadas_sin_confirmar"] == {"FR-101": 4} and evento["pedidos_afectados"] == [viejo]
+    else:  # el pedido existe, queda como afectado y ya no se puede confirmar
+        assert r["pedido"].status_code == 201
+        assert evento["apartadas_sin_confirmar"] == {"FR-101": 12} and evento["pedidos_afectados"] == [viejo, nuevo["id"]]
+        assert confirmar(cliente, h, nuevo["id"]).status_code == 409
+
+
 @pytest.mark.parametrize("accion", ["confirmar", "cerrar"])
 def test_confirmar_y_cerrar_deciden_con_la_solicitud_bloqueada(cliente, cfg, accion):
     """Otro proceso (el agente) tiene la fila: se espera y se lee lo que dejó, no la foto de antes."""
@@ -1297,7 +1416,7 @@ def test_tres_pedidos_falsos_no_impiden_vender_en_el_mostrador(cliente, cfg):
     item, = fila_bandeja(cliente, venta)["items"]
     assert (item["existencias"], item["reservado_otros"], item["reservado_otros_confirmado"]) == (12, 12, 0)
     assert cliente.post(f"/api/solicitudes/{venta}/confirmar", json={"borrador": "Aquí tiene su precio."}, headers=h).status_code == 200
-    assert "12 de FR-101" in marca(ganar(cliente, h, venta))
+    assert "2 de las 12 unidades de FR-101" in marca(ganar(cliente, h, venta))
     assert ganar(cliente, h, venta, True).status_code == 201
     ids = [c["id"] for c in falsos]
     evento = auditados(cfg, "cierre_ganada")[0]
@@ -1342,3 +1461,24 @@ def test_un_aviso_que_falla_no_impide_el_otro(cliente, monkeypatch, caplog, fall
     monkeypatch.setattr(make, "enviar", enviar)
     assert pedir(cliente, cot).status_code == 201
     assert salieron == [sale] and len([x for x in caplog.records if x.levelno >= logging.ERROR]) == 1
+
+
+def test_los_avisos_usan_una_sola_conexion_a_la_vez(cliente, cfg, monkeypatch):
+    cot, vistas = cotizar(cliente), []
+    with psycopg.connect(cfg.database_url_admin, autocommit=True) as admin:
+        def abiertas() -> int:
+            return admin.execute("SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"
+                                 " AND backend_type = 'client backend'").fetchone()[0]
+
+        def enviar(_cfg, tipo, _datos):
+            limite = time.monotonic() + 3  # PostgreSQL tarda un instante en quitar las que se acaban de cerrar
+            while abiertas() > antes + 1 and time.monotonic() < limite:
+                time.sleep(0.02)
+            vistas.append((tipo, abiertas() - antes))
+            return True
+
+        time.sleep(0.5)
+        antes = abiertas()
+        monkeypatch.setattr(make, "enviar", enviar)
+        assert pedir(cliente, cot).status_code == 201
+    assert vistas == [("aviso_asesor", 1), ("pedido", 1)]
