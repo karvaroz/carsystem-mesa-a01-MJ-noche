@@ -202,7 +202,7 @@ def test_respaldo_anterior_a_v4_se_restaura(cliente, cfg, tmp_path, base_vacia):
     respaldo.restaurar(copia, cfg, base_vacia)
     destino = conectar(cfg, base_vacia)
     assert destino.execute("SELECT DISTINCT origen FROM solicitud_items").fetchall() == [{"origen": "web"}]
-    assert destino.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "8"
+    assert destino.execute("SELECT valor FROM meta WHERE clave = 'version_esquema'").fetchone()[0] == "9"
 
 
 @pytest.mark.parametrize("origen, destino, version, ok, textos", [
@@ -225,7 +225,7 @@ def test_comparar_conteos_del_respaldo(origen, destino, version, ok, textos):
     assert all(t in "\n".join(lineas) for t in textos)
 
 
-@pytest.mark.parametrize("version, perder, codigo", [(8, False, 0), (7, False, 0), (7, True, 1)])
+@pytest.mark.parametrize("version, perder, codigo", [(9, False, 0), (7, False, 0), (7, True, 1)])
 def test_probar_respaldo_segun_la_version(cfg, tmp_path, monkeypatch, capsys, version, perder, codigo):
     """Un respaldo de la versión 7 gana al restaurarse las cuatro reglas de v8 y su auditoría: no es un error."""
     from scripts import respaldo

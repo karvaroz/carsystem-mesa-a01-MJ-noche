@@ -23,9 +23,9 @@ from app.config import Config
 
 RAIZ_DB = Path(__file__).resolve().parent.parent.parent / "db"
 V3 = [RAIZ_DB / "v3" / "schema.sql", RAIZ_DB / "v3" / "datos.sql", RAIZ_DB / "v3" / "permisos.sql"]
-MIGRACIONES = [(n, RAIZ_DB / "migraciones" / f"v{n}.sql") for n in (4, 5, 6, 7, 8)]
+MIGRACIONES = [(n, RAIZ_DB / "migraciones" / f"v{n}.sql") for n in (4, 5, 6, 7, 8, 9)]
 ESQUEMA = "carsystem"  # los archivos de v3 nombran el esquema explícitamente
-VERSION = 8
+VERSION = 9
 # Clave del bloqueo de escritura global (equivale a BEGIN IMMEDIATE de SQLite).
 _BLOQUEO_ESCRITURA = 360_001
 _HOSTS_LOCALES = {"", "localhost", "127.0.0.1", "::1"}

@@ -21,6 +21,13 @@ ESPERADO = {
     "hist_publicaciones": 22,
 }
 
+# Pueden crecer cuando gerencia agrega productos o clientes: el conteo de la carga es un mínimo. Las demás tablas son exactas.
+MINIMOS = {"productos", "existencias", "clientes"}
+
+
+def conteo_correcto(tabla: str, real: int, esperado: int) -> bool:
+    return real >= esperado if tabla in MINIMOS else real == esperado
+
 
 def _leer(cfg: Config, nombre: str) -> list[dict]:
     with open(cfg.data_dir / nombre, encoding="utf-8-sig", newline="") as f:
@@ -87,7 +94,8 @@ if __name__ == "__main__":
     print("Base v3 creada y migrada." if creada else "La base ya tenía v3; se aplicó solo lo que faltaba.")
     errores = 0
     for tabla, (real, esperado) in verificar(config).items():
-        ok = real == esperado
+        ok = conteo_correcto(tabla, real, esperado)
         errores += not ok
-        print(f"  {'OK ' if ok else 'ERR'} {tabla}: {real} (esperado {esperado})")
+        meta = f"esperado {esperado} o más" if tabla in MINIMOS else f"esperado {esperado}"
+        print(f"  {'OK ' if ok else 'ERR'} {tabla}: {real} ({meta})")
     sys.exit(1 if errores else 0)
