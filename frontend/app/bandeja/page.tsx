@@ -6,6 +6,8 @@ import type { DriveStep } from "driver.js"
 
 import { useAvisos } from "@/components/avisos"
 import { BotonGuia } from "@/components/boton-guia"
+import { DialogoConversacion } from "@/components/dialogo-conversacion"
+import { DialogoVendedor } from "@/components/dialogo-vendedor"
 import { CargandoTarjetas, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
 import { Fotos } from "@/components/fotos"
 import { Historial } from "@/components/historial"
@@ -69,6 +71,9 @@ export default function Bandeja() {
   const [ocupado, setOcupado] = useState<number | null>(null)
   const [envio, setEnvio] = useState<{ s: SolicitudBandeja; precio: VistaPrecio } | null>(null)
   const [cierre, setCierre] = useState<{ s: SolicitudBandeja; resultado: "ganada" | "perdida"; motivo: string; sku: string; cantidad: string } | null>(null)
+  const [conversacion, setConversacion] = useState<SolicitudBandeja | null>(null)
+  const [cambioVendedor, setCambioVendedor] = useState<SolicitudBandeja | null>(null)
+  const esGerencia = usuario?.rol === "gerencia"
 
   const datos = useMemo(() => ("datos" in r && r.datos) || SIN_DATOS, [r])
   const lista = useMemo(() => {
@@ -167,6 +172,7 @@ export default function Bandeja() {
             {lista.map((s, indice) => {
               const veh = [s.vehiculo_marca, s.vehiculo_linea, s.vehiculo_anio].filter(Boolean).join(" ") || "Vehículo no indicado"
               const enBandeja = s.estado === "en_bandeja"
+              const verConversacion = esGerencia && !!s.tiene_conversacion && <Button variant="outline" onClick={() => setConversacion(s)}>Ver conversación</Button>
               return (
                 <article key={s.id} id={indice === 0 ? "primera-solicitud" : undefined} className="overflow-hidden rounded-2xl border border-line bg-white" aria-labelledby={`t-${s.id}`}>
                   <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[#edf0f3] px-4 py-3.5 sm:px-5">
@@ -221,7 +227,7 @@ export default function Bandeja() {
                       <section aria-label={`Fotos de la solicitud #${s.id}`}>
                         <p className="mb-1 text-[11px] font-extrabold tracking-[.6px] text-[#6d7d8d] uppercase">Fotos</p>
                         <Fotos entidad="solicitudes" entidadId={String(s.id)} nombre={`Solicitud #${s.id}`} fotos={s.fotos}
-                          puedeBorrar={usuario?.rol === "gerencia"} alCambiar={r.recargar} />
+                          puedeBorrar={esGerencia} alCambiar={r.recargar} />
                       </section>
                     </div>
                     {enBandeja ? (
@@ -250,6 +256,7 @@ export default function Bandeja() {
                             setBorradores((previos) => Object.fromEntries(Object.entries(previos).filter(([id]) => Number(id) !== s.id)))
                             avisos.exito("Borrador guardado.")
                           })}>Guardar borrador</Button>
+                        {verConversacion}
                         <Button variant="ghost" className="sm:ml-auto" onClick={() => setCierre({ s, resultado: "perdida", motivo: "", sku: "", cantidad: "1" })}>Cerrar como perdida</Button>
                       </>
                     ) : (
@@ -257,6 +264,8 @@ export default function Bandeja() {
                         <Button variant="acento" onClick={() => setCierre({ s, resultado: "ganada", motivo: "", sku: "", cantidad: "1" })}>Cerrar solicitud</Button>
                         {!!s.envio_pendiente && <Button variant="outline" disabled={ocupado === s.id} title="El sistema no volverá a enviarle esta cotización"
                           onClick={() => accion(s.id, async () => { await api("POST", `/api/solicitudes/${s.id}/correo-manual`); avisos.exito(`#${s.id}: queda como respondida.`) })}>Ya le escribí</Button>}
+                        {verConversacion}
+                        {esGerencia && compraConfirmada(s) && s.estado === "precio_enviado" && <Button variant="outline" onClick={() => setCambioVendedor(s)}>Cambiar vendedor</Button>}
                       </>
                     )}
                   </footer>
@@ -265,6 +274,9 @@ export default function Bandeja() {
             })}
           </div>
           </>}
+
+          {conversacion && <DialogoConversacion s={conversacion} cerrar={() => setConversacion(null)} />}
+          {cambioVendedor && <DialogoVendedor s={cambioVendedor} cerrar={() => setCambioVendedor(null)} guardado={() => { setCambioVendedor(null); r.recargar() }} />}
 
           <Dialog open={envio !== null} onOpenChange={(o) => { if (!o && ocupado === null) setEnvio(null) }}>
             <DialogContent>

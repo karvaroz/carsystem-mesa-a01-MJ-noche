@@ -178,15 +178,40 @@ class Reasignacion(BaseModel):
 @gestion.patch("/solicitudes/{sid}/vendedor")
 def reasignar(sid: int, datos: Reasignacion, conn=Depends(obtener_conn), u=Depends(gerencia)):
     with transaccion(conn, usuario_id=u["id"]):
-        antes = conn.execute("SELECT w.vendedor_id FROM solicitudes s LEFT JOIN conversaciones_whatsapp w ON w.solicitud_id = s.solicitud_id"
-                             " WHERE s.solicitud_id = ? FOR UPDATE OF s", (sid,)).fetchone()
-        if antes is None:
+        # Primero el bloqueo y después la conversación, en sentencias separadas (como _solicitud en app/agente/servicio.py):
+        # quien esperó el bloqueo lee el vendedor que dejó la otra persona, no el de antes.
+        s = conn.execute("SELECT estado FROM solicitudes WHERE solicitud_id = ? FOR UPDATE", (sid,)).fetchone()
+        if s is None:
             raise HTTPException(404, "Solicitud no encontrada.")
-        if not conn.execute("SELECT 1 FROM vendedores WHERE vendedor_id = ?", (datos.vendedor_id,)).fetchone():
+        if s["estado"] in ("ganada", "perdida"):
+            raise HTTPException(409, "Esta solicitud ya está cerrada.")
+        antes = conn.execute("SELECT estado, vendedor_id FROM conversaciones_whatsapp WHERE solicitud_id = ?", (sid,)).fetchone()
+        if antes is None or antes["estado"] != "compra_confirmada":  # al confirmar, el agente asigna por turno y pisaría el cambio
+            raise HTTPException(409, "El cliente todavía no confirma la compra. El vendedor se asigna en ese momento.")
+        # FOR SHARE: nadie lo desactiva entre esta lectura y la asignación.
+        vendedor = conn.execute("SELECT activo FROM vendedores WHERE vendedor_id = ? FOR SHARE", (datos.vendedor_id,)).fetchone()
+        if vendedor is None:
             raise HTTPException(422, "Vendedor no encontrado.")
+        if not vendedor["activo"]:
+            raise HTTPException(409, "Ese vendedor está inactivo. Elija otro.")
         conn.execute("INSERT INTO conversaciones_whatsapp (solicitud_id, vendedor_id) VALUES (?, ?) ON CONFLICT (solicitud_id)"
                      " DO UPDATE SET vendedor_id = EXCLUDED.vendedor_id, actualizado_en = now()", (sid, datos.vendedor_id))
         conn.execute("UPDATE solicitudes SET actualizado_en = ?, actualizado_por = ? WHERE solicitud_id = ?", (ahora(), u["id"], sid))
         auditar(conn, u["id"], "reasignar_vendedor", "solicitudes", sid, {"vendedor_id": antes["vendedor_id"]},
                 {"vendedor_id": datos.vendedor_id})
     return {"id": sid, "vendedor_id": datos.vendedor_id}
+
+
+@gestion.get("/solicitudes/{sid}/conversacion")
+def conversacion(sid: int, conn=Depends(obtener_conn), u=Depends(gerencia)) -> dict:
+    """Los 200 mensajes más recientes, del más viejo al más nuevo. Nunca entrega el número de WhatsApp."""
+    s = conn.execute("SELECT s.estado, w.resumen_ia, w.objeciones_ia FROM solicitudes s"
+                     " LEFT JOIN conversaciones_whatsapp w ON w.solicitud_id = s.solicitud_id WHERE s.solicitud_id = ?", (sid,)).fetchone()
+    if s is None:
+        raise HTTPException(404, "Solicitud no encontrada.")
+    if s["estado"] in ("ganada", "perdida"):
+        raise HTTPException(409, "Esta solicitud ya está cerrada: su conversación no se muestra.")
+    # Por mensaje_id y no por fecha: varios mensajes pueden quedar en el mismo segundo.
+    mensajes = filas(conn.execute("SELECT mensaje_id AS id, rol, texto, requiere_revision AS corregido, creado_en FROM mensajes_whatsapp"
+                                  " WHERE solicitud_id = ? ORDER BY mensaje_id DESC LIMIT 200", (sid,)).fetchall())
+    return {"resumen": s["resumen_ia"], "objeciones": s["objeciones_ia"], "mensajes": mensajes[::-1]}

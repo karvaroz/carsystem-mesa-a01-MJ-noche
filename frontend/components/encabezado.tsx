@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation"
 
 import { useSesion } from "@/components/sesion"
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { api } from "@/lib/api"
 import { useCesta } from "@/lib/cotizacion"
@@ -22,16 +22,23 @@ const EQUIPO = [
   { href: "/existencias/", texto: "Existencias" },
 ]
 const GERENCIA = [
-  { href: "/gerencia/", texto: "Resultados" },
-  { href: "/indicadores/", texto: "Indicadores" },
-  { href: "/gerencia/precios/", texto: "Precios y reglas" },
-  { href: "/gerencia/clientes/", texto: "Clientes" },
-  { href: "/gerencia/rfm/", texto: "Cartera RFM" },
-  { href: "/gerencia/campanas/", texto: "Campañas" },
-  { href: "/marketing/", texto: "Marketing" },
-  { href: "/gerencia/conocimiento/", texto: "Preguntas de la IA" },
-  { href: "/gerencia/usuarios/", texto: "Usuarios" },
-  { href: "/gerencia/auditoria/", texto: "Auditoría" },
+  { grupo: "Resultados", enlaces: [
+    { href: "/gerencia/", texto: "Resultados" },
+    { href: "/indicadores/", texto: "Indicadores" },
+    { href: "/marketing/", texto: "Marketing" },
+  ] },
+  { grupo: "Ventas", enlaces: [
+    { href: "/gerencia/precios/", texto: "Precios y reglas" },
+    { href: "/gerencia/clientes/", texto: "Clientes" },
+    { href: "/gerencia/rfm/", texto: "Cartera RFM" },
+    { href: "/gerencia/campanas/", texto: "Campañas" },
+    { href: "/gerencia/vendedores/", texto: "Vendedores" },
+  ] },
+  { grupo: "Sistema", enlaces: [
+    { href: "/gerencia/conocimiento/", texto: "Preguntas de la IA" },
+    { href: "/gerencia/usuarios/", texto: "Usuarios" },
+    { href: "/gerencia/auditoria/", texto: "Auditoría" },
+  ] },
 ]
 const boton = "flex h-10 items-center gap-2 rounded-xl border border-line bg-white px-3 text-sm font-semibold text-navy hover:border-[#c9d5df]"
 
@@ -44,7 +51,7 @@ export function Encabezado() {
   const activo = (href: string) => (href === "/" || href === "/gerencia/" ? ruta === href : ruta.startsWith(href))
   // La interfaz solo organiza enlaces; el rol lo verifica la API en cada endpoint (SR-03).
   const enlaces = usuario ? EQUIPO : CLIENTE
-  const enGerencia = GERENCIA.some((g) => activo(g.href))
+  const enGerencia = GERENCIA.some((g) => g.enlaces.some((e) => activo(e.href)))
 
   async function salir() {
     await api("POST", "/api/auth/logout").catch(() => {})
@@ -84,12 +91,16 @@ export function Encabezado() {
                   Gerencia ▾
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
-                  <DropdownMenuLabel>Gerencia</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  {GERENCIA.map((g) => (
-                    <DropdownMenuItem key={g.href} asChild className={cn("min-h-9", activo(g.href) && "font-semibold text-navy")}>
-                      <Link href={g.href} aria-current={activo(g.href) ? "page" : undefined}>{g.texto}</Link>
-                    </DropdownMenuItem>
+                  {GERENCIA.map((g, i) => (
+                    <DropdownMenuGroup key={g.grupo} aria-label={g.grupo}>
+                      {i > 0 && <DropdownMenuSeparator />}
+                      <DropdownMenuLabel>{g.grupo}</DropdownMenuLabel>
+                      {g.enlaces.map((e) => (
+                        <DropdownMenuItem key={e.href} asChild className={cn("min-h-9", activo(e.href) && "font-semibold text-navy")}>
+                          <Link href={e.href} aria-current={activo(e.href) ? "page" : undefined}>{e.texto}</Link>
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuGroup>
                   ))}
                 </DropdownMenuContent>
               </DropdownMenu>
