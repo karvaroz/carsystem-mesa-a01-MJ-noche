@@ -6,6 +6,8 @@ import { useSyncExternalStore } from "react"
 
 export type ItemCesta = { sku: string; producto: string; precio_cop: number; cantidad: number }
 export const MAX_ITEMS = 5 // la API acepta hasta 5 referencias por solicitud
+export const MAX_UNIDADES = 50 // por referencia
+const limitar = (n: number) => Math.max(1, Math.min(MAX_UNIDADES, n))
 
 const CLAVE = "carsystem_cotizacion"
 const VACIA: ItemCesta[] = []
@@ -36,20 +38,20 @@ function guardar(items: ItemCesta[]) {
   oyentes.forEach((o) => o())
 }
 
-export function agregar(item: Omit<ItemCesta, "cantidad">): "agregado" | "sumado" | "lleno" {
+export function agregar(item: Omit<ItemCesta, "cantidad">, cantidad = 1): "agregado" | "sumado" | "lleno" {
   const actual = leer()
   const existente = actual.find((i) => i.sku === item.sku)
   if (existente) {
-    guardar(actual.map((i) => (i.sku === item.sku ? { ...i, cantidad: Math.min(50, i.cantidad + 1) } : i)))
+    guardar(actual.map((i) => (i.sku === item.sku ? { ...i, cantidad: limitar(i.cantidad + cantidad) } : i)))
     return "sumado"
   }
   if (actual.length >= MAX_ITEMS) return "lleno"
-  guardar([...actual, { ...item, cantidad: 1 }])
+  guardar([...actual, { ...item, cantidad: limitar(cantidad) }])
   return "agregado"
 }
 
 export function cambiarCantidad(sku: string, cantidad: number) {
-  guardar(leer().map((i) => (i.sku === sku ? { ...i, cantidad: Math.max(1, Math.min(50, cantidad)) } : i)))
+  guardar(leer().map((i) => (i.sku === sku ? { ...i, cantidad: limitar(cantidad) } : i)))
 }
 
 export function quitar(sku: string) {

@@ -145,6 +145,12 @@ function CatalogoContenido() {
     router.push("/solicitud/?" + q)
   }
 
+  function enlaceFicha(sku: string) {
+    const q = new URLSearchParams([["sku", sku], ...Object.entries(vehiculoAplicado).filter(([, x]) => x)])
+    if (campana) q.set("c", campana)
+    return "/repuesto/?" + q
+  }
+
   const resumenVehiculo = [vehiculoAplicado.marca, vehiculoAplicado.linea, vehiculoAplicado.anio].filter(Boolean).join(" ")
 
   return (
@@ -281,7 +287,9 @@ function CatalogoContenido() {
                 </div>
                 <div className="flex flex-1 flex-col p-4">
                   <p className="mb-1 text-[10px] font-extrabold tracking-[.7px] text-[#8a98a6] uppercase">{p.categoria}</p>
-                  <h3 className="mb-1.5 min-h-[38px] text-sm leading-snug font-bold">{p.producto}</h3>
+                  <h3 className="mb-1.5 min-h-[38px] text-sm leading-snug font-bold">
+                    <Link href={enlaceFicha(p.sku)} className="hover:text-navy hover:underline">{p.producto}</Link>
+                  </h3>
                   <p className="text-[11px] text-[#8593a1]">Ref. {p.sku}</p>
                   <p className="mt-2 text-[11px] text-[#6c7b8a]">Marca: {p.marca_repuesto}</p>
                   {p.notas.length > 0 && <p className="mt-1 text-[11px] text-[#6c7b8a]">{p.notas.join(" · ")}</p>}

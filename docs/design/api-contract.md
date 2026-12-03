@@ -23,7 +23,7 @@
 | Método y ruta | Rol | Tablas | Entrada → Salida | Requisitos |
 |---|---|---|---|---|
 | `GET /api/catalogo?marca&linea&anio&q` | público | productos, compatibilidades, saldo_actual | Filtros → lista `{sku, producto, categoria, precio_cop, disponible: bool, requiere_asesor}` (sin cantidades exactas) | R1-05, R5-03 |
-| `GET /api/catalogo/{sku}` | público | productos, compatibilidades, saldo_actual | → ficha con compatibilidades | R1-05 |
+| `GET /api/catalogo/{sku}` | público | productos, compatibilidades, saldo_actual | → ficha con compatibilidades, `especificacion` (puede ser null), `referencia_fabricante` y `garantia_meses`. En cada compatibilidad, `marca` y `linea` llegan como `''` cuando no aplican y `requiere_asesor` como 0/1. Sin proveedor, costo ni cantidades. 404 si el SKU no existe | R1-05 |
 | `POST /api/solicitudes` | público | clientes, solicitudes, solicitud_items, campanas | `{nombre, correo, tipo_cliente, canal, items:[{sku,cantidad}], vehiculo{marca,linea,anio}, mensaje, acepta_ley_1581: true, autoriza_seguimiento, campana?}` (`campana`: `CMP-01` o `WA-CMP01`; un código desconocido se ignora) → 201 `{id, estado, precio?, vigencia_hasta?}` | R1-06, R1-07, NEG-01, SEC-05 |
 | `POST /api/solicitudes/equipo` | asesor, gerencia | clientes, solicitudes, solicitud_items | Como `POST /api/solicitudes`, con `cliente_id` de un cliente conocido **o** `nombre` y `tipo_cliente`; `canal` obligatorio y `correo` opcional. El precio usa el tipo registrado del cliente. Sin correo no hay envío ni seguimiento | R1-06, KPI-04 |
 | `POST /api/seguimiento/baja` | público (token firmado del correo) | solicitudes | `{token}` → 200 | SEC-11 |
