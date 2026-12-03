@@ -282,6 +282,7 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
    python -m scripts.respaldo --restaurar respaldos/<archivo>.json --destino postgresql://postgres:pruebas@127.0.0.1:54333/prueba_respaldo
    docker compose exec postgres-pruebas dropdb -U postgres prueba_respaldo
    ```
+   La última línea borra la copia, que trae datos de producción: ejecútela aunque la restauración falle.
    Si `createdb` dice que no puede conectarse, la base local todavía está arrancando: espere unos segundos y repítalo.
    **Si sale bien** verá `Restaurado respaldos/<archivo>.json`. Todas las filas entran en una sola transacción: si una falla, sale `Traceback` y no queda nada. En ese caso, deténgase.
 
@@ -359,7 +360,7 @@ COMMIT;
 - Vuelve a regir la regla de margen activa con `vigente_desde` más reciente que quede; los precios ya cotizados no cambian.
 - **Compruebe** con el SQL del paso 2: `activo` en `False` para esas cuatro reglas, y `precio_minimo('EL-401')` con el margen anterior (332400 si era 20 %). La versión sigue en 8: es correcto.
 
-**2. También los servidores.** Compruebe que la imagen existe y escriba el SHA anotado en `/carsystem/prod/app/imagen` («Si *Desplegar* falla», paso 2). Eso solo cambia los servidores que arranquen después. Para reemplazar los que ya están funcionando, inicie un reemplazo y espere `Successful` (el mismo comando del paso 1 de esa sección):
+**2. También los servidores.** Compruebe que la imagen existe y escriba el SHA anotado en `/carsystem/prod/app/imagen` («Si *Desplegar* falla», paso 2). Eso solo cambia los servidores que arranquen después. Para reemplazar los que ya están funcionando, inicie un reemplazo con el comando de abajo y espere `Successful`, que se consulta con el comando del paso 1 de esa sección. Sin probar en este repositorio:
 ```bash
 aws autoscaling start-instance-refresh --region us-east-2 --auto-scaling-group-name carsystem-api --preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200,"InstanceWarmup":420}'
 ```
