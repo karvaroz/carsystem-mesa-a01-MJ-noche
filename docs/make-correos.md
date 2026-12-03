@@ -4,7 +4,7 @@ La API **no envía correos**: hace `POST` al webhook de Make (`MAKE_WEBHOOK_URL`
 
 1. **Webhooks › Custom webhook** (copie su URL en `MAKE_WEBHOOK_URL`).
 2. **Router** con una ruta por `tipo` (filtro: `tipo` = valor).
-3. En cada ruta, un módulo de correo: **Gmail › Send an email**, **Microsoft 365 Email**, o **HTTP › Make a request** a la API de un proveedor (por ejemplo Resend). Plan gratuito de Make: 2 escenarios activos y unos 1.000 créditos al mes.
+3. En cada ruta, un módulo de correo: **Microsoft 365 Email (Outlook) › Send an Email** (el que se usa), **Gmail › Send an email**, o **HTTP › Make a request** a la API de un proveedor (por ejemplo Resend). Plan gratuito de Make: 2 escenarios activos y unos 1.000 créditos al mes.
 4. **Duplicados:** si Make tarda o falla, la API reintenta las respuestas pendientes. Para no enviar dos veces, guarde `solicitud_id` + `tipo` en un *Data store* y filtre los repetidos.
 
 `APP_URL` define el dominio de todos los enlaces (nunca se toma del encabezado Host).
