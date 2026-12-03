@@ -21,7 +21,7 @@ d:I[22016,["$2","$3","$4","$5","$6"],""]
 1d:I[53166,["$2","$3","$4","$5","$6"],"BotonWhatsapp"]
 1e:I[47257,["$2","$3","$4","$5","$6"],"ClientPageRoot"]
 1f:"/_next/static/chunks/32dk1v63vqs32.js"
-20:"/_next/static/chunks/2p-ovgb10sk78.js"
+20:"/_next/static/chunks/29-3hpsxxyl6o.js"
 21:I[2796,["$2","$3","$4","$5","$6","$1f","$20"],"default"]
 24:I[97367,["$2","$3","$4","$5","$6"],"OutletBoundary"]
 25:"$Sreact.suspense"
@@ -34,7 +34,7 @@ d:I[22016,["$2","$3","$4","$5","$6"],""]
 e:["$","footer",null,{"className":"mx-auto flex w-full max-w-[1240px] flex-col justify-between gap-2 px-4 py-6 text-[11px] text-[#6d7d8d] sm:flex-row sm:px-7","children":[["$","span",null,{"children":"© Carsystem Repuestos · Valle de Aburrá"}],["$","span",null,{"children":"Atención: Lun–vie 7:30–18:00 · Sáb 7:30–13:00"}]]}]
 f:["$","$L1d",null,{}]
 13:["$","$1","c",{"children":[null,["$","$Lb",null,{"parallelRouterKey":"children","template":["$","$Lc",null,{}]}]]}]
-17:["$","$1","c",{"children":[["$","$L1e",null,{"Component":"$21","serverProvidedParams":{"searchParams":{},"params":{},"promises":["$@22","$@23"]}}],[["$","link","0",{"rel":"stylesheet","href":"/_next/static/chunks/1qdzuc45h6w1p.css","precedence":"next"}],["$","script","script-0",{"src":"/_next/static/chunks/32dk1v63vqs32.js","async":true}],["$","script","script-1",{"src":"/_next/static/chunks/2p-ovgb10sk78.js","async":true}]],["$","$L24",null,{"children":["$","$25",null,{"name":"Next.MetadataOutlet","children":"$@26"}]}]]}]
+17:["$","$1","c",{"children":[["$","$L1e",null,{"Component":"$21","serverProvidedParams":{"searchParams":{},"params":{},"promises":["$@22","$@23"]}}],[["$","link","0",{"rel":"stylesheet","href":"/_next/static/chunks/1qdzuc45h6w1p.css","precedence":"next"}],["$","script","script-0",{"src":"/_next/static/chunks/32dk1v63vqs32.js","async":true}],["$","script","script-1",{"src":"/_next/static/chunks/29-3hpsxxyl6o.js","async":true}]],["$","$L24",null,{"children":["$","$25",null,{"name":"Next.MetadataOutlet","children":"$@26"}]}]]}]
 19:["$","$1","h",{"children":[null,["$","$L28",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}]]}],["$","$L2a",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$25",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Carsystem 360"}],["$","meta","1",{"name":"description","content":"Catálogo y cotización de repuestos · Carsystem"}],["$","link","2",{"rel":"icon","href":"/favicon.ico?favicon.2vob68tjqpejf.ico","sizes":"256x256","type":"image/x-icon"}],["$","$L2b","3",{}]]}]}],null]}],["$","meta",null,{"name":"next-size-adjust","content":""}]]}]
 22:{}
 23:"$17:props:children:0:props:serverProvidedParams:params"
