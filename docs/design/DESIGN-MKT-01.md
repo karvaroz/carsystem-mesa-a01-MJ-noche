@@ -137,7 +137,7 @@ Pendiente de aprobar
 - Si `ROAS_UMBRAL` está configurado, la página lo respeta: es el mismo que usa la alerta.
 - **Colores:** verde sobre el umbral, amarillo igual (a dos decimales), rojo debajo, «N/A» sin inversión.
 - **Resultados** (gerencia) pasa a usar el mismo umbral; hoy muestra verde desde 1.
-- **Indicadores** (público) muestra el ROAS sin color: el umbral revelaría el margen.
+- **Indicadores** (público al aprobar este diseño; solo gerencia desde el 2026-12-03) muestra el ROAS sin color: el umbral revelaría el margen.
 - **Costo máximo por venta** = valor promedio por venta de la campaña × 27 %. Es una propuesta coherente con el umbral; el documento de Marketing no lo define.
 - Los avisos de Make no cambian: siguen apagados si `ROAS_UMBRAL` está vacío.
 - Si hay menos de tres campañas con ROAS, la página lo dice: «2 de 3 campañas con ROAS».

@@ -7,11 +7,12 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.api.solicitudes import correo_de_otro, exigir_ley_1581, insertar_cliente, validar_correo
+from app.api.solicitudes import bloquear_altas, correo_de_otro, exigir_ley_1581, insertar_cliente, validar_correo
 from app.auth.seguridad import requiere_rol
 from app.db.conexion import auditar, fila, filas, transaccion
-from app.deps import obtener_conn
+from app.deps import obtener_cfg, obtener_conn
 from app.ia.gemini import menciona_precio
+from app.integraciones import seguimiento
 
 router = APIRouter(prefix="/api", tags=["negocio"])
 personal = requiere_rol("asesor", "gerencia")
@@ -41,16 +42,16 @@ class ClienteCambio(Estricto):
     segmento: Literal["Taller", "Particular"]
     ciudad: str | None = Field(None, max_length=60)
     dias_credito: int = Field(ge=0, le=120)  # 0 = contado
-
-
-class ClienteNuevo(ClienteCambio):
-    correo: str | None = Field(None, max_length=120)
-    acepta_ley_1581: bool
+    correo: str | None = Field(None, max_length=120)  # al corregir: sin el campo se conserva; null lo quita
 
     @field_validator("correo")
     @classmethod
     def _correo(cls, v: str | None) -> str | None:
         return validar_correo(v)
+
+
+class ClienteNuevo(ClienteCambio):
+    acepta_ley_1581: bool
 
     @field_validator("acepta_ley_1581")
     @classmethod
@@ -71,22 +72,36 @@ def crear_cliente(datos: ClienteNuevo, conn=Depends(obtener_conn), u=Depends(ger
 
 
 @router.put("/clientes/{cliente_id}")
-def cambiar_cliente(cliente_id: str, datos: ClienteCambio, conn=Depends(obtener_conn), u=Depends(gerencia)):
+def cambiar_cliente(cliente_id: str, datos: ClienteCambio, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg), u=Depends(gerencia)):
+    trae_correo = "correo" in datos.model_fields_set
     with transaccion(conn, usuario_id=u["id"]):
-        antes = fila(conn.execute("SELECT nombre, segmento, ciudad, dias_credito FROM clientes WHERE cliente_id = ? FOR UPDATE",
+        if trae_correo:
+            bloquear_altas(conn)
+        antes = fila(conn.execute("SELECT nombre, segmento, ciudad, dias_credito, correo FROM clientes WHERE cliente_id = ? FOR UPDATE",
                                   (cliente_id,)).fetchone())
         if antes is None:
             raise HTTPException(404, "Cliente no encontrado.")
         nuevo = datos.model_dump() | {"ciudad": datos.ciudad or None}
+        if not trae_correo or datos.correo == (antes["correo"] or "").lower():
+            nuevo["correo"] = antes["correo"]
         cambios = {k: v for k, v in nuevo.items() if v != antes[k]}
+        if "correo" in cambios:
+            correo_de_otro(conn, nuevo["correo"])
         if cambios:
-            conn.execute("UPDATE clientes SET nombre = ?, segmento = ?, ciudad = ?, dias_credito = ?, condicion_pago = ? WHERE cliente_id = ?",
+            conn.execute("UPDATE clientes SET nombre = ?, segmento = ?, ciudad = ?, dias_credito = ?, condicion_pago = ?, correo = ?"
+                         " WHERE cliente_id = ?",
                          (nuevo["nombre"], nuevo["segmento"], nuevo["ciudad"], nuevo["dias_credito"],
-                          "Crédito" if nuevo["dias_credito"] else "Contado", cliente_id))
-            # La auditoría no se puede borrar: del nombre solo queda que cambió, no el dato personal (Ley 1581).
-            auditar(conn, u["id"], "cambiar_cliente", "clientes", cliente_id,
-                    {k: antes[k] for k in cambios if k != "nombre"},
-                    {k: "corregido" if k == "nombre" else v for k, v in cambios.items()})
+                          "Crédito" if nuevo["dias_credito"] else "Contado", nuevo["correo"], cliente_id))
+            if nuevo["correo"] and not antes["correo"]:
+                seguimiento.reprogramar_cliente(conn, cfg, cliente_id)
+            # La auditoría no se puede borrar: del nombre y del correo solo queda qué pasó, no el dato personal (Ley 1581).
+            de, a = {k: antes[k] for k in cambios if k != "nombre"}, dict(cambios)
+            if "nombre" in a:
+                a["nombre"] = "corregido"
+            if "correo" in a:
+                de["correo"] = "registrado" if antes["correo"] else None
+                a["correo"] = "quitado" if not nuevo["correo"] else "corregido" if antes["correo"] else "agregado"
+            auditar(conn, u["id"], "cambiar_cliente", "clientes", cliente_id, de, a)
     return {"id": cliente_id}
 
 

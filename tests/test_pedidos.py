@@ -1,11 +1,9 @@
 """Pedido web (docs/design/pedido-web.md): tabla y vista de v9, unidades apartadas y pedido con enlace firmado."""
-import ast
 import dataclasses
 import json
 import logging
 import threading
 import time
-import types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -14,11 +12,12 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app.auth.seguridad import firmar
+from app.auth.seguridad import borrar_eventos_vencidos, firmar
 from app.db.conexion import _BLOQUEO_ESCRITURA, conectar
 from app.integraciones import make, seguimiento
 from app.main import crear_app
 from tests.conftest import entrar, solicitud
+from tests.test_multiproceso import clave_limite, crear_recordatorio_vencido
 
 ENVIAR = make.enviar  # el real: la prueba que usa el cliente lo reemplaza con `enviados`
 V9 = Path(__file__).resolve().parents[1] / "db" / "migraciones" / "v9.sql"
@@ -711,10 +710,14 @@ def test_datos_personales_no_salen(cliente, cfg, enviados, caplog, monkeypatch):
     enlace_de_pedido = enlace(cot)["X-Cotizacion-Token"]
     auditoria = [dict(f) for f in conectar(cfg).execute("SELECT * FROM auditoria").fetchall()]
     registros = [caplog.text] + [str(x.__dict__) for x in caplog.records]
+    gerente = desde(cliente, "203.0.113.50")  # los indicadores solo los lee gerencia; el enlace se sigue leyendo sin sesión
+    entrar(gerente, "gerente1")
+    kpi_publico = gerente.get("/api/kpi/publico")
+    assert kpi_publico.status_code == 200
     salidas = {
         "respuesta": r.text, "enlace": cliente.get("/api/pedido", headers=enlace(cot)).text, "make": str(enviados),
         "gemini": str(a_gemini), "auditoria": str(auditoria), "registros": str(registros),
-        "kpi publico": cliente.get("/api/kpi/publico").text, "kpi": cliente.get("/api/kpi").text,
+        "kpi publico": kpi_publico.text, "kpi": cliente.get("/api/kpi").text,
         "kpi solicitudes": cliente.get("/api/kpi/solicitudes").text}
     for nombre, texto in salidas.items():
         assert not [d for d in ("3001112233", "Calle 10", "Portería") if d in texto], nombre
@@ -869,8 +872,6 @@ def test_repetir_o_fallar_no_gasta_el_limite(cliente, cfg, monkeypatch):
 
 
 def test_a_las_24_horas_se_puede_pedir_otra_vez_y_el_ciclo_borra_las_direcciones(cliente, cfg):
-    from app.reglas import pedidos
-
     otra = desde(cliente, "203.0.113.50")
     a, b, c, d, e = cotizaciones(cliente, 5)
     assert pedir(otra, a).status_code == 201
@@ -880,9 +881,9 @@ def test_a_las_24_horas_se_puede_pedir_otra_vez_y_el_ciclo_borra_las_direcciones
     envejecer(cfg, "24 hours 1 second")
     assert pedir(cliente, e).status_code == 201
     assert len(direcciones_guardadas(cfg)) == 5  # crear ya no borra: lo hace el ciclo
-    assert pedidos.borrar_eventos_vencidos(conectar(cfg)) == 0  # el plazo de borrado es una hora más largo que la ventana
+    assert borrar_eventos_vencidos(conectar(cfg)) == 0  # el plazo de borrado es una hora más largo que la ventana
     envejecer(cfg, "25 hours 1 second")
-    assert pedidos.borrar_eventos_vencidos(conectar(cfg)) == 5
+    assert borrar_eventos_vencidos(conectar(cfg)) == 5
     assert direcciones_guardadas(cfg) == []  # ni las propias ni la de la otra conexión
 
 
@@ -1749,7 +1750,6 @@ def test_borra_aunque_make_no_este_configurado(cliente, cfg):
 
 def test_un_fallo_al_borrar_no_detiene_los_recordatorios(cliente, cfg, enviados, monkeypatch, caplog):
     from app.reglas import pedidos
-    from tests.test_multiproceso import crear_recordatorio_vencido
 
     crear_recordatorio_vencido(cfg, cliente)
     enviados.clear()
@@ -1765,16 +1765,23 @@ def test_un_fallo_al_borrar_no_detiene_los_recordatorios(cliente, cfg, enviados,
 
 
 def test_un_fallo_al_borrar_eventos_no_detiene_el_borrado_de_datos(cliente, cfg, monkeypatch):
-    from app.reglas import pedidos
-
     sid = pedido_cerrado(cliente, cfg)
 
     def falla(conn):
         raise RuntimeError("x")
 
-    monkeypatch.setattr(pedidos, "borrar_eventos_vencidos", falla)
+    monkeypatch.setattr(seguimiento, "borrar_eventos_vencidos", falla)
     seguimiento.ciclo(dataclasses.replace(cfg, make_webhook_url=""))
     assert fila_pedido(cfg, sid)["telefono"] is None
+
+
+def test_un_fallo_al_borrar_datos_no_detiene_el_borrado_de_eventos(cliente, cfg, monkeypatch):
+    from app.reglas import pedidos
+
+    clave_limite(cfg, "pedido24h:vieja", "25 hours")
+    monkeypatch.setattr(pedidos, "borrar_datos_vencidos", lambda conn: 1 / 0)
+    seguimiento.ciclo(dataclasses.replace(cfg, make_webhook_url=""))
+    assert direcciones_guardadas(cfg) == []
 
 
 def test_un_fallo_entre_el_borrado_y_el_evento_no_deja_nada_a_medias(cliente, cfg, monkeypatch):
@@ -1841,95 +1848,12 @@ def test_la_api_puede_borrar_y_registrar_sin_usuario(cliente, cfg):
     assert pedidos.borrar_datos_vencidos(conectar(cfg)) == 1
 
 
-def clave_limite(cfg, clave, edad):
-    with psycopg.connect(cfg.database_url_admin, autocommit=True) as admin:
-        admin.execute("INSERT INTO carsystem.eventos_limite (clave, creado_en) VALUES (%s, now() - %s::interval)", (clave, edad))
-
-
-PREFIJOS_LIMITE = ("login:", "olvide:", "restablecer:", "contrasena:", "sol:", "ped:", "pedido24h:")
-
-
-def claves_limite(cfg) -> list[str]:
-    return sorted(f[0] for f in conectar(cfg).execute("SELECT clave FROM eventos_limite").fetchall())
-
-
-def test_borra_los_eventos_vencidos_de_todos_los_limites(cliente, cfg):
-    from app.reglas import pedidos
-
-    for p in PREFIJOS_LIMITE:
-        for nombre, edad in [("vieja", "25 hours 1 minute"), ("dentro", "24 hours 59 minutes"), ("nueva", "0 seconds")]:
-            clave_limite(cfg, p + nombre, edad)
-    assert pedidos.borrar_eventos_vencidos(conectar(cfg)) == len(PREFIJOS_LIMITE)
-    assert claves_limite(cfg) == sorted(p + n for p in PREFIJOS_LIMITE for n in ("dentro", "nueva"))
-
-
-def test_ninguna_ventana_alcanza_el_plazo_de_borrado():
-    """Si un límite nuevo mira más atrás que el plazo, el borrado lo aflojaría: suba HORAS_EVENTOS. Cada ventana va escrita en la llamada."""
-    from app.reglas import pedidos
-
-    app = Path(pedidos.__file__).resolve().parents[1]
-    ventanas = {}
-    for f in app.rglob("*.py"):
-        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
-            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "permitir":
-                ventanas[f"{f.name}:{n.lineno}"] = ast.literal_eval(n.args[2])
-    assert len(ventanas) >= 6
-    assert max(ventanas.values()) < pedidos.HORAS_EVENTOS * 3600 and pedidos.HORAS_EVENTOS > 24  # 24: el límite diario (BR-20)
-
-
-@pytest.mark.parametrize("maximo, ventana_s", [(10, 60), (5, 600)])
-def test_el_borrado_no_afloja_los_limites(cliente, cfg, maximo, ventana_s):
-    from app.auth.seguridad import LimitadorPG
-    from app.reglas import pedidos
-
-    lim = LimitadorPG(cfg)
-    for _ in range(maximo - 1):
-        clave_limite(cfg, "login:x", f"{ventana_s - 30} seconds")  # casi fuera de la ventana, pero todavía cuentan
-    clave_limite(cfg, "login:x", "3 days")
-    assert pedidos.borrar_eventos_vencidos(conectar(cfg)) == 1
-    assert [lim.permitir("login:x", maximo, ventana_s) for _ in range(2)] == [True, False]
-
-
 def test_el_borrado_no_afloja_el_limite_diario(cliente, cfg):
-    from app.reglas import pedidos
-
     a, b, c, d = cotizaciones(cliente, 4)
     assert [pedir(cliente, x).status_code for x in (a, b, c)] == [201] * 3
     envejecer(cfg, "23 hours 59 minutes")
-    pedidos.borrar_eventos_vencidos(conectar(cfg))
+    borrar_eventos_vencidos(conectar(cfg))
     assert pedir(cliente, d).status_code == 429
-
-
-def test_un_fallo_al_borrar_eventos_no_detiene_los_recordatorios(cliente, cfg, enviados, monkeypatch, caplog):
-    from app.reglas import pedidos
-    from tests.test_multiproceso import crear_recordatorio_vencido
-
-    crear_recordatorio_vencido(cfg, cliente)
-
-    def falla(conn):
-        raise RuntimeError("login:203.0.113.9")
-
-    monkeypatch.setattr(pedidos, "borrar_eventos_vencidos", falla)
-    assert seguimiento.ciclo(cfg)["recordatorios"] == 1
-    assert "RuntimeError" in caplog.text and "203.0.113.9" not in caplog.text
-
-
-def test_el_borrado_se_rinde_si_una_peticion_tiene_la_fila(cliente, cfg):
-    """El ciclo no se queda esperando a una petición que borra sus propias filas viejas: así un interbloqueo es muy improbable."""
-    from app.db.conexion import transaccion
-    from app.reglas import pedidos
-
-    clave_limite(cfg, "login:x", "3 days")
-    clave_limite(cfg, "login:y", "3 days")
-    peticion, ciclo = conectar(cfg), conectar(cfg)
-    ciclo.execute("SET statement_timeout = '15s'")  # sin el límite de espera la prueba falla en vez de colgarse
-    with transaccion(peticion):
-        peticion.execute("DELETE FROM eventos_limite WHERE clave = 'login:x'")
-        with pytest.raises(psycopg.errors.LockNotAvailable):
-            pedidos.borrar_eventos_vencidos(ciclo)
-    assert claves_limite(cfg) == ["login:y"]
-    assert pedidos.borrar_eventos_vencidos(ciclo) == 1
-    assert ciclo.execute("SHOW lock_timeout").fetchone()[0] == "0"  # no queda puesto en la conexión
 
 
 def test_ciclo_borra_los_eventos_del_limite_vencidos(cliente, cfg):
@@ -1944,23 +1868,6 @@ def test_crear_ya_no_borra_eventos_pero_solo_cuenta_las_ultimas_24_horas(cliente
     a, b, c, d = cotizaciones(cliente, 4)
     assert [pedir(cliente, x).status_code for x in (a, b, c, d)] == [201, 201, 201, 429]  # la vencida no cuenta
     assert "pedido24h:otra" in direcciones_guardadas(cfg)  # solo el ciclo la borra
-
-
-def test_el_bucle_pide_el_borrado_una_vez_por_intervalo(cfg, monkeypatch):
-    import asyncio
-
-    llamadas, reloj = [], iter([0.0, 20.0, 40.0, 700.0, 720.0])
-    monkeypatch.setattr(seguimiento, "ciclo", lambda c, con_borrado=True: llamadas.append(con_borrado))
-    monkeypatch.setattr(seguimiento, "time", types.SimpleNamespace(monotonic=lambda: next(reloj)))  # no el reloj del bucle de asyncio
-
-    async def dormir(_):
-        if len(llamadas) == 4:
-            raise asyncio.CancelledError
-
-    monkeypatch.setattr(seguimiento, "asyncio", types.SimpleNamespace(sleep=dormir, to_thread=asyncio.to_thread))
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(seguimiento.bucle(cfg))
-    assert llamadas == [True, False, False, True]
 
 
 def test_ciclo_sin_borrado_no_toca_los_datos(cliente, cfg):

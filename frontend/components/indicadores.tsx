@@ -19,7 +19,7 @@ export const num = (v: number | null, pct: boolean) => v == null ? "Sin datos" :
 const cumple = (i: Indicador) => i.meta == null || i.valor_actual == null ? null
   : i.sentido === "menor" ? i.valor_actual < i.meta : i.sentido === "mayor" ? i.valor_actual > i.meta : i.valor_actual >= i.meta
 
-/** Antes, ahora y meta de cada indicador. La usan Resultados (gerencia) e Indicadores (público). */
+/** Antes, ahora y meta de cada indicador. La usan Resultados e Indicadores, ambas de gerencia. */
 export function TablaIndicadores({ filas }: { filas: Indicador[] }) {
   return (
     <TablaDatos titulo="Indicadores" filas={filas} clave={(i) => i.id} columnas={[

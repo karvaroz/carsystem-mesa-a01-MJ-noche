@@ -178,23 +178,8 @@ def _exigir_cupo_del_dia(conn, conexion: str) -> None:
 
 
 def _anotar_en_el_dia(conn, conexion: str) -> None:
-    """Cuenta el pedido. Los vencidos los borra el ciclo de seguimiento (borrar_eventos_vencidos): aquí se tiene el bloqueo global."""
+    """Cuenta el pedido. Los vencidos los borra el ciclo de seguimiento (seguridad.borrar_eventos_vencidos): aquí se tiene el bloqueo global."""
     conn.execute("INSERT INTO eventos_limite (clave) VALUES (?)", (_CLAVE_DIA + conexion,))
-
-
-HORAS_EVENTOS = 25  # más que la ventana más larga que cuenta filas de eventos_limite: las 24 horas de BR-20
-
-
-def borrar_eventos_vencidos(conn) -> int:
-    """Borra las filas de más de HORAS_EVENTOS de todos los límites: guardan direcciones IP (Ley 1581) y LimitadorPG solo borra las
-    de la clave que consulta, así que las de quien no vuelve quedarían para siempre. Ningún límite las cuenta ya. Devuelve cuántas borró.
-
-    LimitadorPG puede estar borrando las mismas filas en otro orden: con lock_timeout menor que deadlock_timeout (1 s) casi siempre
-    se rinde este borrado, que se repite en la pasada siguiente, y no la petición de un visitante. No es una garantía: si el borrado
-    tarda más de 500 ms (la primera vez, con muchas filas), una petición que ya esperaba puede fallar una vez."""
-    with transaccion(conn):
-        conn.execute("SET LOCAL lock_timeout = '500ms'")
-        return conn.execute("DELETE FROM eventos_limite WHERE creado_en <= now() - make_interval(hours => ?)", (HORAS_EVENTOS,)).rowcount
 
 
 def crear(conn, solicitud_id: int, datos, conexion: str) -> bool:

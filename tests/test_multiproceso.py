@@ -1,7 +1,11 @@
 """Un solo remitente de recordatorios aunque haya varios procesos (AWS fase 1, tarea 1)."""
+import ast
+import asyncio
 import dataclasses
 import logging
+import types
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 from starlette.requests import Request
@@ -95,6 +99,102 @@ def test_la_api_no_puede_alterar_eventos_limite(cliente, cfg):
             conn.execute("UPDATE eventos_limite SET clave = 'x'")
     finally:
         conn.close()
+
+
+# --- Borrado de las filas vencidas de todos los límites (TASK-LIMITE-02, Ley 1581) ---
+
+PREFIJOS_LIMITE = ("login:", "olvide:", "restablecer:", "contrasena:", "sol:", "ped:", "pedido24h:", "otro:")
+
+
+def clave_limite(cfg, clave, edad):
+    with psycopg.connect(cfg.database_url_admin, autocommit=True) as admin:
+        admin.execute("INSERT INTO carsystem.eventos_limite (clave, creado_en) VALUES (%s, now() - %s::interval)", (clave, edad))
+
+
+def claves_limite(cfg) -> list[str]:
+    return sorted(f[0] for f in conectar(cfg).execute("SELECT clave FROM eventos_limite").fetchall())
+
+
+def test_borra_los_eventos_vencidos_de_todos_los_limites(cliente, cfg):
+    for p in PREFIJOS_LIMITE:
+        for nombre, edad in [("vieja", "25 hours 1 minute"), ("dentro", "24 hours 59 minutes"), ("nueva", "0 seconds")]:
+            clave_limite(cfg, p + nombre, edad)
+    seguimiento.ciclo(dataclasses.replace(cfg, make_webhook_url=""))  # también sin Make
+    assert claves_limite(cfg) == sorted(p + n for p in PREFIJOS_LIMITE for n in ("dentro", "nueva"))
+
+
+def test_ciclo_sin_borrado_no_toca_los_eventos(cliente, cfg):
+    clave_limite(cfg, "login:vieja", "3 days")
+    seguimiento.ciclo(dataclasses.replace(cfg, make_webhook_url=""), con_borrado=False)
+    assert claves_limite(cfg) == ["login:vieja"]
+
+
+def test_ninguna_ventana_alcanza_el_plazo_de_borrado():
+    """Si un límite nuevo mira más atrás que el plazo, el borrado lo aflojaría: suba HORAS_EVENTOS. Cada ventana va escrita en la llamada."""
+    from app.auth import seguridad
+
+    ventanas = {}
+    for f in Path(seguridad.__file__).resolve().parents[1].rglob("*.py"):
+        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "permitir":
+                ventanas[f"{f.name}:{n.lineno}"] = ast.literal_eval(n.args[2])
+    assert len(ventanas) >= 6
+    assert max(ventanas.values()) < seguridad.HORAS_EVENTOS * 3600 and seguridad.HORAS_EVENTOS > 24  # 24: el límite diario (BR-20)
+
+
+@pytest.mark.parametrize("maximo, ventana_s", [(10, 60), (5, 600)])
+def test_el_borrado_no_afloja_los_limites(cliente, cfg, maximo, ventana_s):
+    lim = LimitadorPG(cfg)
+    for _ in range(maximo - 1):
+        clave_limite(cfg, "login:x", f"{ventana_s - 30} seconds")  # casi fuera de la ventana, pero todavía cuentan
+    clave_limite(cfg, "login:x", "3 days")
+    seguimiento.ciclo(dataclasses.replace(cfg, make_webhook_url=""))
+    assert len(claves_limite(cfg)) == maximo - 1
+    assert [lim.permitir("login:x", maximo, ventana_s) for _ in range(2)] == [True, False]
+
+
+def test_un_fallo_al_borrar_eventos_no_detiene_los_recordatorios(cliente, cfg, enviados, monkeypatch, caplog):
+    crear_recordatorio_vencido(cfg, cliente)
+
+    def falla(conn):
+        raise RuntimeError("login:203.0.113.9")
+
+    monkeypatch.setattr(seguimiento, "borrar_eventos_vencidos", falla)
+    assert seguimiento.ciclo(cfg)["recordatorios"] == 1
+    assert "RuntimeError" in caplog.text and "203.0.113.9" not in caplog.text
+
+
+def test_el_borrado_se_rinde_si_una_peticion_tiene_la_fila(cliente, cfg):
+    """El ciclo no se queda esperando a una petición que borra sus propias filas viejas: así un interbloqueo es muy improbable."""
+    from app.auth.seguridad import borrar_eventos_vencidos
+    from app.db.conexion import transaccion
+
+    clave_limite(cfg, "login:x", "3 days")
+    clave_limite(cfg, "login:y", "3 days")
+    peticion, ciclo = conectar(cfg), conectar(cfg)
+    ciclo.execute("SET statement_timeout = '15s'")  # sin el límite de espera la prueba falla en vez de colgarse
+    with transaccion(peticion):
+        peticion.execute("DELETE FROM eventos_limite WHERE clave = 'login:x'")
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            borrar_eventos_vencidos(ciclo)
+    assert claves_limite(cfg) == ["login:y"]
+    assert borrar_eventos_vencidos(ciclo) == 1
+    assert ciclo.execute("SHOW lock_timeout").fetchone()[0] == "0"  # no queda puesto en la conexión
+
+
+def test_el_bucle_pide_el_borrado_una_vez_por_intervalo(cfg, monkeypatch):
+    llamadas, reloj = [], iter([0.0, 20.0, 40.0, 700.0, 720.0])
+    monkeypatch.setattr(seguimiento, "ciclo", lambda c, con_borrado=True: llamadas.append(con_borrado))
+    monkeypatch.setattr(seguimiento, "time", types.SimpleNamespace(monotonic=lambda: next(reloj)), raising=False)
+
+    async def dormir(_):
+        if len(llamadas) == 4:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(seguimiento, "asyncio", types.SimpleNamespace(sleep=dormir, to_thread=asyncio.to_thread))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(seguimiento.bucle(cfg))
+    assert llamadas == [True, False, False, True]
 
 
 # --- IP real del cliente detrás de CloudFront y el ALB (AWS fase 1, tarea 3) ---

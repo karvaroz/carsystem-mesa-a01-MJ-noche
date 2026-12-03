@@ -7,7 +7,7 @@ import logging
 import time
 from datetime import datetime, timedelta, timezone
 
-from app.auth.seguridad import firmar
+from app.auth.seguridad import borrar_eventos_vencidos, firmar
 from app.db.conexion import ahora, conectar
 from app.integraciones import make
 from app.reglas import pedidos
@@ -43,6 +43,12 @@ def reprogramar(conn, cfg, solicitud_id: int) -> None:
                  " WHERE solicitud_id = ? AND enviado_en IS NULL AND NOT cancelado", (cfg.seguimiento_minutos, solicitud_id))
 
 
+def reprogramar_cliente(conn, cfg, cliente_id: str) -> None:
+    """El cliente vuelve a tener correo: los recordatorios que vencieron sin dirección no salen todos juntos."""
+    for s in conn.execute("SELECT solicitud_id FROM solicitudes WHERE cliente_id = ? AND estado = 'precio_enviado'", (cliente_id,)).fetchall():
+        reprogramar(conn, cfg, s["solicitud_id"])
+
+
 def enlace_baja(cfg, solicitud_id: int) -> str:
     return f"{cfg.app_url}/baja/?token={firmar(cfg, f'baja:{solicitud_id}')}"
 
@@ -71,23 +77,23 @@ def datos_respuesta(conn, solicitud_id: int, borrador: str | None = None, cfg=No
 
 
 def limpiar(cfg) -> None:
-    """Borrados por plazo (pedido web): los datos de entrega a los 30 días del cierre y las direcciones de todos los límites de
-    peticiones a las 25 horas. Cada uno falla por separado: se registra solo el tipo de error, sin valores de filas, y no detiene al otro."""
+    """Borrados por plazo: los datos de entrega de los pedidos web a los 30 días del cierre y las direcciones de todos los límites de
+    peticiones a las 25 horas. Cada uno falla por separado y ninguno detiene los recordatorios: se registra solo el tipo de error,
+    sin valores de filas."""
     try:
         conn = conectar(cfg)
+        try:
+            for nombre, borrar in (("datos de pedidos", pedidos.borrar_datos_vencidos), ("eventos del límite", borrar_eventos_vencidos)):
+                try:
+                    n = borrar(conn)
+                    if n:
+                        log.info("Borrado por plazo: %s (%d)", nombre, n)
+                except Exception as e:
+                    log.error("Falló el borrado por plazo de %s (%s)", nombre, type(e).__name__)
+        finally:
+            conn.close()
     except Exception as e:
-        log.error("No se pudo conectar para los borrados por plazo (%s)", type(e).__name__)
-        return
-    try:
-        for nombre, borrar in (("datos de pedidos", pedidos.borrar_datos_vencidos), ("eventos del límite", pedidos.borrar_eventos_vencidos)):
-            try:
-                n = borrar(conn)
-                if n:
-                    log.info("Borrado por plazo: %s (%d)", nombre, n)
-            except Exception as e:
-                log.error("Falló el borrado por plazo de %s (%s)", nombre, type(e).__name__)
-    finally:
-        conn.close()
+        log.error("Falló la conexión de los borrados por plazo (%s)", type(e).__name__)
 
 
 def ciclo(cfg, con_borrado: bool = True) -> dict:
@@ -107,34 +113,40 @@ def ciclo(cfg, con_borrado: bool = True) -> dict:
         return {"recordatorios": 0, "reintentos": 0, "omitido": True}
     enviados = reintentos = 0
     try:
+        # Gerencia pudo quitar o corregir el correo del cliente, incluso durante esta pasada: se lee justo antes de cada envío.
         vencidos = conn.execute(
-            "SELECT r.recordatorio_id AS id, r.solicitud_id, r.numero, r.version_ab, c.nombre, c.correo FROM recordatorios r"
+            "SELECT r.recordatorio_id AS id, r.solicitud_id, r.numero, r.version_ab, c.nombre FROM recordatorios r"
             " JOIN solicitudes s ON s.solicitud_id = r.solicitud_id JOIN clientes c ON c.cliente_id = s.cliente_id"
             " WHERE r.enviado_en IS NULL AND NOT r.cancelado AND r.programado_para <= ?"
             " AND s.estado = 'precio_enviado' AND s.baja_seguimiento_en IS NULL AND NOT s.envio_pendiente"
-            " AND s.vigencia_hasta > ?", (ahora(), ahora())).fetchall()
+            " AND s.vigencia_hasta > ? AND c.correo IS NOT NULL ORDER BY r.recordatorio_id", (ahora(), ahora())).fetchall()
         for r in vencidos:
-            # Mientras se enviaban los anteriores pudo llegar el pedido web, la baja o el cierre (BR-16).
-            if not conn.execute("SELECT 1 FROM recordatorios r JOIN solicitudes s ON s.solicitud_id = r.solicitud_id WHERE r.recordatorio_id = ?"
-                                " AND r.enviado_en IS NULL AND NOT r.cancelado AND s.estado = 'precio_enviado'", (r["id"],)).fetchone():
+            # Mientras se enviaban los anteriores pudo llegar el pedido web, la baja o el cierre (BR-16), o cambiar el correo.
+            actual = conn.execute(
+                "SELECT c.correo FROM recordatorios r JOIN solicitudes s ON s.solicitud_id = r.solicitud_id"
+                " JOIN clientes c ON c.cliente_id = s.cliente_id WHERE r.recordatorio_id = ?"
+                " AND r.enviado_en IS NULL AND NOT r.cancelado AND s.estado = 'precio_enviado'", (r["id"],)).fetchone()
+            if not actual or not actual["correo"]:
                 continue
             ok = make.enviar(cfg, "recordatorio", {
                 "solicitud_id": r["solicitud_id"], "numero": r["numero"], "version_ab": r["version_ab"],
-                "nombre": r["nombre"], "correo": r["correo"], "enlace_baja": enlace_baja(cfg, r["solicitud_id"]),
+                "nombre": r["nombre"], "correo": actual["correo"], "enlace_baja": enlace_baja(cfg, r["solicitud_id"]),
             })
             if ok:
                 conn.execute("UPDATE recordatorios SET enviado_en = ? WHERE recordatorio_id = ? AND enviado_en IS NULL", (ahora(), r["id"]))
                 enviados += 1
         # Una cotización vencida no se envía sola: al configurar Make saldrían precios viejos a todos los pendientes.
         pendientes = conn.execute(
-            "SELECT solicitud_id AS id FROM solicitudes WHERE estado = 'precio_enviado' AND envio_pendiente"
-            " AND vigencia_hasta > ?", (ahora(),)).fetchall()
+            "SELECT s.solicitud_id AS id FROM solicitudes s JOIN clientes c ON c.cliente_id = s.cliente_id"
+            " WHERE s.estado = 'precio_enviado' AND s.envio_pendiente AND s.vigencia_hasta > ? AND c.correo IS NOT NULL"
+            " ORDER BY s.solicitud_id", (ahora(),)).fetchall()
         for p in pendientes:
             # Pudo cerrarse o responderse a mano mientras se enviaban los anteriores.
             if not conn.execute("SELECT 1 FROM solicitudes WHERE solicitud_id = ? AND estado = 'precio_enviado' AND envio_pendiente",
                                 (p["id"],)).fetchone():
                 continue
-            if make.enviar(cfg, "respuesta", datos_respuesta(conn, p["id"], cfg=cfg)):
+            datos = datos_respuesta(conn, p["id"], cfg=cfg)
+            if datos["correo"] and make.enviar(cfg, "respuesta", datos):
                 conn.execute("UPDATE solicitudes SET envio_pendiente = false WHERE solicitud_id = ?", (p["id"],))
                 reprogramar(conn, cfg, p["id"])
                 reintentos += 1

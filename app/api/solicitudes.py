@@ -114,14 +114,15 @@ class SolicitudEquipoIn(SolicitudIn):
         return self
 
 
-def _bloquear_altas(conn) -> None:
-    """Dos altas a la vez no toman el mismo código de cliente ni el mismo correo. Se libera al terminar la transacción."""
+def bloquear_altas(conn) -> None:
+    """Dos altas a la vez no toman el mismo código de cliente ni el mismo correo. Se libera al terminar la transacción.
+    Va siempre antes de bloquear la fila de un cliente: en otro orden, dos transacciones se esperarían entre sí."""
     conn.execute("SELECT pg_advisory_xact_lock(hashtext('carsystem:clientes'))")
 
 
 def insertar_cliente(conn, nombre: str, segmento: str, correo: str | None, ciudad: str | None = None, dias_credito: int = 0) -> str:
     """Única alta de clientes: asigna el código. Quien la llama ya comprobó el correo y la autorización de datos."""
-    _bloquear_altas(conn)
+    bloquear_altas(conn)
     # Clientes nuevos desde C101; v3 admite C000–C999 (^C[0-9]{3}$).
     ultimo = conn.execute("SELECT MAX(substr(cliente_id, 2)::int) FROM clientes WHERE cliente_id ~ '^C[0-9]{3}$'"
                           " AND substr(cliente_id, 2)::int > 100").fetchone()[0]
@@ -137,7 +138,7 @@ def insertar_cliente(conn, nombre: str, segmento: str, correo: str | None, ciuda
 
 
 def _cliente(conn, datos: SolicitudIn) -> str:
-    _bloquear_altas(conn)
+    bloquear_altas(conn)
     c = conn.execute("SELECT cliente_id FROM clientes WHERE correo = ?", (datos.correo,)).fetchone()
     if c:
         conn.execute("UPDATE clientes SET autoriza_datos = true, autoriza_datos_en = ? WHERE cliente_id = ?", (ahora(), c["cliente_id"]))
@@ -149,13 +150,15 @@ def correo_de_otro(conn, correo: str | None) -> None:
     """El personal no registra a una persona con el correo de otra: el pedido quedaría a nombre equivocado."""
     if not correo:
         return
-    _bloquear_altas(conn)
+    bloquear_altas(conn)
     otro = conn.execute("SELECT cliente_id, nombre FROM clientes WHERE lower(correo) = ?", (correo,)).fetchone()
     if otro:
         raise HTTPException(409, f"Ese correo ya es de {otro['nombre']} ({otro['cliente_id']}). Si es la misma persona, búsquela y elíjala.")
 
 
-def _cliente_conocido(conn, datos: SolicitudEquipoIn, usuario_id: int) -> str:
+def _cliente_conocido(conn, cfg, datos: SolicitudEquipoIn, usuario_id: int) -> str:
+    if datos.correo:
+        bloquear_altas(conn)
     c = conn.execute("SELECT correo FROM clientes WHERE cliente_id = ? FOR UPDATE", (datos.cliente_id,)).fetchone()
     if c is None:
         raise HTTPException(422, "Ese cliente no existe. Búsquelo de nuevo.")
@@ -165,6 +168,8 @@ def _cliente_conocido(conn, datos: SolicitudEquipoIn, usuario_id: int) -> str:
         auditar(conn, usuario_id, "agregar_correo_cliente", "clientes", datos.cliente_id)
     conn.execute("UPDATE clientes SET autoriza_datos = true, autoriza_datos_en = ?, correo = COALESCE(correo, ?) WHERE cliente_id = ?",
                  (ahora(), nuevo, datos.cliente_id))
+    if nuevo:
+        seguimiento.reprogramar_cliente(conn, cfg, datos.cliente_id)
     return datos.cliente_id
 
 
@@ -233,7 +238,7 @@ def _crear(conn, cfg, datos: SolicitudIn, idempotency_key: str | None, usuario_i
     t = ahora()
     with transaccion(conn, usuario_id=usuario_id):
         if usuario_id and datos.cliente_id:
-            cliente_id = _cliente_conocido(conn, datos, usuario_id)
+            cliente_id = _cliente_conocido(conn, cfg, datos, usuario_id)
         else:
             if usuario_id:
                 correo_de_otro(conn, datos.correo)
