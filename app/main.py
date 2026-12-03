@@ -45,6 +45,7 @@ CSP_APP: str = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-sr
                 "font-src 'self'; connect-src 'self'{fotos}; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 # La interfaz no usa cámara, micrófono, ubicación ni pagos: las fotos se eligen con <input type="file"> (SR-30).
 PERMISOS: str = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+COOP: str = "same-origin"
 
 CODIGOS = {400: "SOLICITUD_INVALIDA", 401: "NO_AUTENTICADO", 403: "SIN_PERMISO", 404: "NO_ENCONTRADO",
            409: "CONFLICTO", 413: "CUERPO_DEMASIADO_GRANDE", 422: "VALIDACION", 429: "DEMASIADAS_PETICIONES", 503: "NO_DISPONIBLE"}
@@ -96,7 +97,7 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
         respuesta.headers["Referrer-Policy"] = "same-origin"
         respuesta.headers["X-Frame-Options"] = "DENY"
         respuesta.headers["Permissions-Policy"] = PERMISOS
-        respuesta.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        respuesta.headers["Cross-Origin-Opener-Policy"] = COOP
         if cfg.https:
             respuesta.headers["Strict-Transport-Security"] = "max-age=31536000"
         return respuesta

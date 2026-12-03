@@ -5,6 +5,10 @@ locals {
   # Debe ser idéntica a la que envía la API (app/main.py); tests/test_infra.py lo verifica.
   csp_app = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: ${var.origen_imagenes}; font-src 'self'; connect-src 'self' ${var.origen_imagenes}; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
+  # Iguales a app.main.PERMISOS y al Cross-Origin-Opener-Policy de la API (SR-30); tests/test_infra.py lo verifica.
+  permisos_app = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+  coop_app     = "same-origin"
+
   id_origen_s3  = "s3-frontend"
   id_origen_api = "alb-api"
 
@@ -132,16 +136,16 @@ resource "aws_cloudfront_response_headers_policy" "seguridad" {
     }
   }
 
-  # SR-30: los mismos que pone la API (app/main.py, PERMISOS).
+  # SR-30: los mismos que pone la API; tests/test_infra.py compara permisos_app con app.main.PERMISOS.
   custom_headers_config {
     items {
       header   = "Permissions-Policy"
-      value    = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+      value    = local.permisos_app
       override = true
     }
     items {
       header   = "Cross-Origin-Opener-Policy"
-      value    = "same-origin"
+      value    = local.coop_app
       override = true
     }
   }

@@ -3,14 +3,14 @@ import dataclasses
 
 from fastapi.testclient import TestClient
 
-from app.main import PERMISOS, crear_app
+from app.main import COOP, PERMISOS, crear_app
 
 
 def test_la_api_niega_permisos_del_navegador_y_aisla_la_ventana(cliente):
     r = cliente.get("/api/salud")
     assert r.status_code == 200
     assert r.headers["Permissions-Policy"] == PERMISOS
-    assert r.headers["Cross-Origin-Opener-Policy"] == "same-origin"
+    assert r.headers["Cross-Origin-Opener-Policy"] == COOP
 
 
 def test_los_encabezados_tambien_van_en_los_errores(cliente):
