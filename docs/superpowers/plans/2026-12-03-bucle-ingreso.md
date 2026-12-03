@@ -1,12 +1,24 @@
-# TASK-LOGIN-01: stop the endless loop between the login page and the app
+# TASK-LOGIN-01 and TASK-LOGIN-02: the login loop and the redirect after signing in
 
-**Type:** BUGFIX with a security review · **Status:** IN_REVIEW · **Addresses:** the defect found in [TASK-BUSCADOR-01](2026-12-03-buscador-sesion-vencida.md#found-outside-this-task-not-fixed) · **Base:** `main` at `c1db166`
+**Type:** BUGFIX (01) and SECURITY_FIX (02) · **Status:** IN_REVIEW, both · **Addresses:** the defect found in [TASK-BUSCADOR-01](2026-12-03-buscador-sesion-vencida.md#found-outside-this-task-not-fixed) · **Base:** `main` at `c1db166`
+
+## TASK-LOGIN-01: endless loop
 
 **Root cause.** `ProveedorSesion` loads the user once and nothing cleared it when the API answered 401. `recurso.ts` sent the person to `/login/`, and that page sends anyone with a user back to the page they came from, which got another 401.
 
-**Change.** `ProveedorSesion` offers `olvidar`, which clears the user at once. The two places in `recurso.ts` that redirect on a 401 share `useIrAIngresar`: forget the user, then go to `/login/`. The login page, its protection against redirects to other sites, and the API do not change.
+**Change.** `ProveedorSesion` offers `olvidar`, which clears the user at once. The two places in `recurso.ts` that redirect on a 401 share `useIrAIngresar`: forget the user, then go to `/login/`. The API does not change.
 
 **Not affected.** Forms that keep what was typed (`errorAlGuardar`, the customer search, the product form) still show their message and do not navigate.
+
+**Known limits** (found in the review, accepted by the owner). A save whose 401 arrives after the person has signed in again leaves them on `/login/` until they reload. A late answer of `/api/auth/yo` can cause one extra bounce. Neither loops nor loses access.
+
+## TASK-LOGIN-02: redirect to another site
+
+**Finding.** The independent review of `4ab60db` found that `/login/?siguiente=…` could send a person to another site, with a session open or right after signing in. It was already in `main`. Severity: Medium. It needs the person to open a crafted link and exposes no token, but it helps a fake login page look legitimate.
+
+**Root cause.** `destino` compared the text of `siguiente` and only rejected `//`. The browser corrects other forms, such as `/\`, a tab or `/.//`, into an address of another host.
+
+**Change.** `lib/ingreso.ts` resolves the address as the browser does and accepts only this site's pages, never `/login`. `app/login/page.tsx` uses it. Anything else goes to the start page of the role.
 
 ## Approval (GOV-AUTH-004) and waiver (GOV-EXC-001)
 
@@ -21,6 +33,15 @@ conditions: >
   in 2026-12-03-buscador-sesion-vencida.md. The checks below, with a local API, a disposable database and synthetic data.
   Push, one pull request to main, and its merge once the review and CI pass; main may be merged in and frontend/out rebuilt,
   but a conflict in source code stops the merge. No deployment.
+---
+id: APR-LOGIN-02
+approver: "Karina Vargas Rios"   # in the conversation: «Yes, include it»
+granted_at: "2026-12-03"
+expires_at: "2026-12-10T23:59:59-05:00"
+scope: [TASK-LOGIN-02]
+amends: APR-LOGIN-01
+conditions: >
+  Same branch and conditions as APR-LOGIN-01, plus lib/ingreso.ts, app/login/page.tsx and tests/ingreso.test.mjs.
 ---
 id: WVR-LOGIN-01
 rule_ids: [QA-STRAT-007]
@@ -43,17 +64,21 @@ PostgreSQL 17 in a disposable container, the API with the role `carsystem_api`, 
 | RUN-2026-12-03-13 | Same script on the new build | 36 of 36 pass |
 | RUN-2026-12-03-14 | Scripts of TASK-BUSCADOR-01 (order and PQR forms, PQR case dialog) on the new build | 60 of 60 and 1 of 1 pass |
 | RUN-2026-12-03-15 | `eslint`, `tsc`, `node --test tests/*.test.mjs`, `npm run build`, `npm run verificar-out`, `rutas.test.mjs` | All pass (73 and 8 tests) |
+| RUN-2026-12-03-16 | `node --test tests/ingreso.test.mjs` with the previous logic, then with the fix | 2 of 4 fail; then 4 of 4 pass |
+| RUN-2026-12-03-17 | Redirect script, with the other site simulated: 2 valid and 6 dangerous links, with a session and when signing in | Build of `c1db166`: 10 of 16 fail, all reach the other site. New build: 16 of 16 pass |
+| RUN-2026-12-03-18 | Runs 13, 14 and 15 again with both fixes | All pass (36, 60 and 1 browser checks; 77 and 8 tests) |
 
 The login script covers: a session that expires before changing page, saving or reloading (one visit to `/login/`, header without a session, and back to the same page after signing in); `/login/` with a valid session, with and without `siguiente`; `siguiente` to another site or to `/login/`; signing out; a page without a session; and a wrong password.
 
-## Definition of Done (K014)
+## Definition of Done (K014), both tasks
 
 | Item | Status |
 |---|---|
-| Acceptance criteria, root cause, checks and build (U1, U5) | MET: runs 12 to 15 |
-| Linked to its finding (U2) | MET: see the header |
+| Acceptance criteria, root cause, checks and build (U1, U5) | MET: runs 12 to 18 |
+| Linked to its finding (U2) | MET: see the header and the finding of TASK-LOGIN-02 |
 | Reviewed and verified by another session, with a security pass (U3, U4) | NOT_MET: pending |
-| Nothing lost, no suppressions, no secrets or personal data (U6 to U8) | MET: runs 13 and 14 |
+| Nothing lost, no suppressions, no secrets or personal data (U6 to U8) | MET: run 18 |
 | Documentation (U9) | NOT_APPLICABLE: no document describes this behaviour differently |
 | Registers and limits (U10, U11) | MET: this file |
-| Regression test | WAIVED: WVR-LOGIN-01 |
+| Regression test | TASK-LOGIN-01: WAIVED, WVR-LOGIN-01. TASK-LOGIN-02: MET, `tests/ingreso.test.mjs` |
+| Vulnerability retested (TASK-LOGIN-02) | MET: run 17 |
