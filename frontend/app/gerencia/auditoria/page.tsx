@@ -24,6 +24,8 @@ const ACCIONES: Record<string, string> = {
   crear_pregunta: "Agregó una pregunta de la IA", editar_pregunta: "Editó una pregunta de la IA",
   crear_pqr: "Registró una PQR", editar_pqr: "Corrigió una PQR", cerrar_pqr: "Cerró una PQR", reabrir_pqr: "Reabrió una PQR",
   crear_producto: "Creó un producto", cambiar_producto: "Cambió un producto",
+  crear_festivo: "Agregó un festivo", editar_festivo: "Cambió un festivo", eliminar_festivo: "Eliminó un festivo",
+  crear_proveedor: "Agregó un proveedor", editar_proveedor: "Cambió el nombre de un proveedor",
   subir_foto: "Agregó una foto", eliminar_foto: "Eliminó una foto",
   correo_manual: "Escribió al cliente por su cuenta", baja_seguimiento: "Cliente se dio de baja",
   compra_whatsapp: "Compra confirmada por WhatsApp", reasignar_vendedor: "Reasignó el vendedor", cambiar_vendedor: "Cambió un vendedor",
@@ -34,12 +36,12 @@ const TECNICAS: Record<string, string> = { INSERT: "Se creó", UPDATE: "Se modif
 const OBJETOS: Record<string, string> = {
   solicitudes: "Solicitud", productos: "Producto", existencias: "Existencias de", reglas_precio: "Regla de precio", usuarios: "Usuario n.º",
   sesiones: "Usuario n.º", cierres: "Cierre", conteos_inventario: "Conteo", vendedores: "Vendedor", imagenes: "Foto n.º",
-  clientes: "Cliente", campanas: "Campaña", conocimiento: "Pregunta n.º", proveedores: "Proveedor n.º", compatibilidades: "Vehículos de",
+  clientes: "Cliente", campanas: "Campaña", conocimiento: "Pregunta n.º", proveedores: "Proveedor n.º", compatibilidades: "Vehículos de", festivos: "Festivo",
 }
 const CAMPOS: Record<string, string> = {
   precio_cop: "Precio", valor_cotizado: "Valor cotizado", valor_cop: "Valor", estado: "Estado", motivo: "Motivo", rol: "Rol", activo: "Activo", usuario: "Usuario",
   borrador: "Respuesta", porcentaje: "Porcentaje", subtotal_minimo_cop: "Pedido desde", segmento: "Segmento", sku: "SKU", tipo: "Tipo", vigente_desde: "Desde", vigente_hasta: "Hasta", correo: "Correo",
-  contrasena: "Contraseña", invitacion: "Con invitación", existencias: "Existencias", nota: "Motivo", nombre: "Nombre", categoria: "Categoría", marca: "Marca",
+  contrasena: "Contraseña", invitacion: "Con invitación", existencias: "Existencias", nota: "Motivo", fecha: "Fecha", nombre: "Nombre", categoria: "Categoría", marca: "Marca",
   ubicacion: "Ubicación", stock_minimo: "Mínimo", costo_promedio_cop: "Costo promedio", tiempo_reposicion_dias: "Reposición (días)", canal: "Canal", codigo: "Código",
   mensaje_cliente: "Mensaje", motivo_bandeja: "Por qué fue a la bandeja", vehiculo_marca: "Marca del vehículo", vehiculo_linea: "Línea", vehiculo_anio: "Año",
   resultado: "Resultado", stock_fisico: "Contado", stock_registrado: "Registrado", diferencia: "Diferencia", fecha_conteo: "Fecha del conteo", especificacion: "Especificación",
@@ -71,8 +73,10 @@ function valor(k: string, v: unknown) {
 function Cambios({ f, detalle }: { f: Fila; detalle: boolean }) {
   const a = f.antes ? (JSON.parse(f.antes) as Record<string, unknown>) : null
   const d = f.despues ? (JSON.parse(f.despues) as Record<string, unknown>) : {}
-  const claves = Object.keys(f.accion === "DELETE" && a ? a : d).filter((k) =>
-    (detalle || k in CAMPOS) && (a && f.accion !== "DELETE" ? valor(k, a[k]) !== valor(k, d[k]) : valor(k, (a ?? d)[k]) !== "—"))
+  // Al eliminar (un festivo, una fila) solo hay valor anterior.
+  const borrado = f.accion === "DELETE" || (a !== null && f.despues === null)
+  const claves = Object.keys(borrado && a ? a : d).filter((k) =>
+    (detalle || k in CAMPOS) && (a && !borrado ? valor(k, a[k]) !== valor(k, d[k]) : valor(k, (a ?? d)[k]) !== "—"))
   // La base no guarda contraseñas en la auditoría: un cambio por fuera de la aplicación llega sin diferencias visibles.
   if (!claves.length && f.tabla === "usuarios" && f.accion === "UPDATE" && JSON.stringify(a) === JSON.stringify(d))
     return <span className="font-semibold text-[#8a5d00]">Sin diferencias visibles: pudo ser un acceso antiguo o una contraseña cambiada fuera de la aplicación.</span>
@@ -80,7 +84,7 @@ function Cambios({ f, detalle }: { f: Fila; detalle: boolean }) {
   return (
     <ul className="grid gap-0.5 text-xs break-words">
       {claves.map((k) => (
-        <li key={k}><b>{CAMPOS[k] ?? k}:</b> {a && (k in a || f.accion === "UPDATE") && <><s className="text-[#6d7d8d]">{valor(k, a[k])}</s>{f.accion !== "DELETE" && " → "}</>}{f.accion !== "DELETE" && valor(k, d[k])}</li>
+        <li key={k}><b>{CAMPOS[k] ?? k}:</b> {a && (k in a || f.accion === "UPDATE") && <><s className="text-[#6d7d8d]">{valor(k, a[k])}</s>{!borrado && " → "}</>}{!borrado && valor(k, d[k])}</li>
       ))}
     </ul>
   )

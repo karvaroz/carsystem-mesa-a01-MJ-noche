@@ -165,7 +165,7 @@ El enlace es `{APP_URL}/pedido/#<token>`, con token `firmar("pedido:<solicitud_i
 | `POST /api/solicitudes/{id}/pedido/confirmar` | asesor, gerencia (con CSRF) | → `{confirmado_en}`; repetirlo no cambia nada | 404 · 409 (cerrada, o reserva vencida y sin unidades) |
 
 - **Límite:** `POST /api/pedido` usa el valor actual de `LIMITE_SOLICITUDES_10MIN`, con su propia clave por IP.
-- **`plazo`:** sale de `horario.texto_plazo`, que ya usa el agente. No descuenta festivos [H].
+- **`plazo`:** sale de `horario.texto_plazo`, que ya usa el agente. Salta los festivos que registra gerencia.
 
 | Ruta que cambia | Cambio |
 |---|---|
