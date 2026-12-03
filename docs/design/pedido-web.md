@@ -288,7 +288,7 @@ Cotización COT-7K2QX · válida hasta 9 dic
 
 ¿Cómo lo recibe?   (•) Recoger en el local   ( ) Domicilio
 Celular o teléfono *   [____________]
-  (domicilio) Municipio * [Medellín ▾]   Dirección * [__________]
+  (domicilio) Municipio * [Elija… ▾]   Dirección * [__________]
 Notas (opcional)       [____________]
 [ ] Autorizo usar mi teléfono y dirección para entregar este pedido *
 Usted paga al recibir. Un asesor lo llama para confirmar.
@@ -301,11 +301,21 @@ El ejemplo usa el descuento de 5 % para taller [H: `app/db/cargar.py`].
 |---|---|
 | Carga | Tarjetas de carga |
 | Enlace inválido | «Este enlace no es válido» y enlace al catálogo |
+| Sin conexión al cargar | Mensaje y «Reintentar» |
 | Vencida | «Su cotización venció» y enlace para pedir el precio de nuevo |
+| Cerrada | «Esta cotización ya está cerrada» y el mismo enlace |
+| Sin precio | «Un asesor todavía está revisando su solicitud» y «Revisar de nuevo» |
 | Comprada por WhatsApp | «Ya confirmó esta compra por WhatsApp» |
-| Sin unidades o total distinto | Mensaje con la referencia o el total nuevo; conserva lo escrito |
-| Enviando | Botón deshabilitado |
-| Pedido creado | Estado, código, productos, total, forma de entrega y cuándo lo llaman |
+| Sin unidades | Mensaje con la referencia y «Revisar de nuevo»; conserva lo escrito |
+| Total distinto | El total de antes y el nuevo; conserva lo escrito. El botón vuelve después de 1 segundo |
+| Enviando | Campos y botón deshabilitados |
+| Se corta el envío, o error 5xx | «No sabemos si su pedido llegó. Intente de nuevo: no se duplicará» |
+| Límite de pedidos (429) | El mensaje de la API; conserva lo escrito |
+| Pedido creado | Estado, código, productos, total, forma de entrega y cuándo lo llaman. Al recargar no se repite el plazo de la llamada |
+| Recibido con la reserva vencida | Hasta cuándo se apartaron las unidades y que el pedido sigue abierto |
+| Confirmado, entregado o cancelado | El estado, sin prometer otra llamada |
+
+**Cambios al construirla:** el municipio empieza sin elegir, para que nadie pida a Medellín por descuido. La pausa de 1 segundo evita que el segundo clic de un doble clic acepte un total que el cliente no leyó. «Saltar al contenido» mueve el foco sin cambiar la dirección, porque borraría el enlace.
 
 **Mensajes:** «Escriba un teléfono de 10 dígitos» · «Elija el municipio» · «Escriba la dirección de entrega» · «Necesitamos su autorización para entregar el pedido».
 

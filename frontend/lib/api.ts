@@ -94,6 +94,27 @@ export type ItemSolicitud = {
   existencias?: number
 }
 
+/** Pedido web como lo ve el cliente: sin teléfono, municipio, dirección ni notas. */
+export type PedidoCliente = {
+  estado: "recibido" | "confirmado" | "entregado" | "cancelado"
+  entrega: "recoger" | "domicilio"
+  creado_en: string
+  reservado_hasta: string
+}
+
+/** Respuesta de GET y POST /api/pedido (app/reglas/pedidos.py, vista). plazo solo llega en el POST y mientras esté recibido. */
+export type VistaPedido = {
+  codigo: string | null
+  estado: SolicitudBandeja["estado"]
+  total: number | null
+  vigencia_hasta: string | null
+  items: ItemSolicitud[]
+  puede_pedir: boolean
+  motivo?: "ya_pedida" | "cerrada" | "sin_precio" | "whatsapp" | "vencida" | "sin_unidades"
+  pedido?: PedidoCliente
+  plazo?: string
+}
+
 export type SolicitudBandeja = {
   id: number
   codigo: string | null

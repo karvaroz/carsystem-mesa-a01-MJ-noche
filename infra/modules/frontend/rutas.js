@@ -10,7 +10,7 @@ var PAGINAS = [
   "/", "/baja", "/bandeja", "/cotizar", "/cuenta", "/existencias", "/gerencia", "/gerencia/auditoria",
   "/gerencia/campanas", "/gerencia/clientes", "/gerencia/conocimiento", "/gerencia/precios",
   "/gerencia/rfm", "/gerencia/usuarios", "/indicadores", "/login", "/marketing",
-  "/olvide", "/repuesto", "/restablecer", "/solicitud"
+  "/olvide", "/pedido", "/repuesto", "/restablecer", "/solicitud"
 ];
 
 var NO_ENCONTRADA = '<!doctype html><html lang="es-CO"><head><meta charset="utf-8">' +
