@@ -65,3 +65,23 @@ def test_respaldo_de_v7_recibe_los_tramos(cfg, tmp_path, base_vacia):
     destino = conectar(cfg, base_vacia)
     assert _tramos(destino) == TRAMOS and precio.margen_minimo(destino, cfg) == 36.99
     assert destino.execute("SELECT COUNT(*) FROM reglas_precio WHERE tipo = 'margen_minimo'").fetchone()[0] == 2
+
+
+def test_migrar_no_mueve_las_secuencias_de_una_base_en_uso(cfg):
+    """Una transacción abierta de la aplicación ya tomó ids de auditoría que MAX() no ve: migrar no puede retroceder la secuencia."""
+    from app.db.conexion import preparar_base
+
+    admin = conectar(cfg, cfg.database_url_admin)
+    admin.execute("DELETE FROM reglas_precio WHERE tipo = 'volumen' OR porcentaje = 36.99")
+    admin.execute("UPDATE meta SET valor = '7' WHERE clave = 'version_esquema'")
+    en_uso = conectar(cfg, cfg.database_url_admin)  # no toca reglas_precio ni meta: no se bloquea con la migración
+    en_uso.execute("BEGIN")
+    insertar = "INSERT INTO auditoria (accion, tabla) VALUES ('INSERT', 'x') RETURNING auditoria_id"
+    ids = [en_uso.execute(insertar).fetchone()[0] for _ in range(3)]
+    ultimo = lambda: admin.execute("SELECT last_value FROM auditoria_auditoria_id_seq").fetchone()[0]
+    antes = ultimo()
+    preparar_base(admin)
+    assert ultimo() >= antes
+    en_uso.execute("COMMIT")
+    assert _tramos(admin) == TRAMOS
+    assert admin.execute(insertar).fetchone()[0] > max(ids)

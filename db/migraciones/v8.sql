@@ -27,12 +27,6 @@ BEGIN
   -- Base vacía: la restauración de un respaldo crea el esquema antes de cargar sus filas, y estas chocarían.
   IF NOT EXISTS (SELECT 1 FROM productos)
      OR EXISTS (SELECT 1 FROM meta WHERE clave = 'version_esquema' AND valor::int >= 8) THEN RETURN; END IF;
-  -- Al restaurar un respaldo anterior a v8, las filas llegan con su id y las secuencias siguen en 1: las nuevas filas
-  -- (y su registro en auditoria, por trigger) chocarían.
-  PERFORM setval(pg_get_serial_sequence('carsystem.reglas_precio', 'regla_id'),
-                 GREATEST((SELECT MAX(regla_id) FROM reglas_precio), 1), EXISTS (SELECT 1 FROM reglas_precio));
-  PERFORM setval(pg_get_serial_sequence('carsystem.auditoria', 'auditoria_id'),
-                 GREATEST((SELECT MAX(auditoria_id) FROM auditoria), 1), EXISTS (SELECT 1 FROM auditoria));
   IF NOT EXISTS (SELECT 1 FROM reglas_precio WHERE tipo = 'margen_minimo' AND porcentaje = 36.99) THEN
     INSERT INTO reglas_precio (tipo, porcentaje) VALUES ('margen_minimo', 36.99);  -- 27 % del precio = 1/0,73 − 1
   END IF;

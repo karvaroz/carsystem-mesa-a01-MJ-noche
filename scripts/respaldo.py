@@ -70,12 +70,8 @@ def restaurar(respaldo: Path, cfg: Config, url_destino: str) -> None:
                 lista = sql.SQL(", ").join(map(sql.Identifier, columnas))
                 conn.execute(sql.SQL("INSERT INTO {t} ({c}) OVERRIDING SYSTEM VALUE SELECT {c} FROM json_populate_recordset(null::{t}, {j}::json)")
                              .format(t=sql.Identifier(tabla), c=lista, j=sql.Literal(json.dumps(filas))))
-            # Un respaldo de una versión anterior queda en la versión actual: se reaplican las migraciones (idempotentes).
-            conn.execute("SET LOCAL session_replication_role = origin")
-            for _numero, migracion in MIGRACIONES:
-                conn.executescript(migracion.read_text(encoding="utf-8"))
             conn.execute(sql.SQL("SET search_path TO {}, pg_temp").format(sql.Identifier(ESQUEMA)))
-            # Las identidades siguen desde el mayor valor restaurado.
+            # Las identidades siguen desde el mayor valor restaurado, antes de las migraciones: las filas que estas insertan (y su auditoría) no deben chocar.
             for r in conn.execute(
                     "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = ? AND is_identity = 'YES'",
                     (ESQUEMA,)).fetchall():
@@ -84,6 +80,10 @@ def restaurar(respaldo: Path, cfg: Config, url_destino: str) -> None:
                                      " (SELECT MAX({col}) FROM {t}) IS NOT NULL)")
                              .format(q=sql.Literal(f"{ESQUEMA}.{tabla}"), c=sql.Literal(columna), col=sql.Identifier(columna),
                                      t=sql.Identifier(tabla)))
+            # Un respaldo de una versión anterior queda en la versión actual: se reaplican las migraciones (idempotentes).
+            conn.execute("SET LOCAL session_replication_role = origin")
+            for _numero, migracion in MIGRACIONES:
+                conn.executescript(migracion.read_text(encoding="utf-8"))
     finally:
         conn.close()
 
