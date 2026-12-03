@@ -12,6 +12,7 @@
 - Solo la API abre el archivo (R2-05). Todas las consultas son parametrizadas (SEC-03).
 - **Migración:** desde ADR-007 la base es el modelo carsystem v3 (`db/v3/`) más migraciones aditivas (`db/migraciones/`), aplicadas por `python -m app.db.cargar` con el dueño de las tablas. Este documento describe el modelo anterior; las tablas reales están en `db/v3/schema.sql`.
 - **v8 (ADR-010):** agrega `reglas_precio.subtotal_minimo_cop`, el tipo `volumen`, la restricción y el índice de la tabla `reglas_precio`. En una base con productos y versión anterior a 8 siembra, una sola vez, una regla `margen_minimo` de 36,99 si no existe ya (la anterior se conserva) y tres tramos (1 % desde 500.000, 2 % desde 1.000.000, 3 % desde 2.000.000) si la tabla no tiene ninguno. Con la base vacía no siembra. No toca secuencias.
+- **v9 (ADR-011):** solo permisos y auditoría; no cambia tablas ni filas. Concede a `carsystem_api` `INSERT (nombre)` en `proveedores` (sin `UPDATE` ni `DELETE`) y `DELETE` en `compatibilidades`, y pone el trigger `auditar` en ambas tablas (antes ninguna se auditaba). `productos` y `existencias` ya tenían permisos y auditoría; la API sigue sin poder borrar productos, existencias ni proveedores. La aplicación exige la versión 9. Es idempotente. Reversa: retirar los dos permisos y los dos triggers (la versión se queda en 9). Otra rama sin fusionar también trae una v9: ver [la guía de publicación](../despliegue.md#publicar-la-página-productos).
 - **Retención:** los datos son ficticios [H: PDF p. 4]. Tras la calificación se retira la publicación y se revocan las claves (SEC-14). El plazo de retención para datos reales queda como **[DD-08]**.
 
 ## Tablas
@@ -20,8 +21,9 @@
 
 | Tabla | Columnas clave | Restricciones | Índices (motivo) | Acceso |
 |---|---|---|---|---|
-| `productos` | `sku` PK, `producto`, `categoria`, `precio_cop`, `marca`, `referencia_fabricante`, `especificacion`, `garantia_meses`, `proveedor`, auditoría | `precio_cop > 0` | PK | Lectura: todos. Escritura: gerencia |
-| `compatibilidades` | `id`, `sku` FK, `marca`, `linea`, `anio_desde`, `anio_hasta`, `motor`, `nota`, `requiere_asesor` (0/1) | `anio_desde <= anio_hasta` cuando ambos existen | (`marca`, `linea`) — búsqueda del catálogo | Lectura: todos. Escritura: gerencia |
+| `productos` | `sku` PK, `producto`, `categoria`, `precio_cop`, `marca`, `referencia_fabricante`, `especificacion`, `garantia_meses`, `proveedor`, auditoría | `precio_cop > 0` | PK | Lectura: todos. Escritura: gerencia. Desde v9, gerencia crea productos y edita sus datos desde la interfaz (no el SKU ni, ahí, el precio); la API no los borra. `compatibilidad_texto` es obligatorio y se genera al guardar |
+| `compatibilidades` | `id`, `sku` FK, `marca`, `linea`, `anio_desde`, `anio_hasta`, `motor`, `nota`, `requiere_asesor` (0/1) | `anio_desde <= anio_hasta` cuando ambos existen | (`marca`, `linea`) — búsqueda del catálogo | Lectura: todos. Escritura: gerencia. Desde v9 la API también puede borrar filas (al editar un producto se reemplazan) y un trigger las audita por SKU. `requiere_asesor` lo calcula la API: verdadero si falta marca, línea o algún año |
+| `proveedores` | `proveedor_id` PK, `nombre` | — | PK | Lectura: la API (solo gerencia la expone, `GET /api/proveedores`). v9: la API solo puede insertar `nombre`, sin `UPDATE` ni `DELETE`, y un trigger audita cada cambio. El nombre queda en la auditoría, que no se borra: se pide el nombre comercial. El proveedor sale solo a gerencia, nunca al catálogo ni a *Existencias* |
 | `existencias` | `sku` PK/FK, `stock_minimo`, `tiempo_reposicion_dias`, `costo_promedio_cop`, `ubicacion` | `stock_minimo >= 0` | PK | Lectura: asesor, gerencia (el cliente solo ve disponible o no disponible). Escritura: gerencia |
 | `movimientos_stock` | `id`, `sku` FK, `tipo` (`saldo_inicial`, `entrada`, `salida_venta`, `ajuste`), `cantidad` (salidas negativas), `cierre_id` FK nulo, `usuario_id` FK nulo, `creado_en` | `tipo` en la lista; saldo resultante ≥ 0 (verificado en la transacción) | (`sku`) — cálculo del saldo | Lectura: asesor, gerencia. Escritura: sistema (venta), gerencia (ajuste) |
 | vista `saldo_actual` | `sku`, `SUM(cantidad)` | — | — | Igual que `movimientos_stock` |
@@ -60,9 +62,9 @@ Carga inicial: un movimiento `saldo_inicial` por SKU con `stock_fisico` (K-5) �
 
 | Tabla | Filas esperadas |
 |---|---|
-| `productos` | 12 |
-| `existencias` | 12 (saldo total 127) |
-| `clientes` | 12 |
+| `productos` | 12 o más (mínimo desde v9: gerencia agrega productos) |
+| `existencias` | 12 o más (saldo total 127 en la carga inicial) |
+| `clientes` | 12 o más (gerencia crea clientes) |
 | `campanas` | 5 |
 | `hist_cotizaciones` | 96 |
 | `hist_ventas` | 44 |

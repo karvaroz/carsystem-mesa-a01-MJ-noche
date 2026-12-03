@@ -1,8 +1,8 @@
 # DESIGN-PROD-01 · Página Productos: crear y editar referencias con sus fotos
 
-**Estado:** aprobado por la dueña en la conversación del 2026-12-03; registro APR-PROD-01, transcrito por su instrucción (sección 13) · **Fecha:** 2026-12-03 · **Playbook:** K083 (diseño, modo brownfield-feature)
-**Código base:** `main` en el commit `eb7ec82` (migración v8). Este documento no contiene código.
-**Decisión:** [ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md) (propuesta)
+**Estado:** aprobado por la dueña en la conversación del 2026-12-03; registro APR-PROD-01, transcrito por su instrucción (sección 13). **Construido en la rama, sin fusionar ni publicar** (diferencias en la sección 14) · **Fecha:** 2026-12-03 · **Playbook:** K083 (diseño, modo brownfield-feature)
+**Código base:** `main` en el commit `eb7ec82` (migración v8). Implementado en la rama `claude/gerencia-product-image-management-142024` (commits `a573253` a `44598f6` y los de la documentación); no está fusionado en `main` ni publicado. Este documento no contiene código.
+**Decisión:** [ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md) (aprobada con APR-PROD-01)
 
 ## 1. Para qué
 
@@ -271,3 +271,20 @@ La dueña aprobó el diseño («Approve design») y pidió empezar a construir (
   "conditions": ""
 }
 ```
+
+## 14. Cambios durante la construcción
+
+Las secciones 1 a 13 quedan como se aprobaron. Esto es lo que el código hace de otra manera o además, comprobado en el código y en sus pruebas (`app/api/productos.py`, `frontend/lib/formulario-producto.ts`, `tests/test_productos.py`). Ninguno cambia permisos, tablas ni roles.
+
+| Sección | El diseño decía | Lo construido |
+|---|---|---|
+| 4.2 | Nombre de 3 a 80 caracteres; los demás textos solo con su largo | El nombre **rechaza cifras de dinero** (usa el mismo detector que revisa las respuestas del agente): se copia al texto de WhatsApp y a la instrucción de la IA, donde pasaría por un precio. Las medidas, como «DOT 4» o «1,8 L», sí se aceptan. Además, **todos los textos** (nombre, marca, referencia, especificación, proveedor, ubicación, y marca, línea, motor y nota de cada vehículo) rechazan saltos de línea y caracteres de control o invisibles, porque se copian a mensajes y a la auditoría |
+| 4.3 | Marca, línea y motor hasta 40 caracteres | La **línea** de un vehículo rechaza también `%`, `_` y `\`: el catálogo usa la línea guardada como patrón `LIKE` y esos caracteres harían coincidir otras líneas |
+| 4.3 | «Si la marca o la línea ya existe con otras mayúsculas, la API guarda la escritura existente» | La escritura existente se toma de los **otros productos**, no de las filas del mismo SKU: así **Editar** puede corregir las mayúsculas de una marca o línea propias («mazda» → «Mazda»). Una marca sin línea se acepta si otro producto o el mismo formulario le dan una línea; las filas guardadas del producto que se edita no cuentan para eso |
+| 6 | «Dos ediciones a la vez: se serializan y queda la última» | Además, la edición **bloquea la fila del producto** (`FOR UPDATE`) mientras guarda, para que un cambio de precio simultáneo en *Precios y reglas* no deje pasar un costo que rompe el margen; la prueba `test_precio_que_baja_mientras_se_edita_el_costo` lo cubre. El alta y la edición usan además el bloqueo global de escritura de la transacción |
+| 4.4 | Si una foto falla, «sube las fotos en orden, una por una» y el producto queda creado con las que sí subieron | Si **falla la primera y todavía no hay portada guardada**, la subida **se detiene** y las demás quedan por subir en el mismo orden, para que otra foto no se publique como portada. Con una portada ya guardada, una foto que falla no detiene a las demás |
+| 4.4 | «Tras crear el producto, el formulario nunca repite el `POST`» | Antes del primer `POST` y de cualquier reintento, si un envío anterior **no tuvo respuesta** (red caída o error 5xx), el formulario consulta su SKU (`GET /api/productos/{sku}`) y, si el producto quedó creado, lo reconoce y sigue con las fotos en vez de crear otro o mostrar «Ya existe el SKU». Si el SKU es de otro producto, lo dice. Un 404 es lo único que permite enviar de nuevo |
+| 6 | «Los cambios de fila los registran los triggers»; evento `cambiar_producto` | El evento `cambiar_producto` muestra los **vehículos quitados y agregados como texto** («Mazda 3 (2014–2019) · motor 1.8 · nota …») en `vehiculos_quitados` y `vehiculos_agregados`, y guarda una sola entrada por guardado; sin cambios, no escribe nada. Las filas técnicas de `existencias` y `compatibilidades` del mismo SKU se ocultan en la vista normal de *Auditoría* (no las de `proveedores`) |
+| 5 | `compatibilidad_texto` «de nuevo al editar solo si los vehículos cambiaron» | Se regenera **solo si el texto generado cambia**: corregir el motor o la nota de una fila no lo toca. Se compara con el texto que dan las filas guardadas, no con el guardado, porque el de las 12 referencias iniciales se escribió a mano |
+
+Sin comprobar: nada de esto se ha probado en producción, con un teléfono real, con un lector de pantalla ni con S3 real (las pruebas automáticas simulan S3). La prueba 12 de la sección 8 y la de teclado y teléfono siguen pendientes de hacerse en un navegador.

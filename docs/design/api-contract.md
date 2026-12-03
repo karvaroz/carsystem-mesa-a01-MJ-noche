@@ -150,3 +150,30 @@ Respuesta de `GET /api/marketing`:
 **Cálculo del precio.** `cotizar()` calcula el tramo una vez por cotización con las referencias elegibles; lo usan la respuesta automática de la web, el pedido del personal, la confirmación de la bandeja y el agente de WhatsApp. Cada alternativa del agente se cotiza por separado.
 
 **Agente de WhatsApp.** `preparar_compra` conserva precios, total y vigencia si la cotización está vigente. `confirmar_compra` rechaza una cotización vencida con `{"ok": false, "error": …}`; el agente vuelve a mostrar el resumen con el total nuevo y pide otra confirmación. La lista de porcentajes oficiales se reemplaza en cada consulta. Las líneas se rotulan «Descuento N %», «Descuento ajustado» (el piso limitó el precio) o «Precio cotizado» (el cálculo de hoy no explica el precio guardado); el cliente nunca recibe «Precio mínimo».
+
+## Productos (2026-12-03)
+
+Esquema v9 ([ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md), [DESIGN-PROD-01](DESIGN-PROD-01.md) §6, con los cambios de su §14). La aplicación exige la versión 9. Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403. Los modelos Pydantic de `app/api/productos.py` son la fuente del contrato.
+
+| Método y ruta | Cambio |
+|---|---|
+| `GET /api/productos` | Agrega `categoria`, `marca` y `fotos` (número de fotos activas del producto). Conserva `sku`, `producto`, `precio_cop` y `costo_promedio_cop` |
+| `GET /api/productos/{sku}` | Nuevo. Los datos del formulario: `sku`, `nombre`, `categoria`, `marca`, `referencia_fabricante`, `especificacion`, `garantia_meses`, `proveedor` (nombre), `costo_promedio_cop`, `precio_cop`, `ubicacion`, `stock_minimo`, `tiempo_reposicion_dias` y `vehiculos` (`marca`, `linea`, `anio_desde`, `anio_hasta`, `motor`, `nota`). 404 «Referencia no encontrada.» |
+| `POST /api/productos` | Nuevo → 201 `{sku}`. Mismo cuerpo más `sku` y `precio_cop`. Una sola transacción: proveedor (si es nuevo), producto, existencias en 0 y vehículos |
+| `PUT /api/productos/{sku}` | Nuevo → 200 `{sku}`. El cuerpo del `POST` sin `sku` ni `precio_cop` (enviarlos da 422: el precio se cambia con `PUT /api/productos/{sku}/precio`). Guarda solo lo que cambió, bloquea la fila del producto mientras guarda y deja una entrada `cambiar_producto`; sin cambios no escribe nada. 404 si el SKU no existe |
+| `GET /api/proveedores` | Nuevo → lista de nombres, en orden alfabético |
+| `PUT /api/productos/{sku}/precio`, `/api/imagenes` | Sin cambios |
+
+**Validación (422).** Campos desconocidos prohibidos. `sku`: `AA-000` (dos letras mayúsculas, guion, tres dígitos). `nombre` 3 a 80, `categoria` en Frenos, Motor, Suspensión, Eléctrico, Refrigeración o Filtros, `marca` y `referencia_fabricante` 2 a 40, `especificacion` hasta 200 (opcional), `garantia_meses` 0 a 120, `proveedor` 2 a 80, `costo_promedio_cop` y `precio_cop` 1 a 50.000.000 (pesos enteros, IVA incluido), `ubicacion` 2 a 40, `stock_minimo` 0 a 10.000, `tiempo_reposicion_dias` 1 a 365. `vehiculos`: de 1 a 50 filas, sin repetidas (marca, línea, años y motor, sin distinguir mayúsculas); marca, línea y motor hasta 40 y nota hasta 120; años de 1950 a 2030, los dos o ninguno, con el inicial menor o igual al final; una línea exige marca y no puede llevar `%`, `_` ni `\`. El `nombre` no admite cifras de dinero. Ningún texto admite saltos de línea ni caracteres de control o invisibles. «Agregue al menos una línea de X.» si una marca no tiene ninguna línea en la base ni en la solicitud.
+
+**Reglas del guardado.**
+- **Margen:** después de guardar las existencias y en la misma transacción, la API compara el precio con `precio_minimo(sku)`; si es menor, 409 «El precio queda por debajo del mínimo permitido: $X.» y no queda nada (ni el proveedor nuevo). Al editar se hace igual solo si cambia el costo.
+- **Duplicados:** 409 «Ya existe el SKU FR-103» u «Otra referencia ya usa ese código de fabricante».
+- **Proveedor:** se busca sin distinguir mayúsculas y, si no existe, se crea; se guarda la escritura existente.
+- **Marca y línea** de un vehículo: se guarda la escritura que ya existe en otros productos («mazda» se guarda «Mazda»).
+- **Vehículos al editar:** la lista enviada es la final; se borran los que ya no están y se insertan los nuevos. `requiere_asesor` lo calcula la API (verdadero si falta marca, línea o algún año) y no se envía.
+- `compatibilidad_texto` lo genera la API («Mazda 3 (2014–2019); Renault; Varios modelos») y la edición lo cambia solo si el texto generado cambia.
+- **Auditoría:** los triggers registran cada fila; además, los eventos `crear_producto` y `cambiar_producto` (este último con `vehiculos_quitados` y `vehiculos_agregados` como texto).
+- Dos ediciones a la vez se serializan y queda la última. Un cambio de costo rige en las cotizaciones siguientes; las enviadas no se reescriben.
+
+`/api/catalogo`, `/api/catalogo/{sku}` y `/api/existencias` no cambian sus campos: el costo y el proveedor solo salen a gerencia.

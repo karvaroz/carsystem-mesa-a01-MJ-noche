@@ -92,7 +92,7 @@ Requisitos: AWS CLI con sesión iniciada (`aws login`), Terraform 1.17.x, `gh` o
    | `CLOUDFRONT_ID` | `id_distribucion` |
    | `ASG_NOMBRE` | `nombre_asg` |
 7. **Primer despliegue.** En GitHub: Actions → *Desplegar* → Run workflow, sobre `main`. Sube la imagen a ECR, escribe la etiqueta en `/carsystem/prod/app/imagen`, sincroniza `frontend/out/` con el bucket, invalida CloudFront e intenta un *instance refresh* (con 0 servidores no hay nada que reemplazar; si solo ese último paso queda en rojo, siga con el paso 8: la imagen y la interfaz ya se publicaron).
-8. **Encender los servidores.** En `terraform.tfvars` ponga `asg_min = 1` y `asg_deseado = 1` (o quite las dos líneas: son los valores por defecto), y ejecute `terraform plan -out plan.bin`, `terraform apply plan.bin` y `rm plan.bin`. La instancia lee SSM y levanta el contenedor `carsystem-api`; **hasta completar el paso 9 la API no arranca** (se niega a correr con una versión de esquema menor que la que exige, hoy la 8, `app/main.py`), el destino del ALB queda no saludable y, pasado el periodo de gracia (300 s), el Auto Scaling group reemplazaría la instancia. Por eso, **en cuanto termine el `apply`** (antes de que pasen los 300 s), suspenda esas acciones con el comando del paso 9.1.
+8. **Encender los servidores.** En `terraform.tfvars` ponga `asg_min = 1` y `asg_deseado = 1` (o quite las dos líneas: son los valores por defecto), y ejecute `terraform plan -out plan.bin`, `terraform apply plan.bin` y `rm plan.bin`. La instancia lee SSM y levanta el contenedor `carsystem-api`; **hasta completar el paso 9 la API no arranca** (se niega a correr con una versión de esquema menor que la que exige, hoy la 9, `app/main.py`), el destino del ALB queda no saludable y, pasado el periodo de gracia (300 s), el Auto Scaling group reemplazaría la instancia. Por eso, **en cuanto termine el `apply`** (antes de que pasen los 300 s), suspenda esas acciones con el comando del paso 9.1.
 9. **Base de datos.** **Atajo probado (2026-12-02):** con los procesos suspendidos (9.1), `bash infra/prod/migrar-base.sh [ruta/al/python]` abre el túnel, crea los roles con las claves que dejó `cargar-secretos.sh`, concede y retira `rds_superuser` y ejecuta `python -m app.db.cargar`. Corre todo en la máquina local con el Python del proyecto (`psycopg`): no use Docker para conectarse al túnel, porque en Docker Desktop `--network host` no ve los puertos de WSL. Después siga con 9.6. Los pasos de abajo detallan lo mismo a mano. Hace falta una instancia en marcha (paso 8) para el túnel. Nota de orden: el diseño (§8) la describe como un paso de Session Manager; aquí se hace después de encender el servidor porque el túnel necesita un destino.
    1. **Evite que el Auto Scaling group reemplace la instancia mientras trabaja** (cortaría el túnel y cambiaría el identificador). No ejecute `terraform apply` mientras esté suspendido (cómo trata el proveedor de AWS los procesos suspendidos: **sin verificar**):
       ```
@@ -300,13 +300,13 @@ Cada bloque de SQL se ejecuta así: escriba `consulta <<'FIN'`, pegue el SQL y t
    Solo agrega: columna `subtotal_minimo_cop`, el tipo `volumen`, dos restricciones y un índice. Si la base tiene productos y está en una versión menor a 8, siembra una regla `margen_minimo` de 36,99 y tres tramos (1 % desde $500.000, 2 % desde $1.000.000, 3 % desde $2.000.000), una sola vez: repetirla no pisa lo que gerencia edite. No toca secuencias.
 
    **Si sale bien** verá `La base ya tenía v3; se aplicó solo lo que faltaba.` y una lista de conteos.
-   **Es normal aunque parezca un error:** la línea `ERR clientes: 13 (esperado 12)`, con el número de clientes que tenga, y que el comando termine con código 1. Compara con los datos originales, y una base en uso ya tiene más clientes. Cuando sale esa lista, la migración **ya se aplicó**. La comprobación que vale es el SQL de abajo.
+   **Es normal aunque parezca un error, con el código de esta publicación (v8, anterior a la v9):** la línea `ERR clientes: 13 (esperado 12)`, con el número de clientes que tenga, y que el comando termine con código 1. Compara con los datos originales, y una base en uso ya tiene más clientes. Cuando sale esa lista, la migración **ya se aplicó**. La comprobación que vale es el SQL de abajo. *Desde la v9 esa línea ya no sale:* `productos`, `existencias` y `clientes` se comparan como mínimos (`esperado 12 o más`) y `cargar` termina con código 0; un `ERR` en ellas significa que hay menos filas que las iniciales.
    **Deténgase** si:
    - sale `Base v3 creada y migrada.`: estaba conectado a una base vacía, no a producción;
-   - sale `ERR` en una tabla distinta de `clientes`: la aplicación no agrega filas en las demás;
+   - sale `ERR` en una tabla distinta de `clientes` (con el código de la v9, en una distinta de `productos`, `existencias` y `clientes`): la aplicación no agrega filas en las demás;
    - sale `Traceback`. Las migraciones van en una sola transacción: lea la versión con el SQL de abajo. Si sigue en la anterior, no se aplicó nada. Si el mensaje dice `lock timeout`, una tabla estaba ocupada: espere un minuto y repita el comando. Con otro mensaje, pregunte.
 
-   **Con el atajo** `bash infra/prod/migrar-base.sh` (cierre antes el túnel manual) pasa lo mismo: si hay un `ERR` en `clientes`, termina con `cargar terminó con código 1` en vez de `Base lista`. Después muestra `permiso temporal rds_superuser retirado`; si en su lugar sale `ATENCIÓN`, ejecute el `REVOKE` que indica. Para el SQL de abajo hay que volver a abrir el túnel manual.
+   **Con el atajo** `bash infra/prod/migrar-base.sh` (cierre antes el túnel manual) pasa lo mismo (con el código anterior a la v9): si hay un `ERR` en `clientes`, termina con `cargar terminó con código 1` en vez de `Base lista`. Después muestra `permiso temporal rds_superuser retirado`; si en su lugar sale `ATENCIÓN`, ejecute el `REVOKE` que indica. Para el SQL de abajo hay que volver a abrir el túnel manual.
 
    **Cómo comprobarlo:**
    ```sql
@@ -374,6 +374,107 @@ La aplicación anterior funciona con la base en la versión 8 y no aplica los tr
 
 **Respaldos.** Un respaldo tomado después de la v8 **no** se restaura con código anterior a la v8: falla con `reglas_precio_tipo_check` y no queda nada a medias. Restáurelo con el código de `main` que incluye `db/migraciones/v8.sql`. Al revés sí funciona: un respaldo anterior a la v8 se restaura con el código nuevo y queda en la versión 8, con las reglas nuevas.
 
+## Publicar la página Productos
+Decisión: [ADR-011](architecture/decisions/ADR-011-alta-de-productos.md). Diseño: [DESIGN-PROD-01](design/DESIGN-PROD-01.md). Los pasos los ejecuta el dueño, uno después de otro y el mismo día: ningún agente fusiona, migra producción, aplica Terraform ni despliega (GOV-AUTH-006). La aprobación APR-PROD-01 no los autoriza.
+
+Los comandos y el SQL se ensayaron el 2026-12-03 en una base local desechable (PostgreSQL 17, con el usuario `postgres`, que a diferencia del dueño de RDS es superusuario). Lo que depende de AWS, de GitHub, de S3 real, de un teléfono o de un lector de pantalla **no se ha probado** para esta versión: las pruebas automáticas simulan S3.
+
+### Antes de fusionar: el número de la migración
+Otra rama sin fusionar, `feat/pedido-web` (pedido en la web), también trae una migración llamada **v9**, con otro contenido. Solo una puede llamarse v9, porque una base que ya está en la versión 9 **no vuelve a ejecutar** una segunda v9: `preparar_base` aplica una migración solo si la versión de la base es menor que su número.
+
+La rama que se fusione **segunda** toma el número siguiente (v10) y lo cambia en cinco lugares: el nombre del archivo `db/migraciones/vN.sql`, la lista `MIGRACIONES` y `VERSION` en `app/db/conexion.py`, la fila `version_esquema` y su condición `meta.valor::int < N` al final del SQL, y las pruebas que fijan el número. Si lo olvida y una base ya está en 9, los permisos o las tablas de la otra rama **no se crean** aunque la versión diga 9: por eso el paso 2 comprueba los permisos y no solo la versión.
+
+### Antes de empezar
+1. **Código.** El cambio está fusionado en `main` con el CI en verde, el número de migración está resuelto (arriba) y su copia local está en ese `main`. Fusionar no publica nada. Trabaje en la raíz del repositorio con el entorno de Python activo.
+2. **Conexión.** Igual que en «Publicar el descuento por volumen…», «Antes de empezar», puntos 2 y 3: túnel abierto, `DATABASE_URL_ADMIN` y `DATABASE_URL` con la URL del dueño, y la función `consulta` para ejecutar SQL. Use esa misma terminal hasta terminar el paso 2.
+3. **Lea la versión de producción** y guarde el resultado:
+   ```sql
+   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';
+   ```
+   **Versión.** Es desconocida hasta que la lea.
+   - **8:** siga.
+   - **Menor que 8:** deténgase. El mismo comando aplicaría también la v8, que cambia precios: publique antes el descuento por volumen.
+   - **9:** puede que ya esté aplicada, o que el 9 sea de otra rama. No repita nada: haga la comprobación del paso 2 y, si faltan permisos o triggers, deténgase y pregunte.
+   - **Mayor que 9, o un error como «relation … does not exist»:** deténgase y pregunte. Puede ser otra base.
+
+### Pasos
+El orden es este: respaldo, migración v9, Terraform y *Desplegar*. **La aplicación nueva se niega a arrancar con una base menor que la 9** (`app/main.py` compara la versión de la base con `VERSION` y falla al iniciar). **La aplicación anterior sí funciona con la base en la 9** (solo exige la 8 y la v9 no cambia tablas ni filas). Por eso la migración va antes de *Desplegar*, y por eso se puede migrar sin prisa por *Desplegar*.
+
+1. **Respaldo.** Anote el SHA que funciona («Despliegue de rutina») y ejecute:
+   ```bash
+   python -m scripts.respaldo
+   ```
+   **Si sale bien** verá `Respaldo creado: …/respaldos/carsystem-AAAAMMDD-HHMMSS.json`; compruebe que el archivo pesa. Tiene datos de clientes: no lo comparta ni lo suba al repositorio. **Deténgase** si sale `Traceback` o el archivo no aparece: no migre sin respaldo. Para probar el archivo en una base local, o por qué no usar `--probar` contra producción, vea el paso 1 de la sección anterior.
+2. **Migración v9.** En la misma terminal:
+   ```bash
+   python -m app.db.cargar
+   ```
+   Solo agrega permisos y auditoría: el permiso de insertar el nombre de un proveedor nuevo, el de borrar compatibilidades de vehículo (al editar un producto) y un trigger de auditoría en cada una de esas dos tablas. No cambia tablas ni filas. La API sigue sin poder borrar productos, existencias ni proveedores.
+
+   **Si sale bien** verá `La base ya tenía v3; se aplicó solo lo que faltaba.`, una lista de conteos con `OK` (para productos, existencias y clientes dice `esperado 12 o más`) y el código de salida 0.
+   **Desde la v9 ya no es normal ver `ERR clientes`:** si sale un `ERR`, deténgase y pregunte. En `productos`, `existencias` o `clientes` significa que hay menos filas que las iniciales.
+   **Deténgase** también si:
+   - sale `Base v3 creada y migrada.`: estaba conectado a una base vacía, no a producción;
+   - sale `Traceback`. Las migraciones van en una sola transacción: lea la versión con el SQL de abajo. Si sigue en 8, no se aplicó nada. Si el mensaje dice `lock timeout`, una tabla estaba ocupada: espere un minuto y repita el comando. Con otro mensaje, pregunte.
+
+   Con el atajo `bash infra/prod/migrar-base.sh` (cierre antes el túnel manual) termina con `Base lista: v3 con todas las migraciones.` y `permiso temporal rds_superuser retirado`; si sale `ATENCIÓN`, ejecute el `REVOKE` que indica. Para el SQL de abajo hay que volver a abrir el túnel manual.
+
+   **Cómo comprobarlo:**
+   ```sql
+   SELECT valor FROM carsystem.meta WHERE clave = 'version_esquema';
+   SELECT has_column_privilege('carsystem_api', 'carsystem.proveedores', 'nombre', 'INSERT') AS insertar_proveedor,
+          has_table_privilege('carsystem_api', 'carsystem.compatibilidades', 'DELETE') AS borrar_compatibilidad,
+          has_table_privilege('carsystem_api', 'carsystem.productos', 'DELETE') AS borrar_producto,
+          has_table_privilege('carsystem_api', 'carsystem.proveedores', 'UPDATE') AS cambiar_proveedor;
+   SELECT tgrelid::regclass AS tabla FROM pg_trigger
+   WHERE tgname = 'auditar' AND tgrelid IN ('carsystem.proveedores'::regclass, 'carsystem.compatibilidades'::regclass) ORDER BY 1;
+   ```
+   El resultado correcto es: versión `9`; `True | True | False | False`; y dos triggers, `carsystem.compatibilidades` y `carsystem.proveedores`. **Deténgase** si la versión no es 9 o cualquier otro valor es distinto: no siga con el paso 3.
+
+   **Qué cambia desde este paso, aunque la aplicación anterior siga activa:** nada que se vea. Los permisos nuevos no los usa la aplicación anterior.
+
+   **Al terminar las comprobaciones**, ejecute `unset DATABASE_URL_ADMIN DATABASE_URL` y cierre el túnel (Ctrl+C).
+3. **Terraform** (en `infra/prod`): `terraform plan -out plan.bin`, léalo entero, `terraform apply plan.bin` y `rm plan.bin`. Publica la ruta `/gerencia/productos` en la función `carsystem-rutas` de CloudFront (`infra/modules/frontend/rutas.js`); sin este paso, `/gerencia/productos/` responde «Página no encontrada».
+   **Si sale bien**, el plan cambia la función `carsystem-rutas` y el `apply` termina en `Apply complete!`.
+   **Es normal** que también traiga cambios de otros PR ya fusionados que aún no se hayan aplicado.
+   **No aplique y pregunte** si el plan borra o reemplaza algo, si toca RDS o si cambia algo que no esté en esta lista. Si cambia la plantilla de lanzamiento, faltaba aplicar lo de las fotos: los servidores se reemplazan y hay que esperar `Successful`, como en el paso 3 de «Activar las fotos en un entorno ya desplegado».
+4. **Desplegar** (Actions → *Desplegar* → Run workflow, sobre `main`, con el CI en verde). Espere a que quede en verde: el reemplazo de los servidores puede tardar hasta 30 minutos.
+   **Si sale bien**, el último paso dice `Los servidores ya usan la versión nueva.`
+   **Es normal durante esos minutos:** la interfaz se publica antes que los servidores, así que la interfaz nueva trabaja con la API anterior. En *Productos*, la lista se ve, pero sin categoría ni marca, y **todas las filas dicen «Sin fotos»**, aunque tengan fotos, porque la API anterior no envía esos datos. **Editar** muestra un error y **Nuevo producto** avisa que no se cargaron los proveedores y, al guardar, la API anterior lo rechaza: no se crea nada. No cree ni edite productos hasta que termine y recargue la página. Lo guardado no se daña. Estas descripciones salen de leer el código, no de ver la pantalla.
+   **Si queda en rojo,** no lo repita a ciegas: siga «Si *Desplegar* falla». Si los servidores nuevos no llegan a estar sanos, compruebe primero la versión de la base con el SQL del paso 2: el servidor nuevo no arranca con una base menor que 9.
+
+   **Cómo comprobarlo, con *Desplegar* en verde:**
+   - `curl -s -o /dev/null -w '%{http_code}\n' https://<dominio>.cloudfront.net/api/proveedores` responde 401 (sin sesión). Es el resultado correcto. Si responde 404, todavía atiende la versión anterior, que no tiene esa ruta.
+   - `/gerencia/productos/` carga con un usuario de gerencia, muestra los productos con su categoría, precio y número de fotos, y aparece como «Productos» en el menú *Gerencia*; con un asesor, «sin permiso».
+   - **Una foto real.** Las pruebas automáticas simulan S3, así que falta una subida de verdad. En *Productos*, abra **Editar** en una referencia de las que dicen «Sin fotos», suba una foto en la sección *Fotos* y, sin iniciar sesión, compruebe que se ve en el catálogo. Si fue solo una prueba, elimínela en la misma sección (gerencia puede borrar fotos). No cree un producto de prueba: la aplicación no permite ocultarlo ni borrarlo.
+   - **Cómo saber si las fotos están configuradas.** El bucket de fotos lo define `IMAGENES_BUCKET`, que pone Terraform en los servidores al activar las fotos («Activar las fotos en un entorno ya desplegado»). Si ya subió fotos desde *Precios y reglas* → *Fotos*, está configurado. Si no lo está, la API responde 503 con el mensaje «Las fotos no están configuradas en este servidor.»: al **Editar** sale en la sección *Fotos*, y al **crear** un producto con fotos el producto queda creado sin ellas, el formulario pasa a «Editar» y muestra ese mensaje. Es el comportamiento de ADR-008 (sin bucket, la aplicación funciona sin fotos): corrija la configuración de Terraform y vuelva a subirlas desde **Editar**. Otro mensaje, «El servicio de fotos no está disponible. Intente más tarde.», indica que S3 no respondió.
+   - **Primer producto real.** Cree el primero que vaya a vender, con una foto. Debe verse en *Productos*, en el catálogo y en *Existencias* con 0 unidades, y salir «no disponible» hasta registrar la entrada en *Existencias*. En *Auditoría* aparece «Creó un producto» con su usuario.
+   - **Make.** Abra el escenario de correos que está **activo** en Make (no solo la guía) y compruebe que el contenido HTML usa `escapeHTML()` con `items[].producto`, además de `nombre` y `mensaje`. El nombre de un producto lo escribe ahora gerencia y puede llevar `<` o `&`. Está en el punto 6 del paso 12 de [make-paso-a-paso.md](make-paso-a-paso.md). Si no lo usa, agréguelo antes de crear productos con esos caracteres.
+
+### Revertir
+El producto creado por error no se puede ocultar ni borrar desde la aplicación: se corrige con **Editar** (menos el SKU). Revertir la publicación no borra los productos ya creados; la aplicación anterior los muestra.
+
+**1. Servidores e interfaz.** *Desplegar* publica la imagen y la interfaz del mismo commit, así que repetir el despliegue anterior devuelve las dos. En GitHub: Actions → *Desplegar* → abra la ejecución en verde del SHA que anotó → «Re-run all jobs». La aplicación anterior funciona con la base en la 9. La ruta de CloudFront puede quedarse. **Sin probar en este repositorio.**
+
+**2. Los permisos y los triggers** (solo si además quiere retirarlos; la aplicación nueva deja de poder crear proveedores y editar los vehículos de un producto). Hágalo **después** del nivel 1, porque con la aplicación nueva activa daría errores. Prepare la conexión y `consulta` como en «Antes de empezar»:
+```sql
+SET search_path TO carsystem, pg_temp;
+BEGIN;
+REVOKE INSERT (nombre) ON proveedores FROM carsystem_api;
+REVOKE DELETE ON compatibilidades FROM carsystem_api;
+DROP TRIGGER IF EXISTS auditar ON proveedores;
+DROP TRIGGER IF EXISTS auditar ON compatibilidades;
+COMMIT;
+```
+- **Si sale bien** verá `REVOKE` dos veces y `DROP TRIGGER` dos veces. Repetirlo da el mismo resultado: es seguro.
+- **Compruebe** con el SQL del paso 2: `False | False | False | False` y ningún trigger. **La versión sigue en 9: es correcto** y no hay que bajarla. `python -m app.db.cargar` no vuelve a aplicar la v9 con la base en 9; para volver a conceder los permisos, vuelva a ejecutar el SQL de `db/migraciones/v9.sql` o ponga la versión en 8 y ejecute `cargar`.
+- Las filas de auditoría que los triggers ya escribieron se conservan.
+
+**Respaldos.** Un respaldo con productos y proveedores nuevos se restaura con el código nuevo y el siguiente proveedor se crea sin choque de identidad (`test_respaldo_con_productos_nuevos`). Con código anterior a la v9: sin probar.
+
+### Lo que la página no hace
+No oculta ni borra productos, no reordena fotos (la primera que se sube es la portada) y no cambia el SKU ni el precio de lista (se cambia en *Precios y reglas*). Si dos personas editan el mismo producto a la vez, queda el último guardado. Un producto con el precio exactamente en el mínimo puede cotizarse hasta 100 pesos por encima de su precio de lista, porque el piso de la cotización se redondea hacia arriba a la centena.
+
 ## Retiro (después de la calificación)
 1. Copia local de la base: `python -m scripts.respaldo` con `DATABASE_URL_ADMIN` apuntando a RDS por el túnel (misma URL del paso 9.4; deja un JSON en `respaldos/`; para comprobarlo, restáurelo en una base local: paso 1 de «Publicar el descuento por volumen y la página Marketing»).
 2. En `infra/prod/terraform.tfvars` ponga `proteccion_borrado = false` y ejecute `terraform apply` (RDS no se borra con la protección activa).
@@ -405,4 +506,5 @@ Abre http://127.0.0.1:8080. Con `DATABASE_URL` en `.env` el backend usa Supabase
 4. **Conexión de la API:** en `.env`, `DATABASE_URL=postgresql://carsystem_api.<ref>:<contraseña>@aws-0-us-west-2.pooler.supabase.com:5432/postgres?sslmode=require`.
 5. **Migración v5.** Esta versión de la aplicación exige la versión de esquema 5 (la API se niega a arrancar con una menor): ejecute `DATABASE_URL_ADMIN=… python -m app.db.cargar` otra vez, que aplica v4 y v5 de forma idempotente, antes de arrancar la aplicación contra Supabase.
 6. **Migraciones v6 (fotos, ADR-008) y v7 (campañas y preguntas de la IA).** El mismo comando aplica las que falten.
-7. **Migración v8 (descuento por volumen y margen, ADR-010).** La versión actual exige la 8. Lea antes «Publicar el descuento por volumen y la página Marketing»: cambia precios.
+7. **Migración v8 (descuento por volumen y margen, ADR-010).** Lea antes «Publicar el descuento por volumen y la página Marketing»: cambia precios.
+8. **Migración v9 (alta y edición de productos, ADR-011).** La versión actual exige la 9: el mismo comando aplica las que falten. Solo agrega dos permisos y dos triggers de auditoría. Lea antes «Publicar la página Productos».

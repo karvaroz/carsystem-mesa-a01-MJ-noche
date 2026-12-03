@@ -22,8 +22,9 @@ La coordinación comercial autoriza hoy los descuentos a talleres [H: 03-operaci
 
 | Entidad | Qué es | Dueño (rol que la cambia) | Origen |
 |---|---|---|---|
-| Producto | Una de las 12 referencias: SKU, nombre, categoría, precio de lista con IVA, marca, garantía | gerencia | `productos.csv` [H] |
-| Compatibilidad | SKU ↔ (marca, línea, año desde/hasta, motor, nota), normalizada a mano desde el texto libre | gerencia | Derivada de `productos.compatibilidad` [S: normalización manual] |
+| Producto | Una referencia del catálogo: SKU, nombre, categoría, precio de lista con IVA, marca, garantía y proveedor. Las 12 iniciales vienen de la carga; desde v9 gerencia agrega más y corrige sus datos (el SKU no cambia, el precio se cambia en *Precios y reglas*). No se oculta ni se borra | gerencia | `productos.csv` [H] y la página *Productos* ([DESIGN-PROD-01](DESIGN-PROD-01.md)) |
+| Compatibilidad | SKU ↔ (marca, línea, año desde/hasta, motor, nota), normalizada a mano desde el texto libre. Desde v9 gerencia la escribe en el formulario del producto; «requiere asesor» lo calcula la API (falta marca, línea o algún año) | gerencia | Derivada de `productos.compatibilidad` [S: normalización manual] |
+| Proveedor | Nombre comercial de quien surte el producto; se escribe en el formulario de producto y solo lo ve gerencia. No se edita ni se borra desde la aplicación | gerencia | Tabla de v3; desde v9 la API puede crear proveedores (ADR-011) |
 | Existencia | Saldo por SKU: mínimo, tiempo de reposición, costo promedio | sistema (por movimientos) | `inventario.csv`, saldo inicial = `stock_fisico` [H + K-5] |
 | MovimientoStock | Entrada, salida por venta o ajuste; el saldo se calcula, no se edita | sistema / gerencia (ajuste) | Propuesta §4.5 [H] |
 | Cliente | Ficha: segmento, condición de pago, autorización de datos | sistema (al crear la solicitud), gerencia | `clientes.csv` [H] |
@@ -38,7 +39,7 @@ La coordinación comercial autoriza hoy los descuentos a talleres [H: 03-operaci
 | Auditoría | Quién cambió qué y cuándo | sistema (solo inserta) | Nueva (SEC-06) |
 | Histórico | Cotizaciones, ventas, interacciones y PQR de jul–sep, de solo lectura, para líneas base | — (solo lectura) | CSV [H] |
 
-Relaciones: Cliente 1—N Solicitud · Solicitud 1—N SolicitudItem N—1 Producto · Producto 1—N Compatibilidad · Producto 1—1 Existencia 1—N MovimientoStock · Solicitud 0—1 Cierre · Solicitud 0—2 Recordatorio · Solicitud N—0..1 Campaña.
+Relaciones: Cliente 1—N Solicitud · Solicitud 1—N SolicitudItem N—1 Producto · Producto N—1 Proveedor · Producto 1—N Compatibilidad · Producto 1—1 Existencia 1—N MovimientoStock · Solicitud 0—1 Cierre · Solicitud 0—2 Recordatorio · Solicitud N—0..1 Campaña.
 
 ## 3. Flujo y estados de la Solicitud
 
