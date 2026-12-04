@@ -1,7 +1,9 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
 import { useState } from "react"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { useAvisos } from "@/components/avisos"
 import { Pagina } from "@/components/pagina"
 import { useManejarError } from "@/components/recurso"
@@ -10,6 +12,10 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { api } from "@/lib/api"
+
+const PASOS: DriveStep[] = [
+  { element: "#contenido form", popover: { title: "Cambiar la contraseña", description: "Escriba la actual y dos veces la nueva, de mínimo 10 caracteres. Al guardar se cierran sus otras sesiones." } },
+]
 
 const VACIO = { actual: "", nueva: "", repetir: "" }
 
@@ -37,7 +43,7 @@ export default function Cuenta() {
   }
 
   return (
-    <Pagina titulo="Cambiar mi contraseña" descripcion={usuario ? <>Cuenta: <b>{usuario.usuario}</b></> : undefined} ancho="estrecho">
+    <Pagina titulo="Cambiar mi contraseña" descripcion={usuario ? <>Cuenta: <b>{usuario.usuario}</b></> : undefined} ancho="estrecho" acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_cuenta" />}>
       <form onSubmit={guardar} className="grid gap-4 rounded-2xl border border-line bg-white p-5 sm:p-6">
         {error && <p role="alert" className="rounded-lg bg-[#fdecec] px-3 py-2 text-sm text-[#b3261e]">{error}</p>}
         <div className="grid gap-1.5"><Label htmlFor="actual">Contraseña actual</Label>

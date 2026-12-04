@@ -1,5 +1,7 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
+import { BotonGuia } from "@/components/boton-guia"
 import { CargandoTarjetas, EstadoError, SinPermiso } from "@/components/estados"
 import { num, TablaCampanas, TablaIndicadores, type Campana, type Indicador } from "@/components/indicadores"
 import { Kpi, Kpis } from "@/components/kpi"
@@ -7,6 +9,13 @@ import { Pagina } from "@/components/pagina"
 import { useRecurso } from "@/components/recurso"
 import { Button } from "@/components/ui/button"
 import { api } from "@/lib/api"
+
+const PASOS: DriveStep[] = [
+  { element: "#contenido [aria-label=\"Resumen\"]", popover: { title: "Resumen", description: "El valor de hoy de cada indicador y el que había antes." } },
+  { element: "#contenido [aria-labelledby=\"t-ind\"]", popover: { title: "Antes, ahora y meta", description: "Compare cada indicador con su meta." } },
+  { element: "#contenido [aria-labelledby=\"t-seg\"]", popover: { title: "Cierre por tipo de cliente", description: "Cuánto se cierra en cada tipo de cliente." } },
+  { element: "#contenido [aria-labelledby=\"t-camp\"]", popover: { title: "Campañas", description: "Contactos, ventas y retorno de cada campaña." } },
+]
 
 type Segmento = { segmento: string; linea_base: number | null; valor_actual: number | null; cerradas: number }
 type Datos = { generado_en: string; indicadores: Indicador[]; segmentos: Segmento[]; campanas: Campana[] }
@@ -22,7 +31,7 @@ export default function Indicadores() {
   if (r.estado === "sin_permiso") return <Pagina titulo="Indicadores" migas={migas}><SinPermiso /></Pagina>
   return (
     <Pagina titulo="Indicadores" migas={migas} descripcion={<>Cómo respondía Carsystem antes y cómo responde ahora.{d && ` Actualizado ${new Date(d.generado_en).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}`}</>}
-      acciones={<Button variant="outline" onClick={r.recargar}>Actualizar</Button>}>
+      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_indicadores" /><Button variant="outline" onClick={r.recargar}>Actualizar</Button></>}>
       {r.estado === "cargando" && !d && <CargandoTarjetas />}
       {r.estado === "error" && <EstadoError mensaje={r.mensaje} reintentar={r.recargar} />}
       {d && (

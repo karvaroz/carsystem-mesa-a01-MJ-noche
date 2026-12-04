@@ -1,8 +1,10 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
 import Link from "next/link"
 import { useCallback, useState } from "react"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { CargandoTarjetas, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
 import { cifra, dosDecimales, estadoRoas, TablaCampanas, type Campana } from "@/components/indicadores"
 import { Insignia } from "@/components/insignia"
@@ -16,6 +18,15 @@ import { escenario } from "@/lib/escenario.mjs"
 import { cn } from "@/lib/utils"
 
 import { Publicaciones } from "./publicaciones"
+
+const PASOS: DriveStep[] = [
+  { element: "#contenido [aria-label=\"Resumen de marketing\"]", popover: { title: "Resumen", description: "Inversión, ventas atribuidas, retorno de la pauta y margen mínimo." } },
+  { element: "#contenido [aria-labelledby=\"t-camp\"]", popover: { title: "Campañas", description: "Resultado de cada campaña. «Administrar campañas» permite crearlas y corregirlas." } },
+  { element: "#reduccion", popover: { title: "Simule", description: "Mueva la barra para ver qué pasaría con menos inversión. Es una proporción, no un pronóstico." } },
+  { element: "#contenido [aria-labelledby=\"t-seg\"]", popover: { title: "Segmentos", description: "Clientes agrupados por compras, a la fecha de corte que elija." } },
+  { element: "#contenido [aria-labelledby=\"t-mar\"]", popover: { title: "Margen", description: "Cuánto descuento admite cada referencia." } },
+  { element: "#contenido [aria-labelledby=\"t-reo\"]", popover: { title: "Punto de reorden", description: "Qué referencias conviene reponer." } },
+]
 
 type Grupo = { grupo: string; clientes: number; compras: number; valor_cop: number; valor_pct: number | null; cotizaciones: number; ganadas: number; conversion_pct: number | null }
 type Cliente = { cliente_id: string; nombre: string; segmento: string; compras: number; valor_cop: number; dias: number | null; grupo: string }
@@ -113,7 +124,7 @@ export default function Marketing() {
 
   return (
     <Pagina titulo="Marketing" migas={migas} descripcion={<>Campañas, clientes y margen para decidir dónde invertir.{r.cargadoEn && ` Actualizado ${r.cargadoEn.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}`}</>}
-      acciones={<Button variant="outline" onClick={r.recargar}>Actualizar</Button>}>
+      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_marketing" /><Button variant="outline" onClick={r.recargar}>Actualizar</Button></>}>
       {r.estado === "cargando" && !d && <CargandoTarjetas />}
       {r.estado === "error" && <div className="mb-5"><EstadoError mensaje={r.mensaje} reintentar={r.recargar} /></div>}
       {d && pauta && (

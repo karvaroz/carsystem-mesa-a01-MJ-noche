@@ -1,7 +1,9 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
 import { useState } from "react"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { useAvisos } from "@/components/avisos"
 import { CargandoTabla, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
 import { Insignia } from "@/components/insignia"
@@ -14,6 +16,12 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { api } from "@/lib/api"
+
+const PASOS: DriveStep[] = [
+  { popover: { title: "Preguntas de la IA", description: "«Nueva pregunta» enseña a la IA una respuesta de la empresa. No escriba precios ni datos de clientes." } },
+  { element: "#contenido table", popover: { title: "Lo que la IA sabe", description: "Edite o desactive cada respuesta." } },
+  { element: "#contenido [aria-labelledby=\"t-instrucciones\"]", popover: { title: "Instrucciones", description: "Las instrucciones en uso, solo para consulta." } },
+]
 
 type Pregunta = { id: number; pregunta: string; respuesta: string; version: number; activo: number }
 const migas = [{ texto: "Gerencia", href: "/gerencia/" }, { texto: "Preguntas de la IA" }]
@@ -98,7 +106,7 @@ export default function Conocimiento() {
   return (
     <Pagina titulo="Preguntas de la IA" migas={migas}
       descripcion={<>Lo que la IA sabe de la empresa al redactar borradores en la bandeja.{lista && ` ${lista.filter((p) => p.activo).length} activas.`}</>}
-      acciones={<Button variant="acento" onClick={() => setAbierta("nueva")}>Nueva pregunta</Button>}>
+      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_conocimiento" /><Button variant="acento" onClick={() => setAbierta("nueva")}>Nueva pregunta</Button></>}>
       {r.estado === "cargando" && !lista && <CargandoTabla />}
       {r.estado === "error" && <EstadoError mensaje={r.mensaje} reintentar={r.recargar} />}
       {lista?.length === 0 && <EstadoVacio titulo="Aún no hay preguntas" texto="Agregue las que más hacen los clientes." />}

@@ -1,5 +1,7 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
+import { BotonGuia } from "@/components/boton-guia"
 import { SinPermiso } from "@/components/estados"
 import { Pagina } from "@/components/pagina"
 import { usePestana } from "@/components/pestana"
@@ -9,6 +11,11 @@ import { api } from "@/lib/api"
 
 import { PestanaFestivos, type Festivos } from "./festivos"
 import { PestanaProveedores, type Proveedor } from "./proveedores"
+
+const PASOS: DriveStep[] = [
+  { element: "#contenido [role=\"tablist\"]", popover: { title: "Dos listas", description: "Festivos y proveedores." } },
+  { element: "#contenido [role=\"tabpanel\"][data-state=\"active\"]", popover: { title: "El detalle", description: "El contenido de la lista elegida." } },
+]
 
 const PESTANAS = ["festivos", "proveedores"]
 const TITULO = "Proveedores y festivos"
@@ -23,7 +30,7 @@ export default function Listas() {
 
   if (festivos.estado === "sin_permiso" || proveedores.estado === "sin_permiso") return <Pagina titulo={TITULO} migas={migas}><SinPermiso /></Pagina>
   return (
-    <Pagina titulo={TITULO} migas={migas}>
+    <Pagina titulo={TITULO} migas={migas} acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_listas" />}>
       <Tabs value={pestana} onValueChange={elegirPestana}>
         <TabsList aria-label={TITULO}>
           <TabsTrigger value="festivos">Festivos</TabsTrigger>
