@@ -1,0 +1,64 @@
+import AxeBuilder from "@axe-core/playwright"
+import { expect, solicitar, test, unico } from "./ayuda"
+
+const PAGINAS = ["/", "/solicitud/", "/login/", "/olvide/"]
+
+test.describe("Páginas públicas", () => {
+  for (const ruta of PAGINAS) {
+    test(`${ruta} carga sin errores, sin desbordarse y sin fallas graves de accesibilidad`, async ({ page }, info) => {
+      const errores: string[] = []
+      page.on("pageerror", (e) => errores.push(e.message))
+      page.on("console", (m) => { if (m.type() === "error") errores.push(m.text()) })
+
+      const r = await page.goto(ruta)
+      expect(r?.status()).toBe(200)
+      await page.waitForLoadState("networkidle")
+      await expect(page.locator("h1").first()).toBeVisible()
+
+      // Sin desplazamiento horizontal (también en el proyecto «celular»).
+      const ancho = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+      expect(ancho, "la página se desborda a lo ancho").toBeLessThanOrEqual(0)
+
+      const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze()
+      await info.attach("axe.json", { body: JSON.stringify(axe.violations, null, 2), contentType: "application/json" })
+      const graves = axe.violations.filter((v) => v.impact === "critical" || v.impact === "serious")
+      expect(graves.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([])
+
+      expect(errores).toEqual([])
+    })
+  }
+})
+
+test.describe("Formulario de solicitud", () => {
+  test("sin la autorización de la Ley 1581 no se envía", async ({ page }) => {
+    await solicitar(page, { nombre: `Sin ley ${unico()}`, ley: false })
+    await expect(page.getByRole("alert")).toContainText("Necesitamos su autorización")
+    await expect(page).toHaveURL(/\/solicitud\/$/)
+  })
+
+  test("con existencias y vehículo compatible el precio sale solo", async ({ page }) => {
+    await solicitar(page, { nombre: `Auto ${unico()}`, sku: "FR-101", vehiculo: { marca: "Mazda", linea: "3", anio: "2016" } })
+    await expect(page.getByRole("heading", { name: "¡Su cotización está lista!" })).toBeVisible()
+    await expect(page.getByText(/Total: \$/)).toBeVisible()
+  })
+
+  test("sin vehículo pasa a un asesor", async ({ page }) => {
+    await solicitar(page, { nombre: `Asesor ${unico()}` })
+    await expect(page.getByRole("heading", { name: "Recibimos su solicitud" })).toBeVisible()
+  })
+
+  // Defecto conocido (revisión del 2026-12-03): el campo reemplaza el vacío por 1 en cada tecla,
+  // así que al borrar «1» y escribir «5» queda 15. Cuando se corrija, esta prueba empezará a pasar
+  // y Playwright la marcará como fallida: quite test.fail().
+  test("la cantidad del carrito se puede reescribir", async ({ page }) => {
+    test.fail()
+    await page.goto("/solicitud/")
+    await page.locator("#nuevo").selectOption("FR-101")
+    await page.getByRole("button", { name: "Agregar", exact: true }).click()
+    const cantidad = page.getByLabel(/Cantidad de/)
+    await cantidad.press("End")
+    await cantidad.press("Backspace")
+    await cantidad.pressSequentially("5")
+    await expect(cantidad).toHaveValue("5", { timeout: 2_000 })
+  })
+})
