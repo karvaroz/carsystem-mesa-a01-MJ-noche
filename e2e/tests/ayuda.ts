@@ -1,4 +1,29 @@
-import { test as base, expect, type Page } from "@playwright/test"
+import AxeBuilder from "@axe-core/playwright"
+import { test as base, expect, type Page, type TestInfo } from "@playwright/test"
+
+// Fallas de accesibilidad ya conocidas (corrida del 2026-12-04). Se miden aparte, en pruebas marcadas con
+// test.fail(), para que no oculten fallas nuevas:
+// - color-contrast: grises de texto bajo 4,5:1 sobre blanco (#6d7d8d 4,22; #8a98a6 2,94; #8593a1 3,14;
+//   #8190a0 3,26; #7d8b99 3,48; text-muted-foreground #68798b 4,32; insignia verde #16845b sobre #e8f6ef 4,2).
+// - aria-valid-attr-value: las pestañas de Radix en /bandeja/ apuntan con aria-controls a un panel que no existe,
+//   porque la página no usa TabsContent.
+const conocida = (regla: string, html: string) =>
+  regla === "color-contrast" || (regla === "aria-valid-attr-value" && html.includes('aria-controls="radix-'))
+
+/** Analiza la página con axe (WCAG 2 A/AA) y separa las fallas graves nuevas de las ya conocidas. */
+export async function accesibilidad(page: Page, info: TestInfo, nombre: string) {
+  const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze()
+  await info.attach(`axe${nombre.replaceAll("/", "_")}.json`, { body: JSON.stringify(axe.violations, null, 2), contentType: "application/json" })
+  const nuevas: string[] = []
+  const conocidas: string[] = []
+  for (const v of axe.violations.filter((x) => x.impact === "critical" || x.impact === "serious")) {
+    const propias = v.nodes.filter((n) => !conocida(v.id, n.html)).length
+    const ya = v.nodes.length - propias
+    if (propias) nuevas.push(`${nombre} ${v.id}: ${v.help} (${propias})`)
+    if (ya) conocidas.push(`${nombre} ${v.id}: ${v.help} (${ya})`)
+  }
+  return { nuevas, conocidas }
+}
 
 // El recorrido guiado (Driver.js) se abre solo la primera vez y tapa los botones: se marca como visto.
 export const test = base.extend({

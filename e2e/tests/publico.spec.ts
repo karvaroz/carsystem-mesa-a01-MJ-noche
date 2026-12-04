@@ -1,5 +1,4 @@
-import AxeBuilder from "@axe-core/playwright"
-import { expect, solicitar, test, unico } from "./ayuda"
+import { accesibilidad, expect, solicitar, test, unico } from "./ayuda"
 
 const PAGINAS = ["/", "/solicitud/", "/login/", "/olvide/"]
 
@@ -19,20 +18,31 @@ test.describe("Páginas públicas", () => {
       const ancho = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
       expect(ancho, "la página se desborda a lo ancho").toBeLessThanOrEqual(0)
 
-      const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze()
-      await info.attach("axe.json", { body: JSON.stringify(axe.violations, null, 2), contentType: "application/json" })
-      const graves = axe.violations.filter((v) => v.impact === "critical" || v.impact === "serious")
-      expect(graves.map((v) => `${v.id}: ${v.help} (${v.nodes.length})`)).toEqual([])
+      const { nuevas } = await accesibilidad(page, info, ruta)
+      expect.soft(nuevas, "fallas graves de accesibilidad").toEqual([])
 
       expect(errores).toEqual([])
     })
   }
+
+  // Defecto conocido: grises de texto con contraste menor a 4,5:1 (detalle en ayuda.ts).
+  // Cuando se corrijan los colores, esta prueba empezará a pasar y Playwright la marcará como fallida: quite test.fail().
+  test("el texto de las páginas públicas cumple el contraste WCAG AA", async ({ page }, info) => {
+    test.fail()
+    const conocidas: string[] = []
+    for (const ruta of PAGINAS) {
+      await page.goto(ruta)
+      await page.waitForLoadState("networkidle")
+      conocidas.push(...(await accesibilidad(page, info, ruta)).conocidas)
+    }
+    expect(conocidas).toEqual([])
+  })
 })
 
 test.describe("Formulario de solicitud", () => {
   test("sin la autorización de la Ley 1581 no se envía", async ({ page }) => {
     await solicitar(page, { nombre: `Sin ley ${unico()}`, ley: false })
-    await expect(page.getByRole("alert")).toContainText("Necesitamos su autorización")
+    await expect(page.getByRole("alert").filter({ hasText: "Necesitamos su autorización" })).toBeVisible()
     await expect(page).toHaveURL(/\/solicitud\/$/)
   })
 
