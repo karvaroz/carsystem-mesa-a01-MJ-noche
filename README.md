@@ -73,7 +73,7 @@ Integrantes y URL en [`integrantes.txt`](integrantes.txt). Los cambios entran po
 - La API calcula el precio; un borrador de Gemini con cifras de dinero se descarta.
 - En WhatsApp, un monto que la API no entregó se reemplaza por el resumen oficial y el mensaje queda marcado para revisión.
 - El mensaje del cliente se trata como dato, y Gemini no recibe los campos de nombre, correo ni teléfono.
-- La [nota de IA](docs/nota-ia.md) declara el uso de Claude Code. **Los tres ejemplos declarados y corregidos están sin completar.**
+- La [nota de IA](docs/nota-ia.md) declara el uso de Claude Code, con tres ejemplos declarados y corregidos.
 
 Más en [Qué decide la IA y qué no](#qué-decide-la-ia-y-qué-no).
 
