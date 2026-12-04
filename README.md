@@ -66,7 +66,7 @@ El análisis de negocio está en [`docs/negocio.md`](docs/negocio.md), con los e
 
 ### 5. Aportes y trabajo en equipo (15 %)
 
-Integrantes y URL en [`integrantes.txt`](integrantes.txt). Los cambios entran por pull request y pasan el CI. La [tabla de aportes](docs/aportes.md), que relaciona a cada persona con sus commits o pantallas, **está sin llenar**.
+Integrantes y URL en [`integrantes.txt`](integrantes.txt). Los cambios entran por pull request y pasan el CI. La tabla de aportes, que relaciona a cada persona con sus commits o pantallas, **está pendiente**.
 
 ### 6. Uso responsable de la IA (10 %)
 
@@ -271,7 +271,7 @@ El costo estimado es de unos 80 USD al mes a precio de lista (diciembre de 2026)
 | `data/` | Los 9 CSV oficiales del expediente + compatibilidades normalizadas, conocimiento, campañas propias y metas |
 | `tests/` | `pytest`: flujo, seguridad, precio e indicadores |
 | `infra/` | Terraform: `bootstrap/` (estado remoto), `modules/` y `prod/` |
-| `docs/` | Diseño, ADR, modelo de amenazas, despliegue, nota de IA, aportes, evidencias |
+| `docs/` | Diseño, ADR, modelo de amenazas, despliegue, nota de IA, evidencias |
 | `scripts/` | Alta de usuarios y respaldo/restauración |
 
 ## Integración continua
