@@ -140,6 +140,7 @@ Pendiente de aprobar
 - **Indicadores** (público al aprobar este diseño; solo gerencia desde el 2026-12-03) muestra el ROAS sin color: el umbral revelaría el margen.
 - **Costo máximo por venta** = valor promedio por venta de la campaña × 27 %. Es una propuesta coherente con el umbral; el documento de Marketing no lo define.
 - Los avisos de Make no cambian: siguen apagados si `ROAS_UMBRAL` está vacío.
+- **Cambio del 2026-12-03 (aprobado por la dueña):** producción define `ROAS_UMBRAL=3.70` en Terraform, así que allí los avisos quedan activos al aplicarlo.
 - Si hay menos de tres campañas con ROAS, la página lo dice: «2 de 3 campañas con ROAS».
 
 ### 5.2 Escenario de inversión
