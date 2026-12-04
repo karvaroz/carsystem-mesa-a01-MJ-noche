@@ -2,6 +2,7 @@
 
 import type { DriveStep } from "driver.js"
 import { BotonGuia } from "@/components/boton-guia"
+import { GraficasKpi, type Version } from "@/components/graficas-kpi"
 import { CargandoTarjetas, EstadoError, SinPermiso } from "@/components/estados"
 import { num, TablaCampanas, TablaIndicadores, type Campana, type Indicador } from "@/components/indicadores"
 import { Kpi, Kpis } from "@/components/kpi"
@@ -13,12 +14,13 @@ import { api } from "@/lib/api"
 const PASOS: DriveStep[] = [
   { element: "#contenido [aria-label=\"Resumen\"]", popover: { title: "Resumen", description: "El valor de hoy de cada indicador y el que había antes." } },
   { element: "#contenido [aria-labelledby=\"t-ind\"]", popover: { title: "Antes, ahora y meta", description: "Compare cada indicador con su meta." } },
+  { element: "#contenido [aria-labelledby=\"t-graf\"]", popover: { title: "Gráficas", description: "Una por indicador, con los datos de hoy." } },
   { element: "#contenido [aria-labelledby=\"t-seg\"]", popover: { title: "Cierre por tipo de cliente", description: "Cuánto se cierra en cada tipo de cliente." } },
   { element: "#contenido [aria-labelledby=\"t-camp\"]", popover: { title: "Campañas", description: "Contactos, ventas y retorno de cada campaña." } },
 ]
 
 type Segmento = { segmento: string; linea_base: number | null; valor_actual: number | null; cerradas: number }
-type Datos = { generado_en: string; indicadores: Indicador[]; segmentos: Segmento[]; campanas: Campana[] }
+type Datos = { generado_en: string; indicadores: Indicador[]; segmentos: Segmento[]; campanas: Campana[]; versiones: Version[] }
 const cargar = () => api<Datos>("GET", "/api/kpi/publico")
 const CORTOS: Record<string, string> = { "KPI-01": "Tiempo hasta el precio", "KPI-02": "Respuestas automáticas", "KPI-03": "Tasa de cierre", "KPI-04": "Con origen registrado" }
 const migas = [{ texto: "Gerencia", href: "/gerencia/" }, { texto: "Indicadores" }]
@@ -28,6 +30,8 @@ const titulo = "mb-3 text-lg font-bold text-navy"
 export default function Indicadores() {
   const r = useRecurso(cargar)
   const d = ("datos" in r && r.datos) || null
+  // Las tarjetas y la tabla siguen con los cuatro primeros; las gráficas usan todos.
+  const principales = d?.indicadores.filter((i) => i.id in CORTOS) ?? []
   if (r.estado === "sin_permiso") return <Pagina titulo="Indicadores" migas={migas}><SinPermiso /></Pagina>
   return (
     <Pagina titulo="Indicadores" migas={migas} descripcion={<>Cómo respondía Carsystem antes y cómo responde ahora.{d && ` Actualizado ${new Date(d.generado_en).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}`}</>}
@@ -37,9 +41,10 @@ export default function Indicadores() {
       {d && (
         <div className="grid gap-5">
           <div className="-mb-5"><Kpis etiqueta="Resumen">
-            {d.indicadores.map((i) => <Kpi key={i.id} etiqueta={CORTOS[i.id] ?? i.nombre} valor={num(i.valor_actual, i.id !== "KPI-01")} detalle={`Antes: ${num(i.linea_base, i.id !== "KPI-01")}`} />)}
+            {principales.map((i) => <Kpi key={i.id} etiqueta={CORTOS[i.id] ?? i.nombre} valor={num(i.valor_actual, i.id !== "KPI-01")} detalle={`Antes: ${num(i.linea_base, i.id !== "KPI-01")}`} />)}
           </Kpis></div>
-          <section aria-labelledby="t-ind"><h2 id="t-ind" className={titulo}>Antes, ahora y meta</h2><TablaIndicadores filas={d.indicadores} /></section>
+          <section aria-labelledby="t-ind"><h2 id="t-ind" className={titulo}>Antes, ahora y meta</h2><TablaIndicadores filas={principales} /></section>
+          <section aria-labelledby="t-graf"><h2 id="t-graf" className={titulo}>Gráficas</h2><GraficasKpi indicadores={d.indicadores} segmentos={d.segmentos} campanas={d.campanas} versiones={d.versiones} /></section>
           <section aria-labelledby="t-seg" className="rounded-2xl border border-line bg-white p-4 sm:p-5">
             <h2 id="t-seg" className={titulo}>Cierre por tipo de cliente</h2>
             <ul className="grid gap-4 text-sm sm:grid-cols-2">{d.segmentos.map((s) => (

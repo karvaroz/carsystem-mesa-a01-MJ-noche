@@ -24,5 +24,6 @@ El dueño pidió Next.js + TypeScript + shadcn/ui y luego un rediseño UX (azul 
 | next, react, react-dom | 16.4.6 / 19.3.1 | MIT | Interfaz pedida por el dueño |
 | shadcn (CLI) + radix-ui, class-variance-authority, lucide-react, tailwindcss | ver `package-lock.json` | MIT / ISC | Componentes accesibles de shadcn/ui |
 | driver.js | 1.14.0 | MIT | Guía de recorrido |
+| recharts | 3.10.1 | MIT | Gráficas de la página Indicadores (pedido de la dueña, 2026-12-03) |
 | bcrypt (Python) | 5.1.0 | Apache-2.0 | Hash de contraseñas (SR-01) |
 | httpx | 0.29.0 | BSD-3 | Llamadas a Gemini y Make |

@@ -164,8 +164,9 @@ def test_indicadores_de_gerencia_sin_datos_personales(cliente):
     r = cliente.get("/api/kpi/publico")
     assert r.status_code == 200
     d = r.json()
-    assert set(d) == {"generado_en", "indicadores", "segmentos", "campanas"}
-    assert [i["id"] for i in d["indicadores"]] == ["KPI-01", "KPI-02", "KPI-03", "KPI-04"]
+    assert set(d) == {"generado_en", "indicadores", "segmentos", "campanas", "versiones"}
+    assert d["versiones"] == [{"version": v, "enviadas": 0, "conversion": None} for v in ("A", "B")]
+    assert [i["id"] for i in d["indicadores"]] == [f"KPI-0{n}" for n in range(1, 7)]
     assert all(set(i) == {"id", "nombre", "linea_base", "valor_actual", "meta", "sentido", "n"} for i in d["indicadores"])
     assert d["segmentos"] == [{"segmento": "Taller", "linea_base": 48.1, "valor_actual": None, "cerradas": 0},
                               {"segmento": "Particular", "linea_base": 42.9, "valor_actual": None, "cerradas": 0}]
