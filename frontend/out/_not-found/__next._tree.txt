@@ -1,4 +1,4 @@
-:HL["/_next/static/chunks/44jk5occu6xwi.css","style"]
+:HL["/_next/static/chunks/220i9xt-5u84b.css","style"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":"/_not-found","h":96,"c":"$Q2"}]]
 0:{"b":"carsystem","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
