@@ -33,13 +33,16 @@ locals {
   ])
 
   # Variables de entorno sin secreto. Las reglas de negocio y GEMINI_MODEL se
-  # omiten a propósito: los valores aprobados son los de app/config.py.
+  # omiten a propósito: los valores aprobados son los de app/config.py. La excepción
+  # es ROAS_UMBRAL: sin él, la alerta de ROAS por Make no se envía.
   entorno = {
     HTTPS           = "1"
     APP_URL         = var.app_url
     REDES_PROXY     = join(",", var.cidr_subredes_app)
     IMAGENES_BUCKET = var.bucket_imagenes
     IMAGENES_REGION = var.region
+    # 1 / 0,27 = 3,70. Fijo: si cambia la regla de margen, cámbielo aquí.
+    ROAS_UMBRAL = "3.70"
   }
 
   etiquetas_instancia = {

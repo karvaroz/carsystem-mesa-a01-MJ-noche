@@ -23,7 +23,7 @@ gerencia = requiere_rol("gerencia")
 CAMPOS_PUBLICOS = ("id", "nombre", "linea_base", "valor_actual", "meta", "sentido", "n")
 CAMPANA_PUBLICA = ("campana_id", "nombre", "tipo", "inversion_cop", "embudo", "valor_ventas_cop", "roas", "costo_por_venta_cop",
                    "conversion_pct", "talleres", "ventas_recuperadas")
-INDICADORES_PUBLICOS = ("KPI-01", "KPI-02", "KPI-03", "KPI-04")
+INDICADORES_PUBLICOS = ("KPI-01", "KPI-02", "KPI-03", "KPI-04", "KPI-05", "KPI-06")
 SEGUNDOS_PUBLICO = 60
 _reloj = time.monotonic
 
@@ -152,6 +152,7 @@ def publico(request: Request, conn=Depends(obtener_conn), cfg=Depends(obtener_cf
         "indicadores": [{c: por_id[k][c] for c in CAMPOS_PUBLICOS} for k in INDICADORES_PUBLICOS],
         "segmentos": [{"segmento": s, **v} for s, v in por_id["KPI-07"]["por_segmento"].items()],
         "campanas": [{c: x[c] for c in CAMPANA_PUBLICA} for x in por_id["KPI-08"]["por_campana"]],
+        "versiones": [{"version": v, "enviadas": x["enviadas"], "conversion": x["conversion"]} for v, x in por_id["KPI-09"]["por_version"].items()],
     }
     request.app.state.kpi_publico = (_reloj(), datos)
     return datos
