@@ -9,7 +9,7 @@ Implementa la parte de API de `automatizacion_ia_make.md`. Lo que se configura f
 | Variable | Uso |
 |---|---|
 | `AGENTE_KEY` | Secreto que Make envía en el encabezado `X-Agente-Key`. Sin ella todo `/api/agente/*` responde **503** (apagado); con una clave incorrecta, **401**. |
-| `WHATSAPP_NUMERO` | Número del agente (solo dígitos). La API arma `whatsapp_url` = `https://wa.me/<número>?text=Hola, quiero continuar con mi cotización COT-XXXXX`. También muestra el botón flotante de la web (`GET /api/contacto`): sin código en el mensaje, un número que no tiene cotizaciones vinculadas recibe el texto fijo con el enlace al catálogo, que no gasta IA; si tiene una, sigue con la última. |
+| `WHATSAPP_NUMERO` | Número del agente (solo dígitos). La API arma `whatsapp_url` = `https://wa.me/<número>?text=Hola, quiero continuar con mi cotización COT-XXXXX`. También muestra el botón flotante de la web (`GET /api/contacto`): sin código en el mensaje, un número que no tiene cotizaciones vinculadas recibe el texto fijo con el enlace al catálogo (o los productos que nombre), que no gasta IA; si tiene una, sigue con la última. |
 | `VENDEDOR_n_NOMBRE`, `VENDEDOR_n_CORREO` | Se cargan al arrancar **solo si la tabla `vendedores` está vacía**. Después, gerencia los activa o desactiva en la aplicación, en *Gerencia › Vendedores*. |
 
 ## URL base
@@ -50,6 +50,7 @@ El `mensaje_id` de `salida` debe ser el mismo de `entrada`: con él se comprueba
 
 ### Reglas que aplica la API
 - **Vinculación:** el primer mensaje con `COT-XXXXX` vincula el número una sola vez. Otro número que use el mismo código recibe un texto fijo. Los mensajes sin código usan la última cotización vinculada a ese número.
+- **Preguntas de producto sin cotización:** un número sin cotización vinculada que escribe sin código y nombra algo del catálogo recibe hasta 5 productos con disponibilidad y precio de lista, filtrados por el vehículo si lo nombra ([diseño](superpowers/specs/2026-12-03-preguntas-de-producto-design.md)). No usa IA ni guarda el mensaje; si nada coincide, recibe el texto fijo de siempre.
 - **Textos fijos (no gastan IA):** cuando no hay código o el código no existe; cuando el código ya está vinculado a otro número; cuando la cotización sigue en revisión (bandeja) o ya está cerrada («ya fue atendida por …»); con mensajes de más de 1.000 caracteres; y desde el mensaje 40 del día del mismo número.
 - **Duplicados:** el mismo `mensaje_id` de Meta → `modo: duplicado`. La misma salida repetida (incluso a la vez) devuelve el mismo texto, no repite el cambio del carrito y no vuelve a avisar al vendedor.
 - **Precios:** salen del mismo motor de la web (descuento de segmento, ofertas y piso de margen). Cada cambio recalcula el total y renueva la vigencia. Cambiar el carrito anula una confirmación pendiente.
