@@ -1,0 +1,102 @@
+table Campanas
+	lineageTag: d415bf65-0711-424e-bae2-b097555535a9
+
+	/// Inversión en COP.
+	measure Inversión = SUM(Campanas[inversion_cop])
+		formatString: "$ "#,0
+		lineageTag: 45b00bb2-1293-4b07-b7f7-5640fa5a4835
+
+	/// Contactos del histórico y solicitudes del MVP.
+	measure 'Contactos de campaña' = SUM(Campanas[contactos])
+		formatString: #,0
+		lineageTag: f58242b6-f513-4f87-9345-5d62f8bd3fff
+
+	/// Cotizaciones con origen en la campaña.
+	measure 'Cotizaciones de campaña' = SUM(Campanas[cotizaciones])
+		formatString: #,0
+		lineageTag: 688cc1f5-b20e-4eca-9f5c-70d9038e69e5
+
+	/// Ventas con origen en la campaña.
+	measure 'Ventas de campaña' = SUM(Campanas[ventas])
+		formatString: #,0
+		lineageTag: 4354b5b8-efa0-4982-9fb3-0fcc9b89aef5
+
+	/// KPI-08: valor vendido sobre inversión. Vacío si la campaña no tiene inversión (RD-13).
+	measure ROAS =
+			CALCULATE(
+				DIVIDE(SUM(Campanas[valor_ventas_cop]), SUM(Campanas[inversion_cop])),
+				KEEPFILTERS(Campanas[inversion_cop] > 0)
+			)
+		formatString: 0.00
+		lineageTag: d6c49315-2fa7-48fb-9976-337210b0ede3
+
+	/// Inversión en COP por cada venta de campañas con inversión.
+	measure 'Costo por venta' =
+			CALCULATE(
+				DIVIDE(SUM(Campanas[inversion_cop]), SUM(Campanas[ventas])),
+				KEEPFILTERS(Campanas[inversion_cop] > 0)
+			)
+		formatString: "$ "#,0
+		lineageTag: fedeef3e-cfb8-4357-955a-4f0c2156e5de
+
+	column campana_id
+		dataType: string
+		isKey
+		lineageTag: 4eb96af6-0f92-4cc3-9ce5-b150159a463e
+		summarizeBy: none
+		sourceColumn: campana_id
+
+	column nombre
+		dataType: string
+		lineageTag: 26459dd2-440c-4772-a972-6a2d3eb4e14c
+		summarizeBy: none
+		sourceColumn: nombre
+
+	column tipo
+		dataType: string
+		lineageTag: f74dff33-dd61-44cd-828e-0b4517fc442c
+		summarizeBy: none
+		sourceColumn: tipo
+
+	column inversion_cop
+		dataType: double
+		lineageTag: c3a1f9cc-0500-45ad-985d-49169de80e72
+		summarizeBy: none
+		sourceColumn: inversion_cop
+
+	column contactos
+		dataType: int64
+		lineageTag: 2b403679-553c-4d2c-91bb-028af5e83f48
+		summarizeBy: none
+		sourceColumn: contactos
+
+	column cotizaciones
+		dataType: int64
+		lineageTag: ee3cfd86-9b27-4156-b0e8-b5de048e5c6b
+		summarizeBy: none
+		sourceColumn: cotizaciones
+
+	column ventas
+		dataType: int64
+		lineageTag: 20c0e1bd-2946-4be7-b641-1d5a2617e882
+		summarizeBy: none
+		sourceColumn: ventas
+
+	column valor_ventas_cop
+		dataType: double
+		lineageTag: 0ee53268-6038-4253-8510-6e68523a5c2b
+		summarizeBy: none
+		sourceColumn: valor_ventas_cop
+
+	partition Campanas = m
+		mode: import
+		source =
+				let
+				    Origen = LeerApi("api/kpi"),
+				    Indicador = List.First(List.Select(Origen[indicadores], each [id] = "KPI-08")),
+				    Filas = List.Transform(Indicador[por_campana], each Record.RemoveFields(_, {"embudo"}) & [embudo]),
+				    Tabla = Table.FromRecords(Filas, {"campana_id", "nombre", "tipo", "inversion_cop", "contactos", "cotizaciones", "ventas", "valor_ventas_cop"}, MissingField.UseNull),
+				    Tipos = Table.TransformColumnTypes(Tabla, {{"campana_id", type text}, {"nombre", type text}, {"tipo", type text}, {"inversion_cop", type number}, {"contactos", Int64.Type}, {"cotizaciones", Int64.Type}, {"ventas", Int64.Type}, {"valor_ventas_cop", type number}}, "en-US")
+				in
+				    Tipos
+

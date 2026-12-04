@@ -1,0 +1,15 @@
+/// Dirección de la API de Carsystem (local o https://<dominio>.cloudfront.net). No incluir el token: va en la credencial «API web» de Power BI, fuera del archivo (RK-03).
+expression UrlBase = "https://di7x59mz5tbyq.cloudfront.net" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]
+	lineageTag: e4f7b476-6eda-42ff-a095-78a51fd62e99
+
+	annotation PBI_ResultType = Text
+
+/// Lee un endpoint de la API. Con https (AWS) usa la credencial «API web»: aquí solo va el nombre del parámetro, nunca el valor. En local (http) el acceso es anónimo.
+expression LeerApi =
+		(ruta as text) =>
+			let
+				Opciones = if Text.StartsWith(UrlBase, "https://") then [RelativePath = ruta, ApiKeyName = "token"] else [RelativePath = ruta]
+			in
+				Json.Document(Web.Contents(UrlBase, Opciones))
+	lineageTag: b2992d8c-e6ac-4080-a6a4-dea208712680
+

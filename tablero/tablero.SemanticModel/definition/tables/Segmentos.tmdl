@@ -1,0 +1,47 @@
+table Segmentos
+	lineageTag: a1c88615-36c1-4368-9261-251fc5df041f
+
+	/// KPI-07: conversión histórica del segmento.
+	measure 'Conversión base' = DIVIDE(MAX(Segmentos[linea_base]), 100)
+		formatString: 0.0%
+		lineageTag: e98b97d6-5a8f-4e4d-b94b-f12b9a133090
+
+	column segmento
+		dataType: string
+		isKey
+		lineageTag: 4ae388a5-9f20-4434-88d3-6b3b9c504b6f
+		summarizeBy: none
+		sourceColumn: segmento
+
+	column linea_base
+		dataType: double
+		lineageTag: 7e3886c8-8a57-4553-8d46-332b31a8cb6d
+		summarizeBy: none
+		sourceColumn: linea_base
+
+	column valor_actual
+		dataType: double
+		lineageTag: efca32a3-eae5-448f-9522-f83e70c965f4
+		summarizeBy: none
+		sourceColumn: valor_actual
+
+	column cerradas
+		dataType: int64
+		lineageTag: 685fb72c-a597-4ccb-a654-78a85d183a0f
+		summarizeBy: none
+		sourceColumn: cerradas
+
+	partition Segmentos = m
+		mode: import
+		source =
+				let
+				    Origen = LeerApi("api/kpi"),
+				    Indicador = List.First(List.Select(Origen[indicadores], each [id] = "KPI-07")),
+				    Filas = List.Transform(Record.FieldNames(Indicador[por_segmento]), each [segmento = _] & Record.Field(Indicador[por_segmento], _)),
+				    Tabla = Table.FromRecords(Filas, {"segmento", "linea_base", "valor_actual", "cerradas"}, MissingField.UseNull),
+				    Tipos = Table.TransformColumnTypes(Tabla, {{"segmento", type text}, {"linea_base", type number}, {"valor_actual", type number}, {"cerradas", Int64.Type}}, "en-US")
+				in
+				    Tipos
+
+	annotation PBI_ResultType = Table
+

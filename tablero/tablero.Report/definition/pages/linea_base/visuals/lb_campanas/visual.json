@@ -1,0 +1,234 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.0.0/schema.json",
+  "name": "lb_campanas",
+  "position": {
+    "x": 24,
+    "y": 472,
+    "z": 4744,
+    "width": 1232,
+    "height": 232,
+    "tabOrder": 4744
+  },
+  "visual": {
+    "visualType": "tableEx",
+    "query": {
+      "queryState": {
+        "Values": {
+          "projections": [
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Campanas"
+                    }
+                  },
+                  "Property": "nombre"
+                }
+              },
+              "queryRef": "Campanas.nombre",
+              "nativeQueryRef": "nombre",
+              "displayName": "Campaña"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Campanas"
+                    }
+                  },
+                  "Property": "tipo"
+                }
+              },
+              "queryRef": "Campanas.tipo",
+              "nativeQueryRef": "tipo",
+              "displayName": "Tipo"
+            },
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Campanas"
+                    }
+                  },
+                  "Property": "Inversión"
+                }
+              },
+              "queryRef": "Campanas.Inversión",
+              "nativeQueryRef": "Inversión"
+            },
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Campanas"
+                    }
+                  },
+                  "Property": "Contactos de campaña"
+                }
+              },
+              "queryRef": "Campanas.Contactos de campaña",
+              "nativeQueryRef": "Contactos de campaña",
+              "displayName": "Contactos"
+            },
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Campanas"
+                    }
+                  },
+                  "Property": "Cotizaciones de campaña"
+                }
+              },
+              "queryRef": "Campanas.Cotizaciones de campaña",
+              "nativeQueryRef": "Cotizaciones de campaña",
+              "displayName": "Cotizaciones"
+            },
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Campanas"
+                    }
+                  },
+                  "Property": "Ventas de campaña"
+                }
+              },
+              "queryRef": "Campanas.Ventas de campaña",
+              "nativeQueryRef": "Ventas de campaña",
+              "displayName": "Ventas"
+            },
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Campanas"
+                    }
+                  },
+                  "Property": "ROAS"
+                }
+              },
+              "queryRef": "Campanas.ROAS",
+              "nativeQueryRef": "ROAS"
+            },
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "Campanas"
+                    }
+                  },
+                  "Property": "Costo por venta"
+                }
+              },
+              "queryRef": "Campanas.Costo por venta",
+              "nativeQueryRef": "Costo por venta"
+            }
+          ]
+        }
+      }
+    },
+    "objects": {
+      "values": [
+        {
+          "properties": {
+            "fontSize": {
+              "expr": {
+                "Literal": {
+                  "Value": "11D"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "columnHeaders": [
+        {
+          "properties": {
+            "fontSize": {
+              "expr": {
+                "Literal": {
+                  "Value": "11D"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "total": [
+        {
+          "properties": {
+            "totals": {
+              "expr": {
+                "Literal": {
+                  "Value": "false"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "visualContainerObjects": {
+      "title": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            },
+            "text": {
+              "expr": {
+                "Literal": {
+                  "Value": "'Embudo por campaña (incluye solicitudes del MVP)'"
+                }
+              }
+            },
+            "fontSize": {
+              "expr": {
+                "Literal": {
+                  "Value": "12D"
+                }
+              }
+            },
+            "fontColor": {
+              "solid": {
+                "color": {
+                  "expr": {
+                    "Literal": {
+                      "Value": "'#0b0b0b'"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "general": [
+        {
+          "properties": {
+            "altText": {
+              "expr": {
+                "Literal": {
+                  "Value": "'Embudo por campaña (incluye solicitudes del MVP)'"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

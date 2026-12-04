@@ -1,0 +1,8 @@
+relationship solicitudes_segmentos
+	fromColumn: Solicitudes.segmento
+	toColumn: Segmentos.segmento
+
+relationship solicitudes_campanas
+	fromColumn: Solicitudes.campana_id
+	toColumn: Campanas.campana_id
+
