@@ -1,0 +1,109 @@
+table Indicadores
+	lineageTag: 66f37f7d-5741-425e-94d5-3587b5508d94
+
+	/// Valor del histórico, en la unidad del indicador.
+	measure 'Línea base' = MAX(Indicadores[linea_base])
+		formatString: 0.0
+		lineageTag: c1fd99a4-cd89-4f01-8bc1-d2e8d4d1907a
+
+	/// Valor del MVP, en la unidad del indicador.
+	measure 'Valor actual' = MAX(Indicadores[valor_actual])
+		formatString: 0.0#
+		lineageTag: 278e568d-23b6-402c-ad9c-03aa3c0025f2
+
+	/// Meta de data/metas.csv.
+	measure 'Meta del KPI' = MAX(Indicadores[meta])
+		formatString: 0.0
+		lineageTag: 8f924a3a-049e-4ce6-9b21-b099a753f1b3
+
+	/// Compara el valor actual con la meta según el sentido del indicador.
+	measure 'Estado frente a meta' =
+			VAR Actual = [Valor actual]
+			VAR Objetivo = [Meta del KPI]
+			VAR Sentido = SELECTEDVALUE(Indicadores[sentido])
+			RETURN
+				SWITCH(
+					TRUE(),
+					NOT HASONEVALUE(Indicadores[id]), BLANK(),
+					ISBLANK(Objetivo), "Sin meta",
+					ISBLANK(Actual), "Sin datos",
+					Sentido = "menor" && Actual < Objetivo, "Cumple",
+					Sentido = "mayor" && Actual > Objetivo, "Cumple",
+					Sentido = "mayor_o_igual" && Actual >= Objetivo, "Cumple",
+					"No cumple"
+				)
+		lineageTag: 376f243e-b7fc-422c-b2e0-4d31162a1d3d
+
+	/// KPI-01, mediana del histórico.
+	measure 'Base: horas de respuesta' = CALCULATE(MAX(Indicadores[linea_base]), REMOVEFILTERS(Indicadores), Indicadores[id] = "KPI-01")
+		formatString: 0.0
+		lineageTag: e4103cdd-13fb-456f-9761-23d786040db5
+
+	/// KPI-02, histórico.
+	measure 'Base: % automáticas' = DIVIDE(CALCULATE(MAX(Indicadores[linea_base]), REMOVEFILTERS(Indicadores), Indicadores[id] = "KPI-02"), 100)
+		formatString: 0.0%
+		lineageTag: a03974d6-26a5-4de4-9124-345ef36c5dbc
+
+	/// KPI-03, histórico.
+	measure 'Base: tasa de cierre' = DIVIDE(CALCULATE(MAX(Indicadores[linea_base]), REMOVEFILTERS(Indicadores), Indicadores[id] = "KPI-03"), 100)
+		formatString: 0.0%
+		lineageTag: 48f78156-6ee5-491a-8c43-4cac7b610832
+
+	/// KPI-04, histórico.
+	measure 'Base: % con origen' = DIVIDE(CALCULATE(MAX(Indicadores[linea_base]), REMOVEFILTERS(Indicadores), Indicadores[id] = "KPI-04"), 100)
+		formatString: 0.0%
+		lineageTag: 2a605b09-49e7-44ff-9159-a441f907237c
+
+	column id
+		dataType: string
+		isKey
+		lineageTag: 5bb04fec-9dee-4757-890c-d9b815d4b002
+		summarizeBy: none
+		sourceColumn: id
+
+	column nombre
+		dataType: string
+		lineageTag: 1c2fef28-cad5-453a-985b-84e790a99e17
+		summarizeBy: none
+		sourceColumn: nombre
+
+	column linea_base
+		dataType: double
+		lineageTag: 44cffb03-8bc5-4f75-a7c9-c14c52ba2ef9
+		summarizeBy: none
+		sourceColumn: linea_base
+
+	column valor_actual
+		dataType: double
+		lineageTag: 2fe5196a-8b7c-406a-8d53-c13dc5ae95f7
+		summarizeBy: none
+		sourceColumn: valor_actual
+
+	column meta
+		dataType: double
+		lineageTag: 98bb8810-d099-47e1-8088-37aa197e8817
+		summarizeBy: none
+		sourceColumn: meta
+
+	column sentido
+		dataType: string
+		lineageTag: 280135b5-4850-4a43-809b-c48cd2801297
+		summarizeBy: none
+		sourceColumn: sentido
+
+	column n
+		dataType: int64
+		lineageTag: 78c6d261-9930-4d17-8810-2f4c9513f198
+		summarizeBy: none
+		sourceColumn: n
+
+	partition Indicadores = m
+		mode: import
+		source =
+				let
+				    Origen = LeerApi("api/kpi"),
+				    Tabla = Table.FromRecords(Origen[indicadores], {"id", "nombre", "linea_base", "valor_actual", "meta", "sentido", "n"}, MissingField.UseNull),
+				    Tipos = Table.TransformColumnTypes(Tabla, {{"id", type text}, {"nombre", type text}, {"linea_base", type number}, {"valor_actual", type number}, {"meta", type number}, {"sentido", type text}, {"n", Int64.Type}}, "en-US")
+				in
+				    Tipos
+

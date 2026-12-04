@@ -1,0 +1,136 @@
+table Solicitudes
+	lineageTag: 89cefd31-c76e-47be-9486-21c5bc0fdb08
+
+	/// Solicitudes registradas en el MVP.
+	measure 'Total solicitudes' = COUNTROWS(Solicitudes)
+		formatString: #,0
+		lineageTag: 6ab0a8a8-bced-40ff-9aab-0d3d410a1023
+
+	/// KPI-01: mediana de horas corridas entre el primer mensaje y el precio.
+	measure 'Mediana horas hasta precio' = MEDIAN(Solicitudes[horas_hasta_precio])
+		formatString: 0.00
+		lineageTag: 8d161469-c3f2-4751-9809-bf3f66589ef9
+
+	/// KPI-02: solicitudes con precio enviado sin asesor.
+	measure '% automáticas' = DIVIDE(SUM(Solicitudes[automatica]), COUNTROWS(Solicitudes))
+		formatString: 0.0%
+		lineageTag: 7c0e66ad-a9af-4bc1-b80b-8109c0b15e00
+
+	/// Solicitudes cerradas como ganadas.
+	measure 'Solicitudes ganadas' = CALCULATE(COUNTROWS(Solicitudes), Solicitudes[estado] = "ganada")
+		formatString: #,0
+		lineageTag: 9005fa30-3bec-4b18-bc04-c0d8b0249e2e
+
+	/// KPI-03: ganadas sobre solicitudes cerradas.
+	measure 'Tasa de cierre' = DIVIDE([Solicitudes ganadas] + 0, CALCULATE(COUNTROWS(Solicitudes), Solicitudes[estado] IN {"ganada", "perdida"}))
+		formatString: 0.0%
+		lineageTag: 00141692-c2e6-4f97-94f1-903874b5e667
+
+	/// KPI-04: solicitudes con origen o campaña registrados.
+	measure '% con origen' =
+			DIVIDE(
+				COUNTROWS(FILTER(Solicitudes, Solicitudes[origen] <> "Sin registrar" || Solicitudes[campana_id] <> "")) + 0,
+				COUNTROWS(Solicitudes)
+			)
+		formatString: 0.0%
+		lineageTag: 3835bb01-0ec3-4c10-81ec-6e8cc2c06b7f
+
+	/// Valor en COP de las solicitudes ganadas.
+	measure 'Valor vendido' = CALCULATE(SUM(Solicitudes[valor_venta]), Solicitudes[estado] = "ganada")
+		formatString: "$ "#,0
+		lineageTag: 1c8c7625-3cf1-4833-9690-03a244b1a7ea
+
+	column id
+		dataType: string
+		isKey
+		lineageTag: bb8c20e2-8e65-4897-997e-396f94956bf4
+		summarizeBy: none
+		sourceColumn: id
+
+	column canal
+		dataType: string
+		lineageTag: 692cc403-8ca0-4f77-8fae-f27efe3dfc55
+		summarizeBy: none
+		sourceColumn: canal
+
+	column segmento
+		dataType: string
+		lineageTag: 994e42bc-4a09-4759-9bbd-21b4a4b1a5df
+		summarizeBy: none
+		sourceColumn: segmento
+
+	column campana_id
+		dataType: string
+		lineageTag: ef05d15e-f674-4e40-bb7a-b92ada9518d0
+		summarizeBy: none
+		sourceColumn: campana_id
+
+	column origen
+		dataType: string
+		lineageTag: bb1111de-2b73-462b-bc89-385ca7af4d26
+		summarizeBy: none
+		sourceColumn: origen
+
+	column estado
+		dataType: string
+		lineageTag: 8a897819-1fed-4156-b3cd-bcecbeb66c7c
+		summarizeBy: none
+		sourceColumn: estado
+
+	column automatica
+		dataType: int64
+		lineageTag: 5508fe4a-1e4f-4ff8-9d63-4e2ce647edfa
+		summarizeBy: none
+		sourceColumn: automatica
+
+	column first_message_at
+		dataType: dateTime
+		lineageTag: c0b80b64-4485-4f9d-9b5a-98c6d2d816c9
+		summarizeBy: none
+		sourceColumn: first_message_at
+
+	column price_sent_at
+		dataType: dateTime
+		lineageTag: d3b3e37f-dd1b-4fa2-8367-4cda6bd86ac6
+		summarizeBy: none
+		sourceColumn: price_sent_at
+
+	column valor_cotizado
+		dataType: double
+		lineageTag: 2944fa53-c43a-4687-b096-1ec87e5bdc1a
+		summarizeBy: none
+		sourceColumn: valor_cotizado
+
+	column valor_venta
+		dataType: double
+		lineageTag: 4c9968a7-ee40-4683-b802-56e64435e8e0
+		summarizeBy: none
+		sourceColumn: valor_venta
+
+	column motivo_perdida
+		dataType: string
+		lineageTag: a4cdd338-40e3-41ec-bb7e-db539e1290fc
+		summarizeBy: none
+		sourceColumn: motivo_perdida
+
+	column horas_hasta_precio
+		dataType: double
+		lineageTag: e9cad6df-fa8f-4154-a7e9-2a030b223420
+		summarizeBy: none
+		sourceColumn: horas_hasta_precio
+
+	partition Solicitudes = m
+		mode: import
+		source =
+				let
+				    Origen = LeerApi("api/kpi/solicitudes"),
+				    // Columnas fijas: la tabla carga aunque todavía no haya solicitudes.
+				    Tabla = Table.FromRecords(Origen, {"id", "canal", "segmento", "campana_id", "origen", "estado", "automatica", "first_message_at", "price_sent_at", "valor_cotizado", "valor_venta", "motivo_perdida", "horas_hasta_precio"}, MissingField.UseNull),
+				    // La API entrega UTC; se muestra en hora de Bogotá (UTC-5).
+				    Bogota = (t) => if t = null then null else DateTimeZone.RemoveZone(DateTimeZone.SwitchZone(DateTimeZone.FromText(t), -5)),
+				    Fechas = Table.TransformColumns(Tabla, {{"first_message_at", Bogota}, {"price_sent_at", Bogota}}),
+				    ConOrigen = Table.TransformColumns(Fechas, {{"origen", each if _ = null or _ = "" then "Sin registrar" else _}}),
+				    Tipos = Table.TransformColumnTypes(ConOrigen, {{"id", type text}, {"canal", type text}, {"segmento", type text}, {"campana_id", type text}, {"origen", type text}, {"estado", type text}, {"automatica", Int64.Type}, {"first_message_at", type datetime}, {"price_sent_at", type datetime}, {"valor_cotizado", type number}, {"valor_venta", type number}, {"motivo_perdida", type text}, {"horas_hasta_precio", type number}}, "en-US")
+				in
+				    Tipos
+
