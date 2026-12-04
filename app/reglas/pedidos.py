@@ -1,7 +1,7 @@
 """Pedido web: unidades apartadas, creación y confirmación del pedido (docs/design/pedido-web.md BR-11 a BR-16 y BR-19 a BR-21).
 
 Una reserva está activa mientras la solicitud siga en precio_enviado y el pedido esté confirmado o su reservado_hasta no haya
-pasado. reserva_activa es la única definición en Python; la vista disponible_actual (db/migraciones/v13.sql) dice lo mismo en SQL
+pasado. reserva_activa es la única definición en Python; la vista disponible_actual (db/migraciones/v14.sql) dice lo mismo en SQL
 y tests/test_pedidos.py comprueba que coinciden. El saldo (movimientos_stock) no cambia: el reorden sigue usándolo."""
 from datetime import datetime, timezone
 

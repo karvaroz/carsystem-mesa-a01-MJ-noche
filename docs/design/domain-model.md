@@ -12,7 +12,7 @@ Marcas: **[H]** hecho verificado en las fuentes · **[S]** supuesto · **[D]** d
 |---|---|---|---|
 | `cliente` | Talleres y particulares [H: CLI-01 segmento] | Ninguna | Buscar en el catálogo, enviar una solicitud, darse de baja del seguimiento |
 | `asesor` | Área comercial (E02–E05) [H: 01-nuestra-empresa] | Usuario y contraseña | Ver la bandeja, editar y confirmar borradores, cerrar solicitudes; registrar, actualizar y cerrar PQR |
-| `gerencia` | Gerencia (E01) [H] | Usuario y contraseña | Todo lo del asesor, más cambiar precios y reglas, ver RFM, gestionar usuarios, mantener proveedores, festivos, equipo y proceso, ver auditoría y reabrir PQR |
+| `gerencia` | Gerencia (E01) [H] | Usuario y contraseña | Todo lo del asesor, más cambiar precios y reglas, ver RFM, gestionar usuarios, mantener proveedores, festivos, equipo y proceso, consultar el diagnóstico y marcar sus problemas de datos como resueltos, ver auditoría y reabrir PQR |
 | `sistema` | Procesos internos de la API | — | Calcular precios, llamar a Gemini y a Make, programar recordatorios |
 | `powerbi` | Power BI Desktop | Ninguna o token de solo lectura [DD-11] | Leer `/api/kpi` |
 
@@ -35,7 +35,7 @@ La coordinación comercial autoriza hoy los descuentos a talleres [H: 03-operaci
 | Cliente | Ficha: segmento, condición de pago, autorización de datos | sistema (al crear la solicitud), gerencia | `clientes.csv` [H] |
 | Solicitud | Pedido de precio de un cliente por un canal, con su reloj | cliente (crea) · asesor (avanza) | Nueva |
 | SolicitudItem | Cada referencia pedida o añadida (venta cruzada) | cliente / asesor | Nueva (RD-16) |
-| Pedido | La decisión de compra del cliente en la web sobre una cotización con precio: entrega, contacto, total aceptado y hasta cuándo se apartan las unidades ([pedido-web.md](pedido-web.md)) | cliente (crea, con su enlace) | v13 |
+| Pedido | La decisión de compra del cliente en la web sobre una cotización con precio: entrega, contacto, total aceptado y hasta cuándo se apartan las unidades ([pedido-web.md](pedido-web.md)) | cliente (crea, con su enlace) | v14 |
 | Cierre | Resultado final: ganada (con venta) o perdida (con motivo) | asesor | Nueva |
 | Recordatorio | Mensaje de seguimiento, con versión A/B y resultado | sistema | Nueva (T-19) |
 | Campaña | Código de campaña, inversión y métricas | gerencia | `campanas.csv` [H] |
@@ -44,9 +44,11 @@ La coordinación comercial autoriza hoy los descuentos a talleres [H: 03-operaci
 | Usuario | Personal con rol y hash de contraseña | gerencia | Nueva |
 | Auditoría | Quién cambió qué y cuándo | sistema (solo inserta) | Nueva (SEC-06) |
 | PQR | Petición, queja, reclamo o garantía de un cliente, con responsable y respuesta (v10) | asesor, gerencia | Nueva ([DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §5.2) |
-| Histórico | Cotizaciones, ventas, interacciones y PQR de jul–sep, de solo lectura, para líneas base | — (solo lectura) | CSV [H] |
+| Histórico | Cotizaciones, ventas, interacciones, PQR y publicaciones de jul–sep, de solo lectura, para líneas base | — (solo lectura) | CSV [H] |
+| Problema de datos | Algo que el diagnóstico encontró en los datos de jul–sep: la regla (16, de D-1 a D-16), el registro y el detalle. Son 46, fijos. Solo cambia si está pendiente o resuelto, con una nota de qué se hizo | gerencia (solo su estado) | Tabla `calidad_datos` de v3; desde v13 se ve en *Diagnóstico* ([DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §5.4) |
+| Entrevista | Lo que contó una persona del equipo en el diagnóstico, en octubre de 2026, con sus evidencias del expediente. Son 9 | — (solo lectura, solo gerencia) | Tabla `testimonios` de v3; desde v13 se ve en *Diagnóstico* |
 
-Relaciones: Cliente 1—N Solicitud · Solicitud 1—N SolicitudItem N—1 Producto · Producto N—1 Proveedor · Producto 1—N Compatibilidad · Producto 1—1 Existencia 1—N MovimientoStock · Solicitud 0—1 Cierre · Solicitud 0—1 Pedido · Solicitud 0—2 Recordatorio · Solicitud N—0..1 Campaña · Cliente 1—N PQR · PQR N—0..1 Solicitud ganada, Producto y Empleado responsable · PQR 0..1—0..1 PQR histórica (la que continúa) · Persona N—1 Área · Persona N—0..1 Persona (su jefe) · Persona N—N Herramienta (la usa, o tiene acceso) · Etapa N—N Persona (responsables).
+Relaciones: Cliente 1—N Solicitud · Solicitud 1—N SolicitudItem N—1 Producto · Producto N—1 Proveedor · Producto 1—N Compatibilidad · Producto 1—1 Existencia 1—N MovimientoStock · Solicitud 0—1 Cierre · Solicitud 0—1 Pedido · Solicitud 0—2 Recordatorio · Solicitud N—0..1 Campaña · Cliente 1—N PQR · PQR N—0..1 Solicitud ganada, Producto y Empleado responsable · PQR 0..1—0..1 PQR histórica (la que continúa) · Persona N—1 Área · Persona N—0..1 Persona (su jefe) · Persona N—N Herramienta (la usa, o tiene acceso) · Etapa N—N Persona (responsables) · Persona 1—0..1 Entrevista · Problema de datos N—0..1 Usuario (quien lo resolvió).
 
 ## 3. Flujo y estados de la Solicitud
 
@@ -96,6 +98,16 @@ stateDiagram-v2
 - Nadie se reporta a sí mismo ni a alguien que dependa de él, en ningún nivel.
 - A una persona inactiva no se le asigna nada nuevo: no se ofrece como jefe, ni como responsable de una PQR o de una etapa, y la API la rechaza. Donde ya estaba, sigue, con la marca «Inactivo»: desactivarla no reasigna sus PQR abiertas ni sus etapas.
 - Desactivarla no cierra su cuenta de acceso ni detiene la asignación de compras por WhatsApp: eso se hace aparte, en *Usuarios* y en *Vendedores*.
+
+### Estados de un problema de datos
+
+| Estado | Pasa a | Quién | Condición |
+|---|---|---|---|
+| Pendiente (así empiezan todos) | Resuelto | gerencia | Nota de 5 a 300 caracteres con lo que se hizo |
+| Resuelto | Pendiente | gerencia | Con confirmación: la nota se borra y no queda en la auditoría |
+
+- Marcarlo como resuelto no cambia el dato original, y corregir el dato no lo marca como resuelto: son dos cosas aparte.
+- No se agregan, editan ni borran problemas. Nada busca otros nuevos.
 
 ## 4. Reglas de negocio
 
@@ -152,6 +164,10 @@ stateDiagram-v2
 | Dos personas cambian jefes a la vez, A bajo B y B bajo A | Se guarda uno solo; el otro recibe 422, porque formaría un círculo |
 | El responsable de una PQR abierta ya no trabaja en la empresa | Se ve «Inactivo». Se pueden corregir los demás datos sin cambiarlo; si se cambia, solo por alguien activo |
 | Se continúa una PQR histórica cuyo responsable está inactivo | La nueva empieza «Sin responsable» |
+| Dos personas marcan como resuelto el mismo problema de datos a la vez | Se guarda una nota; la otra persona recibe 409 y no pierde lo escrito |
+| Alguien deshace desde una lista vieja, y otra persona ya puso otra nota | 409: la nota nueva no se borra y la lista se actualiza |
+| Un problema de datos es de un registro sin nombre, o que ya no existe | Se ve con su código; si es de toda una tabla, «General». Nunca se omite |
+| Una publicación no trae los clics en el enlace (P13) | «Sin dato», no 0 |
 | Recordatorio para un cliente que se dio de baja | No se envía (verificación al momento del envío) |
 
 ## 6. Comprobación cruzada (ARC-DES-011)
@@ -180,7 +196,7 @@ Brechas que quedan abiertas: los valores marcados **[D]** (ver la lista de decis
 | R1-09 | §3 → `ganada`/`perdida`; BR-04; `cierres`, `movimientos_stock`; `POST …/cierre` |
 | R1-10, R2-11, R5-04, KPI-01…09 | `GET /api/kpi`, `GET /api/kpi/solicitudes`; BR-09; `recordatorios` (KPI-05, KPI-09); `solicitud_items.es_venta_cruzada` (KPI-06) |
 | R1-11, SEC-01…14 | threat-model §3–§4 (SR-01…SR-15), ADR-002 |
-| R1-12, NEG-* | ReglaPrecio (NEG-11, NEG-12, NEG-14, NEG-15), Campaña y `alerta_roas` (NEG-01…NEG-04), `conocimiento` y `prompts` (NEG-05, NEG-06, NEG-09, NEG-10), `recordatorios.version_ab` (NEG-06), `GET /api/rfm` (NEG-11). NEG-18 (las 4 integraciones): carga de CSV, `solicitudes.campana_id`, `conocimiento` + `reglas_precio`, pruebas de precio. **Sin elemento de software:** NEG-07, NEG-08 (guía de estilo, que aplica interface-spec), NEG-13, NEG-16, NEG-17 → tareas B-01…B-04 |
+| R1-12, NEG-* | ReglaPrecio (NEG-11, NEG-12, NEG-14, NEG-15), Campaña y `alerta_roas` (NEG-01…NEG-04), `conocimiento` y los archivos de `app/ia/prompts/` (NEG-05, NEG-06, NEG-09, NEG-10; la tabla `prompts` está vacía y no se usa), `recordatorios.version_ab` (NEG-06), `GET /api/rfm` (NEG-11). NEG-18 (las 4 integraciones): carga de CSV, `solicitudes.campana_id`, `conocimiento` + `reglas_precio`, pruebas de precio. **Sin elemento de software:** NEG-07, NEG-08 (guía de estilo, que aplica interface-spec), NEG-13, NEG-16, NEG-17 → tareas B-01…B-04 |
 | R1-13 | Sin elemento de software: `docs/nota-ia.md` (T-26) |
 | R2-02 | SR-01, SR-02, SR-04 |
 | R2-04 | SR-06 |

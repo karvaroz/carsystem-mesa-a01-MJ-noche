@@ -5,6 +5,7 @@ import { useState } from "react"
 import { DialogoFormulario, type Recurso } from "@/components/dialogo-formulario"
 import { CargandoTabla, EstadoError, EstadoVacio } from "@/components/estados"
 import { TablaDatos } from "@/components/tabla-datos"
+import { ANCHO, AreaTexto, exigirTexto } from "@/components/texto-formulario"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
@@ -12,7 +13,6 @@ import { api } from "@/lib/api"
 import { conEstado, TIPOS_HERRAMIENTA, type Herramienta, type Logico } from "@/lib/equipo"
 
 import { Entrada } from "../productos/partes"
-import { ANCHO, AreaTexto, exigirTexto } from "./partes"
 
 const personal = (v: Logico | null) => (v === null ? "Sin dato" : v ? "Sí" : "No")
 

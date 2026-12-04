@@ -1,7 +1,7 @@
 # Ficha de producto y pedido en la web
 
 **Estado:** Implementado en el código, **sin desplegar**: falta publicarlo con la [guía](../despliegue.md#publicar-el-pedido-web). Aprobado por el dueño en la conversación del 2026-12-02 (`DESIGN-FICHA-01`, `DESIGN-PEDIDO-WEB-01` y las propuestas PD-01 a PD-08); registro de aprobación APR-PEDIDO-WEB-01 (K088), firmado por el dueño en el [plan](../superpowers/plans/2026-12-02-ficha-y-pedido-web.md) · **Fecha:** 2026-12-02 · **Playbook:** K083
-**Dos entregas que se aprueban por separado:** `DESIGN-FICHA-01` (ficha de producto, sin cambios en la base) y `DESIGN-PEDIDO-WEB-01` (pedido en la web, con migración v13; se aprobó como v9 y cambió de número porque *Productos* tomó la 9, *PQR* la 10, *Proveedores y festivos* la 11 y *Equipo* y *Proceso* la 12).
+**Dos entregas que se aprueban por separado:** `DESIGN-FICHA-01` (ficha de producto, sin cambios en la base) y `DESIGN-PEDIDO-WEB-01` (pedido en la web, con migración v14; se aprobó como v9 y cambió de número porque *Productos* tomó la 9, *PQR* la 10, *Proveedores y festivos* la 11, *Equipo* y *Proceso* la 12 y *Diagnóstico* la 13).
 **Decisión de arquitectura:** [ADR-009](../architecture/decisions/ADR-009-pedido-web.md)
 
 El texto conserva el tiempo de la propuesta («hoy» es antes de implementarla). El contrato, los datos y las pantallas vigentes están en los demás documentos de esta carpeta.
@@ -110,7 +110,7 @@ Si se descontara lo que apartan todos, A y B se bloquearían entre sí aunque al
 | Make caído | El pedido queda guardado y visible en la bandeja. La página no afirma que salió un correo |
 | `SECRET_KEY` cambia | Los enlaces anteriores dejan de servir (ya pasa con los de baja) |
 
-## 5. Datos (migración v13, solo agrega)
+## 5. Datos (migración v14, solo agrega)
 
 ### Tabla `pedidos`
 
@@ -240,7 +240,7 @@ Continúa la numeración de [threat-model.md](../security/threat-model.md). Nive
 
 | ID | Propiedad | Mitiga | ASVS 5.0.0 (sección) | Elemento | Prueba |
 |---|---|---|---|---|---|
-| SR-30 | (Antes SR-21.) El enlace lleva una firma HMAC de 128 bits y el prefijo `pedido:`. No sirve uno de baja, ni al revés, y no aparece en registros | TH-16 | 8.2, 14.2 | §6 | Token alterado, de otro tipo o ajeno → 404 |
+| SR-37 | (Antes SR-21 y después SR-30.) El enlace lleva una firma HMAC de 128 bits y el prefijo `pedido:`. No sirve uno de baja, ni al revés, y no aparece en registros | TH-16 | 8.2, 14.2 | §6 | Token alterado, de otro tipo o ajeno → 404 |
 | SR-31 | (Antes SR-22.) El cliente no envía productos, cantidades ni precios. `total_esperado` solo se compara. No se confirma ni se cierra como venta un pedido si el total de la cotización ya no es el que aceptó el cliente | TH-18 | 2.2, 2.3 | `POST /api/pedido`, `…/pedido/confirmar`, `…/cierre` | Campo extra → 422; total distinto al pedir, al confirmar o al cerrar como venta → 409; cerrar como perdida → 201 |
 | SR-32 | (Antes SR-23.) La reserva vence, hay límite de peticiones por IP y de 3 pedidos por conexión en 24 horas, el asesor puede cancelar y un pedido sin confirmar no impide vender en el mostrador | TH-15 | 2.4 | BR-13, BR-19, BR-20, §6 | Vencida → unidades disponibles; petición N+1 → 429; cuarto pedido → 429 sin apartar nada |
 | SR-33 | (Antes SR-24.) Teléfono y dirección no salen por el enlace, Make, Gemini, KPI ni auditoría; el personal los ve solo con la solicitud abierta, y se borran en el plazo | TH-17 | 14.2 | §5 | Buscar el teléfono en cada salida y en `auditoria` → no aparece |
@@ -383,7 +383,7 @@ Ningún valor de «Propuesta» viene de las fuentes. El dueño aceptó las ocho 
 | Alcance | Autoriza a planear | Cambios que nombra |
 |---|---|---|
 | `DESIGN-FICHA-01` | La ficha de producto | 2 campos nuevos en `GET /api/catalogo/{sku}`; página `/repuesto` |
-| `DESIGN-PEDIDO-WEB-01` | El pedido en la web | Migración v13, aprobada como v9 (`pedidos`, `disponible_actual`); rutas de §6; reglas BR-11 a BR-17; página `/pedido`; 1 tipo nuevo de correo en Make; ADR-009 |
+| `DESIGN-PEDIDO-WEB-01` | El pedido en la web | Migración v14, aprobada como v9 (`pedidos`, `disponible_actual`); rutas de §6; reglas BR-11 a BR-17; página `/pedido`; 1 tipo nuevo de correo en Make; ADR-009 |
 
 ```yaml
 approval_id: APR-PEDIDO-WEB-01

@@ -1,4 +1,4 @@
-"""Pedido web (docs/design/pedido-web.md): tabla y vista de v13, unidades apartadas y pedido con enlace firmado."""
+"""Pedido web (docs/design/pedido-web.md): tabla y vista de v14, unidades apartadas y pedido con enlace firmado."""
 import dataclasses
 import json
 import logging
@@ -21,7 +21,7 @@ from tests.conftest import entrar, solicitud
 from tests.test_multiproceso import clave_limite, crear_recordatorio_vencido
 
 ENVIAR = make.enviar  # el real: la prueba que usa el cliente lo reemplaza con `enviados`
-V13 = Path(__file__).resolve().parents[1] / "db" / "migraciones" / "v13.sql"
+V14 = Path(__file__).resolve().parents[1] / "db" / "migraciones" / "v14.sql"
 CON_2_PCT = 125_400  # FR-101 ($128.000) con el tramo de volumen del 2 %, desde 8 unidades ($1.024.000)
 
 
@@ -167,22 +167,22 @@ def test_pedidos_no_tiene_trigger_de_auditoria(cfg):
     assert conn.execute("SELECT 1 FROM pg_trigger WHERE tgrelid = 'carsystem.pedidos'::regclass AND NOT tgisinternal").fetchone() is None
 
 
-def test_v13_se_aplica_sobre_una_base_en_v12(cfg):
+def test_v14_se_aplica_sobre_una_base_en_v13(cfg):
     from app.db.conexion import preparar_base, version_esquema
     conn = conectar(cfg, cfg.database_url_admin)
     conn.execute("DROP VIEW disponible_actual")
     conn.execute("DROP TABLE pedidos")
-    conn.execute("UPDATE meta SET valor = '12' WHERE clave = 'version_esquema'")
+    conn.execute("UPDATE meta SET valor = '13' WHERE clave = 'version_esquema'")
     assert preparar_base(conn) is False
-    assert version_esquema(conn) == 13
+    assert version_esquema(conn) == 14
     assert conn.execute("SELECT count(*) FROM pedidos").fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM disponible_actual").fetchone()[0] > 0
 
 
-def test_v13_se_puede_aplicar_dos_veces(cfg):
+def test_v14_se_puede_aplicar_dos_veces(cfg):
     with psycopg.connect(cfg.database_url_admin, autocommit=True) as c:
-        c.execute(V13.read_text(encoding="utf-8"))
-        c.execute(V13.read_text(encoding="utf-8"))
+        c.execute(V14.read_text(encoding="utf-8"))
+        c.execute(V14.read_text(encoding="utf-8"))
 
 
 def test_los_nombres_de_los_productos_son_obligatorios(cliente, cfg):
@@ -1556,6 +1556,22 @@ def test_una_pqr_no_muestra_los_datos_de_entrega_ni_impide_borrarlos(cliente, cf
     assert (f["solicitud_id"], f["estado"], f["descripcion"]) == (sid, "Cerrada", "La pieza llegó rota")
 
 
+def test_el_diagnostico_no_muestra_los_datos_de_entrega(cliente, cfg):
+    """DESIGN-TABLAS-01, parte 4: problemas de datos, entrevistas, publicaciones e instrucciones de la IA, antes y después del cierre."""
+    cot = cotizar(cliente)
+    datos = {"telefono": "3009998877", "municipio": "Bello", "direccion": "Calle 987 # 65-43", "notas": "Timbre del zaguán"}
+    assert pedir(cliente, cot, entrega="domicilio", **datos).status_code == 201
+    h = entrar(cliente, "gerente1")
+    for cerrar_antes in (False, True):
+        if cerrar_antes:
+            assert ganar(cliente, h, cot["id"]).status_code == 201
+        assert [fila_pedido(cfg, cot["id"])[c] for c in DATOS] == list(datos.values())  # sí están guardados
+        for ruta in ("calidad-datos", "testimonios", "publicaciones", "instrucciones-ia"):
+            r = cliente.get(f"/api/{ruta}")
+            assert r.status_code == 200 and r.json() and cot["codigo"] not in r.text
+            assert not [d for d in (datos["telefono"], datos["direccion"], datos["notas"]) if d in r.text]
+
+
 def test_una_pqr_no_se_enlaza_a_un_pedido_web_sin_entregar(cliente, cfg):
     cot = cotizar(cliente)
     assert pedir(cliente, cot).status_code == 201
@@ -1940,6 +1956,30 @@ def test_no_se_vende_un_total_que_el_cliente_no_acepto(cliente, cfg, confirmado)
     assert disponible(conn)[0] == 12 and auditados(cfg, "cierre_ganada") == []
     assert conn.execute("SELECT cantidad FROM solicitud_items WHERE solicitud_id = ?", (sid,)).fetchone()[0] == 1
     assert cliente.post(f"/api/solicitudes/{sid}/cierre", json={"resultado": "perdida", "motivo": "Precio"}, headers=h).status_code == 201
+
+
+@pytest.mark.parametrize("caso", ["unidades apartadas", "apartadas y aceptadas", "apartadas por un confirmado", "total cambiado"])
+def test_una_referencia_agregada_que_no_existe_se_dice_antes_que_los_demas_avisos(cliente, cfg, caso):
+    """422 con la referencia, sin escribir nada, también cuando la misma venta daría un 409."""
+    if caso == "total cambiado":
+        venta = con_pedido(cliente, cfg, 1, "a@example.com")
+        cambiar_total(cfg, venta)
+    else:
+        venta = cotizar(cliente, 8)["id"]
+        con_pedido(cliente, cfg, 6, "a@example.com", confirmado=caso == "apartadas por un confirmado")
+    usar = DE_SOBRA if caso == "apartadas y aceptadas" else None
+    h = entrar(cliente, "asesor1")
+    if caso != "apartadas y aceptadas":
+        assert ganar(cliente, h, venta).status_code == 409  # sin la referencia mala, el caso sí da un 409
+    conn = conectar(cfg)
+    tablas = ("solicitudes", "solicitud_items", "cierres", "movimientos_stock", "recordatorios", "pedidos", "auditoria")
+    leer = lambda: {t: sorted(str(dict(f)) for f in conn.execute(f"SELECT * FROM {t}").fetchall()) for t in tablas}
+    antes, mala, buena = leer(), {"sku": "ZZ-999", "cantidad": 1}, {"sku": "FR-101", "cantidad": 1}
+    for items in ([mala], [buena, mala]):
+        r = ganar(cliente, h, venta, usar, items_adicionales=items)
+        assert r.status_code == 422, r.text
+        assert r.json() == {"error": {"codigo": "VALIDACION", "mensaje": "La referencia ZZ-999 no existe. Revise el SKU."}}
+        assert leer() == antes
 
 
 def test_agregar_productos_al_cerrar_no_es_un_cambio_de_total(cliente, cfg):

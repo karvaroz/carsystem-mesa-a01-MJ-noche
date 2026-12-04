@@ -18,6 +18,7 @@ import { api } from "@/lib/api"
 type Pregunta = { id: number; pregunta: string; respuesta: string; version: number; activo: number }
 const migas = [{ texto: "Gerencia", href: "/gerencia/" }, { texto: "Preguntas de la IA" }]
 const cargar = () => api<Pregunta[]>("GET", "/api/conocimiento")
+const cargarInstrucciones = () => api<{ archivo: string; texto: string }>("GET", "/api/instrucciones-ia")
 
 function Formulario({ p, cerrar, guardado }: { p: Pregunta | null; cerrar: () => void; guardado: () => void }) {
   const avisos = useAvisos()
@@ -52,6 +53,29 @@ function Formulario({ p, cerrar, guardado }: { p: Pregunta | null; cerrar: () =>
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** Solo lectura, con su propia carga: si falla, las preguntas siguen a la vista, y al revés. */
+function Instrucciones() {
+  const r = useRecurso(cargarInstrucciones)
+  const datos = ("datos" in r && r.datos) || null
+  return (
+    <section aria-labelledby="t-instrucciones" className="mt-8 min-w-0">
+      <h2 id="t-instrucciones" className="text-lg font-bold text-navy">Instrucciones de la IA</h2>
+      <p className="mt-1 mb-3 max-w-[70ch] text-sm text-muted-foreground">Son las de las respuestas sugeridas en la bandeja. Se cambian en el código, con revisión. Las del agente de WhatsApp están en Make.</p>
+      {r.estado === "cargando" && !datos && <CargandoTabla filas={2} />}
+      {r.estado === "error" && <EstadoError mensaje={r.mensaje} reintentar={r.recargar} />}
+      {datos && (
+        <>
+          <p className="text-sm wrap-anywhere">Archivo en uso: <b className="text-navy">{datos.archivo}</b></p>
+          <details className="mt-1">
+            <summary className="w-fit cursor-pointer rounded-lg py-2 text-sm font-semibold text-navy outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-navy">Ver las instrucciones</summary>
+            <p className="mt-2 rounded-2xl border border-line bg-white p-4 text-sm wrap-anywhere whitespace-pre-wrap">{datos.texto}</p>
+          </details>
+        </>
+      )}
+    </section>
   )
 }
 
@@ -91,6 +115,7 @@ export default function Conocimiento() {
           ) },
         ]} />
       )}
+      <Instrucciones />
       {abierta && <Formulario p={abierta === "nueva" ? null : abierta} cerrar={() => setAbierta(null)} guardado={() => { setAbierta(null); r.recargar() }} />}
     </Pagina>
   )

@@ -43,11 +43,13 @@
 | Proceso | `/gerencia/proceso/` | gerencia | `GET /api/proceso`, `PUT /api/proceso/{etapa}`, `GET /api/empleados` | … · «Sin responsables» en una etapa · error con reintento; sin permiso para el asesor · «Etapa actualizada.» | Ver «Páginas Equipo y Proceso» abajo |
 | Proveedores y festivos › Festivos | `/gerencia/listas/` | gerencia | `GET, POST /api/festivos`, `PUT, DELETE /api/festivos/{fecha}` | … · «No hay festivos próximos» · error con reintento; sin permiso para el asesor · «Festivo agregado.», «Festivo actualizado.» o «Festivo eliminado.» | Primera pestaña. Próximos, del más cercano al más lejano, con «Editar» y «Eliminar»; los de hoy y los pasados, del más reciente al más antiguo, plegados en «Festivos anteriores ({n})» y sin botones. Si el año siguiente no tiene ninguno: «Faltan los festivos de {año}. Sin ellos, el agente prometerá llamadas en esos días.» Eliminar pide confirmación: «El {día} volverá a ser un día de atención normal.» El error queda en el formulario y no se pierde lo escrito; cerrar con cambios pide confirmación |
 | Proveedores y festivos › Proveedores | `/gerencia/listas/#proveedores` | gerencia | `GET /api/proveedores/referencias`, `POST /api/proveedores`, `PUT /api/proveedores/{id}` | … · «Aún no hay proveedores» · error con reintento; sin permiso para el asesor · «Proveedor agregado.» o «Proveedor actualizado.» | Segunda pestaña. Nombre y referencias que surte cada uno («Sin referencias» si no hay), con «Cambiar nombre». No se borran; el de un producto se cambia en *Productos*, con enlace. El error queda en el formulario y no se pierde lo escrito; cerrar con cambios pide confirmación |
-| Preguntas de la IA | `/gerencia/conocimiento` | gerencia | `/api/conocimiento` | … · «Aún no hay preguntas» · … · «Pregunta actualizada» | Sin precios ni descuentos |
+| Preguntas de la IA | `/gerencia/conocimiento` | gerencia | `/api/conocimiento`, `GET /api/instrucciones-ia` | … · «Aún no hay preguntas» · … · «Pregunta actualizada» | Sin precios ni descuentos. Debajo, «Instrucciones de la IA», de solo lectura: ver «Página Diagnóstico…» abajo |
 | Usuarios | `/gerencia/usuarios` | gerencia | `/api/usuarios` | … | Contraseña con la política de [DD-07] |
 | Auditoría | `/gerencia/auditoria` | gerencia | `GET /api/auditoria` | … | Los eventos del pedido web tienen nombre propio. En una venta que usó unidades apartadas dice cuántas, de qué producto y qué solicitudes afecta |
+| Diagnóstico › Problemas de datos | `/gerencia/diagnostico/` | gerencia | `GET /api/calidad-datos`, `PATCH /api/calidad-datos/{id}` | … · «No hay problemas pendientes» o «Aún no hay problemas resueltos», según el filtro · error con reintento; sin permiso para el asesor · «Problema resuelto.» o «Problema pendiente otra vez.» | Ver «Página Diagnóstico…» abajo |
+| Diagnóstico › Entrevistas | `/gerencia/diagnostico/#entrevistas` | gerencia | `GET /api/testimonios` | … · «No hay entrevistas» · error con reintento; sin permiso para el asesor · tabla | Solo lectura. Persona (con su cargo, y «Inactivo» si ya no trabaja en la empresa), fecha, tema y «Evidencias del expediente», o «Sin evidencias» |
 | Resultados | `/gerencia/` | gerencia | `GET /api/resultados` | … | La tabla de campañas colorea el ROAS con `roas_umbral`; si es nulo, va sin color |
-| Marketing | `/marketing/` | gerencia | `GET /api/marketing?corte=` | Tarjetas de carga · «Aún no hay campañas», «Sin clientes hasta esa fecha» y «Sin referencias» por sección · error con reintento; sin permiso para el asesor · tablas y escenario | Solo lectura. Corte «Hoy» o «30 sep 2026» |
+| Marketing | `/marketing/` | gerencia | `GET /api/marketing?corte=`, `GET /api/publicaciones` | Tarjetas de carga · «Aún no hay campañas», «Sin clientes hasta esa fecha» y «Sin referencias» por sección · error con reintento; sin permiso para el asesor · tablas y escenario | Solo lectura. Corte «Hoy» o «30 sep 2026». Las publicaciones cargan aparte: si una parte falla, la otra funciona |
 | Indicadores | `/indicadores/` | gerencia (menú de Gerencia) | `GET /api/kpi/publico` | Tarjetas de carga · «Sin datos» por indicador · mensaje y reintento · tarjetas y tablas | Sin datos personales. Sin sesión lleva al ingreso; el asesor ve «no disponible para su rol». El ROAS va sin color |
 | Cambiar mi contraseña | `/cuenta` | asesor, gerencia | `POST /api/auth/contrasena` | … · … · … · "Contraseña actualizada" | Contraseña con la política de [DD-07] |
 
@@ -81,7 +83,7 @@ Solo lo ve gerencia. Los enlaces van en grupos con título y un separador entre 
 | Resultados | Resultados, Indicadores, Marketing |
 | Ventas | Productos, Precios y reglas, Clientes, Cartera RFM, Campañas, Vendedores |
 | Empresa | Equipo, Proceso, Proveedores y festivos |
-| Sistema | Preguntas de la IA, Usuarios, Auditoría |
+| Sistema | Preguntas de la IA, Usuarios, Auditoría, Diagnóstico |
 
 ## Página Marketing (`/marketing/`, DESIGN-MKT-01 §5)
 
@@ -93,8 +95,9 @@ Está en el menú *Gerencia* como «Marketing». Usa los componentes de las dem�
 4. **Segmentos:** corte «Hoy» (inicial) o «30 sep 2026»; tabla por grupo con total y lista de clientes con su grupo. Cambiar el corte conserva los datos visibles y dice de qué fecha son mientras llegan los nuevos; si falla, ofrece «Reintentar» junto al corte.
 5. **Margen y descuento máximo** por referencia, y **Punto de reorden** («Propuesta de Marketing, por confirmar con Operaciones»), con su fórmula.
 6. **Pendiente de aprobar:** oferta de inauguración (con enlace a *Precios y reglas*), Carsystem Puntos y margen definitivo.
+7. **Publicaciones de julio a septiembre** (DESIGN-TABLAS-01 §5.4): «Histórico de redes sociales. No se edita ni se agregan publicaciones.» Filtro por campaña («Todas las campañas» al entrar; solo las que tienen publicaciones) y «{n} publicaciones». Columnas: fecha; publicación (tema y, debajo, el texto); red y formato, con la marca «Pagada»; campaña; alcance; interacciones; clics («Sin dato» si la publicación no lo trae, no 0); y mensajes. Tiene su propia carga y su propio error con reintento.
 
-Estados: cargando, error con reintento y sin permiso (el asesor ve «Esta sección no está disponible para su rol»; la API responde 403). El color siempre va con texto. El control deslizante tiene etiqueta, se maneja con teclado, con foco visible, y anuncia su valor, la inversión nueva y las ventas estimadas. En teléfono las tablas pasan a tarjetas, sin desplazamiento horizontal de la página.
+Estados: cargando, error con reintento y sin permiso (el asesor ve «Esta sección no está disponible para su rol»; la API responde 403). El color siempre va con texto. El control deslizante tiene etiqueta, se maneja con teclado, con foco visible, y anuncia su valor, la inversión nueva y las ventas estimadas. En teléfono las tablas pasan a tarjetas, sin desplazamiento horizontal de la página. Entre 768 y 1023 px la tabla de segmentos usa celdas más angostas para verse completa; la de campañas se desplaza dentro de su recuadro.
 
 ## Página Productos (`/gerencia/productos/`, DESIGN-PROD-01 §4)
 
@@ -131,6 +134,27 @@ Están en el menú *Gerencia*, grupo «Empresa». Comparten los diálogos y las 
 - Caben 90 personas nuevas (códigos `E10` a `E99`), porque los códigos no se reutilizan.
 - *Auditoría* dice qué sección de una persona cambió, quién y cuándo, pero no los valores anteriores ni los nuevos. Es a propósito: ese registro no se puede borrar. Para volver a un dato anterior hay que conocerlo.
 - Si dos personas editan la misma área o la misma herramienta a la vez, queda el último guardado, sin aviso.
+
+## Página Diagnóstico e instrucciones de la IA (`/gerencia/diagnostico/` y `/gerencia/conocimiento/`, DESIGN-TABLAS-01 §5.4)
+
+*Diagnóstico* está en el menú *Gerencia*, al final del grupo «Sistema». Las publicaciones, de la misma parte del diseño, están en «Página Marketing», arriba.
+
+1. **Problemas de datos,** primera pestaña: «Lo que encontró el diagnóstico en los datos de julio a septiembre. Marcar un problema como resuelto no cambia el dato original.» Filtro «Pendientes» (al entrar), «Resueltos» o «Todos», con «{n} pendientes de {total}».
+2. **Un grupo por regla,** plegado al entrar, en orden de regla. Muestra un título legible («Contactos sin asesor»), no el código, y «{n} pendientes de {m}», o «Resuelto» si no queda ninguno. Esas cuentas son de toda la regla: no cambian con el filtro. El grupo sigue abierto después de resolver uno de sus problemas. Dentro, una tabla con el registro («General» si el problema es de toda la tabla), el detalle, el estado y la acción.
+3. **Marcar resuelto** abre un diálogo con el registro, el detalle y «Qué se hizo» (de 5 a 300 caracteres). Uno resuelto muestra «Resuelto», la nota, quién lo marcó y cuándo.
+4. **Deshacer** pide confirmación: «Volverá a quedar pendiente y la nota se borrará.»
+5. **Errores:** al marcar, quedan en el diálogo y no se pierde lo escrito; cerrarlo con cambios pide confirmación. Si otra persona ya lo marcó, lo dice («Otra persona ya lo marcó como resuelto.») y la lista se actualiza.
+6. **Entrevistas,** segunda pestaña: «Entrevistas del diagnóstico, de octubre de 2026. Solo las ve gerencia y no se editan.»
+7. **Instrucciones de la IA,** en *Preguntas de la IA*, debajo de las preguntas y con su propia carga y error: «Son las de las respuestas sugeridas en la bandeja. Se cambian en el código, con revisión. Las del agente de WhatsApp están en Make.» Después, «Archivo en uso: {archivo}» y, al abrir «Ver las instrucciones», el texto tal cual, con sus saltos de línea y sin interpretar etiquetas.
+8. **En *Auditoría*** cada acción sale como «Marcó un problema de datos como resuelto» o «Dejó pendiente un problema de datos», con el número y el título del problema, sin el detalle ni la nota.
+
+**Límites conocidos.**
+- Los problemas son la lista fija del diagnóstico (46). Nada busca otros nuevos, y corregir el dato original no marca el problema como resuelto: hay que hacerlo aquí.
+- Deshacer borra la nota, y *Auditoría* no la guarda, a propósito: ese registro no se puede borrar y la nota puede hablar de una persona. Si la nota importa, cópiela antes.
+- La nota no se edita: para corregirla hay que deshacer y marcarlo otra vez.
+- Las evidencias de las entrevistas son códigos del expediente (como `COT-01`), que no está en la aplicación: no se pueden abrir desde aquí.
+- Las entrevistas muestran a gerencia el nombre de quien las dio. La dueña todavía puede decidir otra cosa ([TD-03] de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §13).
+- Las instrucciones del agente de WhatsApp no se muestran: se pegan a mano en Make, y la aplicación no puede saber cuáles están en uso.
 
 ## Accesibilidad y diseño adaptable (UX-A11Y-001)
 

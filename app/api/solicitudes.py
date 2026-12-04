@@ -528,11 +528,11 @@ def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obte
         t = ahora()
         valor, apartadas = None, {}
         if datos.resultado == "ganada":
+            # Solo lee. Va antes de los 409 de total y de unidades: una referencia que no existe se responde con 422 (precio.ReferenciaInexistente).
+            lineas = cotizar(conn, cfg, s["segmento"], [i.model_dump() for i in datos.items_adicionales])[0] if datos.items_adicionales else []
             exigir_total_aceptado(conn, sid)  # el de la cotización guardada: lo que se agregue abajo sí puede subir la venta
             propio = confirmado_propio(conn, sid)  # antes de agregar productos: lo agregado no está apartado para este cliente
-            if datos.items_adicionales:
-                adicionales = [i.model_dump() for i in datos.items_adicionales]
-                lineas, _, _ = cotizar(conn, cfg, s["segmento"], adicionales)
+            if lineas:
                 # Si la referencia ya está en la cotización, se suma a su línea y conserva el precio cotizado
                 # (v3: UNIQUE (solicitud_id, sku)); si no, entra como venta cruzada con el precio de hoy.
                 conn.executemany(

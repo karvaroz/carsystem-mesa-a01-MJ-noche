@@ -17,7 +17,7 @@
 | Límites | `POST /solicitudes` y `POST /auth/login` limitados por IP (valor [DD-09]); 5 intentos fallidos bloquean el usuario un tiempo [DD-07] |
 | Idempotencia | `POST /solicitudes` acepta `Idempotency-Key`; la misma clave devuelve la misma solicitud |
 | Paginación | `?limite=50&desde=<id>` en listas (bandeja, auditoría) |
-| Seguridad de respuesta | Encabezados `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`; HSTS cuando hay HTTPS. Todo `/api/` responde `Cache-Control: no-store`, salvo que la ruta fije su propio valor (hoy ninguna) |
+| Seguridad de respuesta | Encabezados `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` y `Cross-Origin-Opener-Policy`; HSTS cuando hay HTTPS. Todo `/api/` responde `Cache-Control: no-store`, salvo que la ruta fije su propio valor (hoy ninguna). Con HTTPS no hay `/api/docs` ni `/openapi.json` (SR-30) |
 
 ## Endpoints
 
@@ -36,7 +36,7 @@
 | `PATCH /api/solicitudes/{id}/borrador` | asesor, gerencia | solicitudes, auditoria | `{borrador}` → 200 | R1-08 |
 | `POST /api/solicitudes/{id}/confirmar` | asesor, gerencia | solicitudes, reglas_precio, auditoria | → 200 `{precio, vigencia_hasta}`; precio calculado por la API; llama a Make | R1-08, BR-01 |
 | `POST /api/solicitudes/{id}/pedido/confirmar` | asesor, gerencia | pedidos, movimientos_stock, auditoria | Sin cuerpo → 200 `{confirmado_en}`; repetirlo devuelve la misma fecha. 404 sin pedido web; 409 si la solicitud está cerrada, el total de la cotización ya no es el que aceptó el cliente o no alcanzan las unidades (BR-14) | RP-06 |
-| `POST /api/solicitudes/{id}/cierre` | asesor, gerencia | cierres, movimientos_stock, solicitud_items, pedidos, auditoria | `{resultado, motivo?, items_adicionales?, usar_apartadas_sin_confirmar?: {sku: unidades}}` → 201; 409 si no alcanzan las existencias, sin contar las unidades que otros pedidos web tienen apartadas (el mensaje dice cuántas; BR-15 y BR-19). Como `ganada`, también 409 si hay un pedido web y el total de la cotización ya no es el que aceptó el cliente, sin contar `items_adicionales`; como `perdida` siempre se puede | R1-09, NEG-14, KPI-06 |
+| `POST /api/solicitudes/{id}/cierre` | asesor, gerencia | cierres, movimientos_stock, solicitud_items, pedidos, auditoria | `{resultado, motivo?, items_adicionales?, usar_apartadas_sin_confirmar?: {sku: unidades}}` → 201; 409 si no alcanzan las existencias, sin contar las unidades que otros pedidos web tienen apartadas (el mensaje dice cuántas; BR-15 y BR-19). 422 si una referencia de `items_adicionales` no existe (el mensaje la nombra): se comprueba antes que los 409 por unidades o por un total cambiado, y no se escribe nada. Como `ganada`, también 409 si hay un pedido web y el total de la cotización ya no es el que aceptó el cliente, sin contar `items_adicionales`; como `perdida` siempre se puede | R1-09, NEG-14, KPI-06 |
 | `GET /api/existencias` | asesor, gerencia | existencias, disponible_actual | → saldo, `reservado` (unidades apartadas por pedidos web activos), mínimo y bandera de reorden (sobre el saldo) | NEG-14 |
 | `PUT /api/productos/{sku}/precio` | **gerencia** | productos, auditoria | `{precio_cop}` → 200 | SEC-02 |
 | `GET/POST/PUT /api/reglas-precio` | **gerencia** | reglas_precio, auditoria | CRUD de reglas | NEG-11, NEG-12, SEC-02 |
@@ -161,7 +161,7 @@ Rutas que cambian:
 
 ## Descuento por volumen y página Marketing (2026-12-02)
 
-Esquema v8 ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [DESIGN-MKT-01](DESIGN-MKT-01.md) §6 y §7). La aplicación exigía la versión 8 (hoy exige la 13, por las migraciones v9 a v12 de abajo y la del pedido web).
+Esquema v8 ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [DESIGN-MKT-01](DESIGN-MKT-01.md) §6 y §7). La aplicación exigía la versión 8 (hoy exige la 14, por las migraciones v9 a v13 de abajo y la del pedido web).
 
 | Método y ruta | Rol | Cambio |
 |---|---|---|
@@ -191,7 +191,7 @@ Respuesta de `GET /api/marketing`:
 
 ## Productos (2026-12-03)
 
-Esquema v9 ([ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md), [DESIGN-PROD-01](DESIGN-PROD-01.md) §6, con los cambios de su §14). La aplicación exigía la versión 9 (hoy exige la 13). Las rutas de `/api/productos` y `/api/proveedores` son solo para **gerencia**: sin sesión 401, asesor 403. `/api/imagenes` conserva sus permisos: su `GET` y las fotos de solicitudes también las puede usar un asesor. Los modelos Pydantic de `app/api/productos.py` son la fuente del contrato.
+Esquema v9 ([ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md), [DESIGN-PROD-01](DESIGN-PROD-01.md) §6, con los cambios de su §14). La aplicación exigía la versión 9 (hoy exige la 14). Las rutas de `/api/productos` y `/api/proveedores` son solo para **gerencia**: sin sesión 401, asesor 403. `/api/imagenes` conserva sus permisos: su `GET` y las fotos de solicitudes también las puede usar un asesor. Los modelos Pydantic de `app/api/productos.py` son la fuente del contrato.
 
 | Método y ruta | Cambio |
 |---|---|
@@ -240,7 +240,7 @@ Errores de `PATCH /api/solicitudes/{id}/vendedor`, en el orden en que se comprue
 
 ## PQR (2026-12-03)
 
-Parte 2 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7 (APR-TABLAS-01). Esquema v10. La aplicación exigía la versión 10 (hoy exige la 13).
+Parte 2 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7 (APR-TABLAS-01). Esquema v10. La aplicación exigía la versión 10 (hoy exige la 14).
 
 | Método y ruta | Rol | Tablas | Entrada → Salida |
 |---|---|---|---|
@@ -308,7 +308,7 @@ Orden: primero las abiertas, por `fecha`, de la más antigua a la más reciente;
 
 ## Proveedores y festivos (2026-12-03)
 
-Parte 3 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, primera mitad, con los cambios de su §15 (APR-TABLAS-01). Esquema v11. La aplicación exigía la versión 11 (hoy exige la 13). Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403. Los modelos Pydantic de `app/api/listas.py` son la fuente del contrato.
+Parte 3 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, primera mitad, con los cambios de su §15 (APR-TABLAS-01). Esquema v11. La aplicación exigía la versión 11 (hoy exige la 14). Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403. Los modelos Pydantic de `app/api/listas.py` son la fuente del contrato.
 
 | Método y ruta | Tablas | Entrada → Salida |
 |---|---|---|
@@ -341,7 +341,7 @@ Parte 3 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, primera mitad, con los c
 
 ## Equipo y proceso (2026-12-03)
 
-Parte 3 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, segunda mitad, con los cambios de su §15 (APR-TABLAS-01). Esquema v12. La aplicación exigía la versión 12 (hoy exige la 13, por el pedido web). Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403; una escritura sin token CSRF, 403. Los modelos Pydantic de `app/api/equipo.py` son la fuente del contrato. El cambio de las rutas de PQR está en su sección, arriba. Los booleanos (`activo`, `externo`, `es_personal`, `participa_cliente`, `via_grupo`) se envían como `true` o `false` y llegan como 1 o 0, igual que en las demás rutas.
+Parte 3 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, segunda mitad, con los cambios de su §15 (APR-TABLAS-01). Esquema v12. La aplicación exigía la versión 12 (hoy exige la 14). Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403; una escritura sin token CSRF, 403. Los modelos Pydantic de `app/api/equipo.py` son la fuente del contrato. El cambio de las rutas de PQR está en su sección, arriba. Los booleanos (`activo`, `externo`, `es_personal`, `participa_cliente`, `via_grupo`) se envían como `true` o `false` y llegan como 1 o 0, igual que en las demás rutas.
 
 | Método y ruta | Tablas | Entrada → Salida |
 |---|---|---|
@@ -405,3 +405,41 @@ Ninguna ruta borra personas, herramientas, áreas ni etapas, ni agrega áreas o 
 | `editar_etapa` | `nombre` y `participa_cliente`, si cambiaron; `secciones: "responsables"`, si cambiaron las personas |
 
 De una persona nunca guarda el nombre, el cargo, el jefe, las responsabilidades, el detalle de una herramienta ni el nivel de un acceso, porque la auditoría no se puede borrar.
+
+## Diagnóstico, publicaciones e instrucciones de la IA (2026-12-03)
+
+Parte 4 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, con los cambios de su §15 (APR-TABLAS-01). Esquema v13. La aplicación exigía la versión 13 (hoy exige la 14, por el pedido web). Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403; el `PATCH` sin token CSRF, 403. Los modelos Pydantic de `app/api/diagnostico.py` son la fuente del contrato. Los booleanos llegan como 1 o 0, igual que en las demás rutas.
+
+| Método y ruta | Tablas | Entrada → Salida |
+|---|---|---|
+| `GET /api/calidad-datos` | calidad_datos, usuarios y las tablas de donde sale `registro` (abajo) | → `[{id, regla, registro, detalle, resuelto_en, resuelto_por, nota}]`, por `id`. Son los 46 problemas del diagnóstico, pendientes y resueltos. `regla` es el código, de `D-1` a `D-16`: el título lo pone la interfaz. `resuelto_por` es el nombre de usuario. Los tres últimos son nulos si está pendiente |
+| `PATCH /api/calidad-datos/{id}` | calidad_datos, auditoria | `{resuelto: true, nota}`, con `nota` de 5 a 300 caracteres, o `{resuelto: false, nota}` para deshacerlo, con la nota que se ve y se va a borrar. Los dos campos son obligatorios → `{id}` |
+| `GET /api/testimonios` | testimonios, empleados | → `[{id, persona, cargo, activo, fecha, tema, evidencias: [texto]}]`, por fecha y código. `evidencias` son códigos del expediente, como `COT-01`; puede ser una lista vacía |
+| `GET /api/publicaciones` | hist_publicaciones, campanas | → `[{id, fecha, red, formato, tema, texto, campana, pagada, alcance, interacciones, clics, mensajes}]`, primero las más recientes. `campana` es el nombre. `clics` es nulo si la publicación no trae ese dato: no es un 0 |
+| `GET /api/instrucciones-ia` | ninguna: lee el archivo | → `{archivo, texto}`: nombre, sin carpeta, y contenido del archivo con el que la IA sugiere respuestas en la bandeja (`PROMPT`, en `app/ia/gemini.py`). Se lee en cada petición |
+
+Ninguna ruta crea ni borra problemas, ni cambia su regla, su registro o su detalle. Las entrevistas, las publicaciones y las instrucciones solo se leen. Las del agente de WhatsApp no salen por la API: se pegan a mano en Make.
+
+**`registro`.** Es el nombre, no el código, según la tabla del problema:
+
+| Tabla | `registro` |
+|---|---|
+| `clientes`, `campanas`, `accesos` | Nombre del cliente, de la campaña o de la persona |
+| `conteos_inventario` | «{SKU} · {producto}» |
+| `hist_publicaciones` | «{tema}, {d/m/aaaa}» |
+| `hist_cotizaciones`, `hist_interacciones` | «Cotización {código}», «Contacto {código}» |
+| Las demás, y un registro que ya no existe | El código guardado, o nulo si el problema es de toda la tabla |
+
+**Errores de `PATCH /api/calidad-datos/{id}`**
+
+| Código | Cuándo | Mensaje |
+|---|---|---|
+| 404 | No existe el problema | «Problema no encontrado.» |
+| 409 | Ya está resuelto. La nota guardada no cambia | «Otra persona ya lo marcó como resuelto.» |
+| 409 | Se deshace uno pendiente | «Este problema ya está pendiente.» |
+| 409 | Se deshace con una nota que ya no es la guardada. No se borra nada | «La nota cambió. Léala antes de deshacer.» |
+| 422 | Sin nota, o nota de menos de 5 o más de 300 caracteres, con saltos de línea o caracteres de control o invisibles; falta un campo, o sobra uno | El de validación |
+
+**Dos personas a la vez.** La fila se bloquea antes de revisar su estado: si dos personas resuelven el mismo problema, se guarda una nota y la otra persona recibe el 409. Si alguien deshace desde una lista vieja, tampoco borra la nota nueva de otra persona.
+
+**Auditoría.** Un evento por acción, `resolver_dato` o `reabrir_dato`, con el número del problema, el código de la regla y si quedó resuelto, además de quién y cuándo. Nunca guarda el detalle ni la nota: pueden decir qué hace una persona con nombre, y la auditoría no se puede borrar. Por eso deshacer borra la nota del todo: no queda en ningún otro lugar de la aplicación.
