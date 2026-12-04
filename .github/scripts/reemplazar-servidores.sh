@@ -43,14 +43,14 @@ reemplazar() {
           return 0
           ;;
         Failed | Cancelled | RollbackFailed | RollbackSuccessful)
-          echo "::error::El reemplazo terminó en $estado: $motivo. La interfaz y la etiqueta de la imagen ya son las nuevas, pero puede haber servidores con la versión anterior. Siga «Si Desplegar falla» en docs/despliegue.md."
+          echo "::error::El reemplazo terminó en $estado: $motivo. La interfaz y la etiqueta de la imagen ya son las nuevas, pero puede haber servidores con la versión anterior. Siga «Si Desplegar falla» en docs/despliegue-operacion.md."
           return 1
           ;;
       esac
     fi
     sleep "$INTERVALO_S"
   done
-  echo "::error::El reemplazo $id no terminó en $((LIMITE_S / 60)) minutos (último estado: ${estado:-desconocido}). AWS puede seguir intentándolo. Siga «Si Desplegar falla» en docs/despliegue.md."
+  echo "::error::El reemplazo $id no terminó en $((LIMITE_S / 60)) minutos (último estado: ${estado:-desconocido}). AWS puede seguir intentándolo. Siga «Si Desplegar falla» en docs/despliegue-operacion.md."
   return 1
 }
 
