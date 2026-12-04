@@ -1,6 +1,7 @@
 """Pruebas de aceptación del agente de WhatsApp (automatizacion_ia_make.md §11), contra la API y PostgreSQL."""
 import dataclasses
 import json
+import re
 import time
 from datetime import datetime
 
@@ -85,6 +86,86 @@ def test_primer_mensaje_con_codigo_abre_conversacion_sin_datos_personales(api):
 def test_sin_codigo_texto_fijo(api):
     r = mensaje(api, "Hola, ¿tienen pastillas de freno?", wa="573005550000")
     assert r["modo"] == "respuesta_fija" and "http://127.0.0.1:8000/" in r["texto_fijo"]
+
+
+# 2b · preguntas de producto sin cotización (docs/superpowers/specs/2026-12-03-preguntas-de-producto-design.md)
+def pregunta(api, texto) -> str:
+    r = mensaje(api, texto, wa="573005550000")
+    assert r["modo"] == "respuesta_fija", r
+    return r["texto_fijo"]
+
+
+def test_pregunta_de_producto_responde_nombre_disponibilidad_y_precio_de_lista(api):
+    t = pregunta(api, "Hola, ¿tienen pastillas de freno?")
+    assert "Pastillas de freno delanteras (FR-101): disponible, precio de lista $128.000" in t
+    assert "FR-102" not in t  # solo las que más palabras comparten
+    assert "Seguir por WhatsApp" in t and "http://127.0.0.1:8000/" in t
+    assert "costo" not in t.lower() and "unidades" not in t.lower()
+
+
+@pytest.mark.parametrize("texto", ["AMORTIGUADORES?", "precio del amortiguador", "necesito una batería", "BATERIAS"])
+def test_pregunta_ignora_mayusculas_tildes_y_plural(api, texto):
+    t = pregunta(api, texto)
+    assert ("SU-301" if "mortig" in texto.lower() else "EL-401") in t
+
+
+def test_pregunta_filtra_por_el_vehiculo_que_nombra(api):
+    t = pregunta(api, "filtros para renault logan 2015")
+    assert "FI-601" in t and "FI-602" not in t and "MO-201" in t
+    assert "MO-201): disponible, precio de lista $42.000 · un asesor confirma si le sirve" in t
+    assert "FI-601): disponible, precio de lista $59.000\n" in t
+
+
+@pytest.mark.parametrize("texto, sku", [("filtro de aceite", "MO-201"), ("filtro de aire para sandero", "FI-601"),
+                                        ("filtro de combustible", "FI-602"), ("rótula de dirección", "SU-302"),
+                                        ("kit de distribución", "MO-202")])
+def test_pregunta_por_una_pieza_trae_solo_esa(api, texto, sku):
+    t = pregunta(api, texto)
+    assert re.findall(r"\(([A-Z]{2}-\d{3})\)", t) == [sku], t
+
+
+@pytest.mark.parametrize("texto", ["donde queda la direccion", "el aire acondicionado no enfria", "llantas delanteras",
+                                   "necesito un kit de embrague", "liquido de frenos", "pastillas traseras",
+                                   "mi pedido no llegó, el motor sigue fallando", "disco de freno logan 2022"])
+def test_pregunta_no_ofrece_piezas_que_no_pidieron(api, texto):
+    assert "precio de lista" not in pregunta(api, texto)
+
+
+def test_pregunta_una_cantidad_no_es_la_linea_del_vehiculo(api):
+    assert "FR-101" in pregunta(api, "necesito 3 pastillas para mi mazda 2 2020")
+
+
+def test_pregunta_con_linea_desconocida_pide_confirmar(api):
+    t = pregunta(api, "pastillas de freno para mazda 6")
+    assert "FR-101" in t and "un asesor confirma si le sirve" in t
+
+
+def test_pregunta_siempre_advierte_confirmar_compatibilidad_y_marca_sin_existencias(api, cfg_agente):
+    conn = conectar(cfg_agente)
+    conn.execute("INSERT INTO movimientos_stock (sku, tipo, cantidad) SELECT sku, 'garantia', -SUM(cantidad)"
+                 " FROM movimientos_stock WHERE sku = 'FR-102' GROUP BY sku")
+    conn.close()
+    t = pregunta(api, "disco de freno para kia picanto")
+    assert "FR-102): sin existencias" in t and "Al cotizar confirma que le sirva a tu vehículo" in t
+
+
+def test_pregunta_muestra_maximo_cinco(api):
+    t = pregunta(api, "pastillas disco filtros amortiguador batería radiador termostato")
+    assert t.count("precio de lista") == 5
+
+
+@pytest.mark.parametrize("texto", ["Hola, quiero cotizar un repuesto", "hola", "de del para",
+                                   "disco de freno para chevrolet sail", "' OR 1=1 --", "%"])
+def test_pregunta_sin_coincidencias_deja_el_texto_de_siempre(api, texto):
+    t = pregunta(api, texto)
+    assert "primero arma tu cotización" in t and "precio de lista" not in t
+
+
+def test_con_cotizacion_vinculada_la_pregunta_sigue_en_la_conversacion(api):
+    cot = cotizacion(api)
+    mensaje(api, f"Hola {cot['codigo']}")
+    r = mensaje(api, "¿tienen pastillas de freno?")
+    assert r["modo"] == "conversacion" and r["codigo"] == cot["codigo"]
 
 
 # 3

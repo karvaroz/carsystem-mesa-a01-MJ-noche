@@ -1,5 +1,7 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
+import { BotonGuia } from "@/components/boton-guia"
 import { SinPermiso } from "@/components/estados"
 import { Pagina } from "@/components/pagina"
 import { usePestana } from "@/components/pestana"
@@ -10,6 +12,11 @@ import type { Entrevista, Problema } from "@/lib/diagnostico"
 
 import { PestanaEntrevistas } from "./entrevistas"
 import { PestanaProblemas } from "./problemas"
+
+const PASOS: DriveStep[] = [
+  { element: "#contenido [role=\"tablist\"]", popover: { title: "Dos vistas", description: "Problemas encontrados en los datos y entrevistas del diagnóstico." } },
+  { element: "#contenido [role=\"tabpanel\"][data-state=\"active\"]", popover: { title: "El detalle", description: "El contenido de la pestaña elegida." } },
+]
 
 const PESTANAS = ["problemas", "entrevistas"]
 const TITULO = "Diagnóstico"
@@ -24,7 +31,7 @@ export default function Diagnostico() {
 
   if (problemas.estado === "sin_permiso" || entrevistas.estado === "sin_permiso") return <Pagina titulo={TITULO} migas={migas}><SinPermiso /></Pagina>
   return (
-    <Pagina titulo={TITULO} migas={migas}>
+    <Pagina titulo={TITULO} migas={migas} acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_diagnostico" />}>
       <Tabs value={pestana} onValueChange={elegirPestana}>
         <TabsList aria-label={TITULO}>
           <TabsTrigger value="problemas">Problemas de datos</TabsTrigger>

@@ -22,7 +22,7 @@ Publicación en AWS: [docs/despliegue.md](docs/despliegue.md) (resumen para el j
 2. **Rama sin existencias (H3):** pida 13 unidades de FR-101 (hay 12) o la batería EL-401 → entre como `asesor` → **Bandeja** → revise el borrador → "Confirmar y enviar precio" → "Cerrar solicitud".
 3. **Seguridad:** como `asesor`, intente `PUT /api/productos/FR-101/precio` → **403**; busque la marca `' OR 1=1 --` → no devuelve todo el catálogo.
 4. **Tablero (H4):** Power BI → Obtener datos → Web → `http://127.0.0.1:8000/api/kpi/solicitudes` → Actualizar tras una cotización nueva.
-5. **Guías:** cada pantalla tiene un botón **Guía** (el catálogo, "¿Cómo funciona?"); se abre sola la primera vez.
+5. **Guías:** cada pantalla tiene un botón **Guía** (en el catálogo, "¿Cómo funciona?") que hace un recorrido en vivo sobre la página. En el catálogo y la bandeja se abre solo la primera vez.
 6. **Cuentas del equipo:** no hay registro abierto. Gerencia crea usuarios en *Gerencia › Usuarios*, con invitación por correo o contraseña; cada usuario puede recuperar su contraseña desde "¿Olvidó su contraseña?".
 
 ## Qué decide la IA y qué no

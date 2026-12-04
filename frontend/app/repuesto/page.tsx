@@ -1,10 +1,12 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import Image from "next/image"
 import { Suspense, useCallback, useEffect, useState } from "react"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { CargandoTarjetas, EstadoError, EstadoVacio } from "@/components/estados"
 import { Portada } from "@/components/fotos"
 import { Insignia } from "@/components/insignia"
@@ -15,6 +17,13 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { api, ApiError, pesos, type Ficha } from "@/lib/api"
 import { agregar, limitar, MAX_ITEMS, MAX_UNIDADES, pasaDelTope, recordarCampana, useCesta } from "@/lib/cotizacion"
+
+const PASOS: DriveStep[] = [
+  { element: "#cantidad", popover: { title: "Cuántas unidades", description: "Elija la cantidad y pulse «Agregar a la cotización»." } },
+  { element: "#contenido [aria-labelledby=\"compat\"]", popover: { title: "¿Le sirve a su vehículo?", description: "Vehículos compatibles. Si dice que un asesor lo confirma, pida la cotización y se lo revisan." } },
+  { element: "#contenido [aria-labelledby=\"datos\"]", popover: { title: "Datos del repuesto", description: "Especificación, garantía y referencia del fabricante." } },
+  { element: "#boton-cotizacion", popover: { title: "Pida el precio", description: "Aquí está su cotización con lo que ha agregado." } },
+]
 
 const NO_EXISTE = "no_existe" as const
 
@@ -108,7 +117,7 @@ function Contenido() {
   const ordenadas = principal ? [principal, ...fotos.filter((x) => x !== principal)] : []
 
   return (
-    <Pagina titulo={f.producto} migas={[...migas, { texto: f.producto }]}>
+    <Pagina titulo={f.producto} migas={[...migas, { texto: f.producto }]} acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_repuesto" />}>
       <div className="grid gap-6 md:grid-cols-2">
         <div className="grid min-w-0 content-start gap-3">
           <div className="relative grid h-[260px] place-items-center overflow-hidden rounded-2xl bg-[linear-gradient(145deg,#f5f8fb,#eaf0f5)] sm:h-[340px]">

@@ -29,7 +29,7 @@ def compatibilidades_que_aplican(conn, marca: str | None, linea: str | None, ani
     return filas(conn.execute(sql, params).fetchall())
 
 
-def _productos(conn, skus: list[str] | None, q: str | None):
+def productos_publicos(conn, skus: list[str] | None, q: str | None):
     sql = (
         "SELECT p.sku, p.nombre AS producto, p.categoria, p.precio_cop, p.marca AS marca_repuesto, p.garantia_meses,"
         " COALESCE(s.disponible, 0) > 0 AS disponible FROM productos p LEFT JOIN disponible_actual s ON s.sku = p.sku WHERE 1 = 1"
@@ -59,7 +59,7 @@ def buscar(
     compat = compatibilidades_que_aplican(conn, marca, linea, anio) if vehiculo else []
     skus = sorted({c["sku"] for c in compat}) if vehiculo else None
     resultado = []
-    productos = _productos(conn, skus, q)
+    productos = productos_publicos(conn, skus, q)
     fotos = fotos_de(conn, cfg, "productos", [p["sku"] for p in productos])
     for p in productos:
         p["fotos"] = fotos.get(p["sku"], [])
@@ -86,7 +86,7 @@ def vehiculos(conn=Depends(obtener_conn)):
 
 @router.get("/{sku}")
 def ficha(sku: str, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
-    p = _productos(conn, [sku[:10]], None)
+    p = productos_publicos(conn, [sku[:10]], None)
     if not p:
         raise HTTPException(404, "Referencia no encontrada.")
     ficha = p[0]
