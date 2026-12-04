@@ -17,7 +17,7 @@
 | Límites | `POST /solicitudes` y `POST /auth/login` limitados por IP (valor [DD-09]); 5 intentos fallidos bloquean el usuario un tiempo [DD-07] |
 | Idempotencia | `POST /solicitudes` acepta `Idempotency-Key`; la misma clave devuelve la misma solicitud |
 | Paginación | `?limite=50&desde=<id>` en listas (bandeja, auditoría) |
-| Seguridad de respuesta | Encabezados `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`; HSTS cuando hay HTTPS |
+| Seguridad de respuesta | Encabezados `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` y `Cross-Origin-Opener-Policy`; HSTS cuando hay HTTPS. Con HTTPS no hay `/api/docs` ni `/openapi.json` (SR-30) |
 
 ## Endpoints
 
