@@ -290,6 +290,7 @@ python -m scripts.respaldo --probar     # respaldo + prueba de restauración (SE
 - Los secretos van en `.env` (local) o en SSM Parameter Store (AWS), nunca en el repositorio.
 - La API se conecta a la base con el rol `carsystem_api`, que no puede cambiar el esquema ni borrar la auditoría.
 - Amenazas y controles: [modelo de amenazas](docs/security/threat-model.md).
+- Ataques probados contra el sitio publicado y la base: [ataques](docs/security/ataques.md) (14 de 14 web y 33 de 33 en la base).
 
 ## Funcionalidades
 
