@@ -237,6 +237,8 @@ El orden importa: con la imagen nueva y la base en una versión anterior a la 7,
 **Una vez fusionado, no se puede publicar nada sin él.** Un *Desplegar* nuevo toma siempre el `main` de ese momento. Migrar desde una copia anterior tampoco sirve: la base quedaría en la 13 y la API de `main`, que exige la 14, no arrancaría. La única salida es revertir la fusión con un PR y esperar el CI en verde. Por eso, fusiónelo solo cuando estén completas las «Decisiones del dueño antes de empezar» de su guía.
 
 ## Publicar hasta la v13, sin el pedido web
+**Ya se publicó (2026-12-03).** *Desplegar* terminó con éxito sobre el commit `527da88`, y la dueña informó que migró la base de producción a la versión 13. Para publicar el pedido web, siga «Publicar el pedido web» desde la fila de la 13, después de leer la versión como indica su paso 1.
+
 **Solo si su `main` no tiene `db/migraciones/v14.sql`.** Si la tiene, el pedido web ya está incluido: siga «Publicar el pedido web». Cómo elegir: «Publicar todo lo pendiente», arriba.
 
 Diseño: [DESIGN-TABLAS-01](design/DESIGN-TABLAS-01.md), partes 1 a 4, y [DESIGN-PROD-01](design/DESIGN-PROD-01.md). Los pasos los ejecuta la dueña, en este orden: ningún agente fusiona, migra producción, aplica Terraform ni despliega (GOV-AUTH-006). La aprobación APR-TABLAS-01 no los autoriza. Nada de esta sección se ha ejecutado en AWS.

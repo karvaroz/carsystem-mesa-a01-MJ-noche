@@ -1,7 +1,17 @@
-Mesa: carsystem-mesa-TBD
+Mesa: carsystem-mesa-a01-MJ-noche
+
 Integrantes:
-- (nombre) — (disciplina)
-URL del MVP: http://127.0.0.1:8000 (arranque local con iniciar.bat)
-URL de la API: http://127.0.0.1:8000/api/docs
-Repositorio: (URL de GitHub)
-Usuarios de prueba: se entregan por el formulario docente, nunca en este repositorio.
+- María Camila Sánchez Cortés
+- Diego Cardona Mesa
+- Maria Paulina Palacio
+- Yonny Ferney Posada Posada
+- Karina Vargas Rios
+- Julián Agudelo Montoya
+
+URL del MVP: https://di7x59mz5tbyq.cloudfront.net
+Ingreso del equipo: https://di7x59mz5tbyq.cloudfront.net/login/
+URL de la API: https://di7x59mz5tbyq.cloudfront.net/api/
+Repositorio: https://github.com/karvaroz/carsystem-mesa-a01-MJ-noche
+Alternativa local (un comando): iniciar.bat (Windows) o ./iniciar.sh (Linux/macOS), ver README.
+
+Usuarios de prueba: uno por rol, se entregan por el formulario docente, nunca en este repositorio.
