@@ -40,9 +40,9 @@ variable "correo_alertas" {
 }
 
 variable "repo_github" {
-  description = "Repositorio de GitHub autorizado por OIDC, tal como aparece en el sub del token. El repositorio usa sujetos inmutables (owner@id/repo@id: GET repos/<repo>/actions/oidc/customization/sub), que no cambian si se renombra el dueño o el repositorio."
+  description = "Repositorio de GitHub autorizado por OIDC, tal como aparece en el sub del token. El repositorio usa sujetos inmutables (owner@id/repo@id: GET repos/<repo>/actions/oidc/customization/sub). Los números no cambian, pero el nombre sí: si se renombra el dueño o el repositorio, hay que actualizar este valor y aplicar Terraform, o AWS rechaza Desplegar."
   type        = string
-  default     = "karvaroz@72476418/carsystem-mesa-tbd@1480078606"
+  default     = "karvaroz@72476418/carsystem-mesa-a01-MJ-noche@1480078606"
 }
 
 variable "rds_dias_respaldo" {
