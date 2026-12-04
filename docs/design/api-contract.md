@@ -33,7 +33,7 @@
 | `GET /api/bandeja?estado` | asesor, gerencia | solicitudes, solicitud_items, clientes | → lista con urgencia, borrador y antigüedad | R1-08 |
 | `PATCH /api/solicitudes/{id}/borrador` | asesor, gerencia | solicitudes, auditoria | `{borrador}` → 200 | R1-08 |
 | `POST /api/solicitudes/{id}/confirmar` | asesor, gerencia | solicitudes, reglas_precio, auditoria | → 200 `{precio, vigencia_hasta}`; precio calculado por la API; llama a Make | R1-08, BR-01 |
-| `POST /api/solicitudes/{id}/cierre` | asesor, gerencia | cierres, movimientos_stock, solicitud_items, auditoria | `{resultado, motivo?, items_adicionales?}` → 201; 409 si no alcanzan las existencias | R1-09, NEG-14, KPI-06 |
+| `POST /api/solicitudes/{id}/cierre` | asesor, gerencia | cierres, movimientos_stock, solicitud_items, auditoria | `{resultado, motivo?, items_adicionales?}` → 201; 409 si no alcanzan las existencias; 422 si una referencia de `items_adicionales` no existe (el mensaje la nombra) y no se escribe nada | R1-09, NEG-14, KPI-06 |
 | `GET /api/existencias` | asesor, gerencia | existencias, saldo_actual | → saldo, mínimo y bandera de reorden | NEG-14 |
 | `PUT /api/productos/{sku}/precio` | **gerencia** | productos, auditoria | `{precio_cop}` → 200 | SEC-02 |
 | `GET/POST/PUT /api/reglas-precio` | **gerencia** | reglas_precio, auditoria | CRUD de reglas | NEG-11, NEG-12, SEC-02 |
