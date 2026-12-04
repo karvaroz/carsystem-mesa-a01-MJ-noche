@@ -1,6 +1,6 @@
 # Ficha de producto y pedido en la web
 
-**Estado:** Implementado en el código, **sin desplegar**: falta publicarlo con la [guía](../despliegue.md#publicar-el-pedido-web). Aprobado por el dueño en la conversación del 2026-12-02 (`DESIGN-FICHA-01`, `DESIGN-PEDIDO-WEB-01` y las propuestas PD-01 a PD-08); registro de aprobación APR-PEDIDO-WEB-01 (K088), firmado por el dueño en el [plan](../superpowers/plans/2026-12-02-ficha-y-pedido-web.md) · **Fecha:** 2026-12-02 · **Playbook:** K083
+**Estado:** Implementado en el código, **sin desplegar**: falta publicarlo con la [guía](../despliegue-operacion.md#publicar-el-pedido-web). Aprobado por el dueño en la conversación del 2026-12-02 (`DESIGN-FICHA-01`, `DESIGN-PEDIDO-WEB-01` y las propuestas PD-01 a PD-08); registro de aprobación APR-PEDIDO-WEB-01 (K088), firmado por el dueño en el [plan](../superpowers/plans/2026-12-02-ficha-y-pedido-web.md) · **Fecha:** 2026-12-02 · **Playbook:** K083
 **Dos entregas que se aprueban por separado:** `DESIGN-FICHA-01` (ficha de producto, sin cambios en la base) y `DESIGN-PEDIDO-WEB-01` (pedido en la web, con migración v14; se aprobó como v9 y cambió de número porque *Productos* tomó la 9, *PQR* la 10, *Proveedores y festivos* la 11, *Equipo* y *Proceso* la 12 y *Diagnóstico* la 13).
 **Decisión de arquitectura:** [ADR-009](../architecture/decisions/ADR-009-pedido-web.md)
 
@@ -170,7 +170,7 @@ El borrado corre en el ciclo de seguimiento (`seguimiento.ciclo`, que el bucle r
 
 ### Despliegue y regreso
 
-Los pasos, con lo que se comprueba en cada uno, están en [despliegue.md](../despliegue.md#publicar-el-pedido-web). El orden es:
+Los pasos, con lo que se comprueba en cada uno, están en [despliegue-operacion.md](../despliegue-operacion.md#publicar-el-pedido-web). El orden es:
 
 1. Respaldo y migraciones (las ejecuta el dueño). `python -m app.db.cargar` aplica las que falten en orden: si la base sigue en v7, también la v8 (marketing), que **cambia precios** ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md)). La versión anterior de la aplicación funciona con la base migrada.
 2. `terraform apply` con las páginas `/repuesto` y `/pedido` en `rutas.js`, **antes** de publicar la interfaz [H: comentario de `rutas.js`].
@@ -183,7 +183,7 @@ Los pasos, con lo que se comprueba en cada uno, están en [despliegue.md](../des
 - **Ese 409 solo existe en la versión nueva.** Si la petición llega a un servidor anterior, la venta se cierra con un total que el cliente no aceptó. El personal **no cierra pedidos web** hasta que la anterior esté apagada del todo.
 - **El agente de WhatsApp de la versión anterior** también puede confirmar una compra en una solicitud que ya tiene un pedido web. La solicitud queda con las dos marcas: es un solo pedido, y el personal lo aclara con el cliente.
 
-Para regresar, se publica la versión anterior; la tabla queda sin uso y no se borra. Los pedidos abiertos deben atenderse antes, porque la versión anterior no los muestra ni respeta sus reservas. Tampoco borra los datos de entrega a los 30 días: hay que hacerlo a mano ([guía](../despliegue.md#volver-a-la-versión-anterior-al-pedido-web)).
+Para regresar, se publica la versión anterior; la tabla queda sin uso y no se borra. Los pedidos abiertos deben atenderse antes, porque la versión anterior no los muestra ni respeta sus reservas. Tampoco borra los datos de entrega a los 30 días: hay que hacerlo a mano ([guía](../despliegue-operacion.md#volver-a-la-versión-anterior-al-pedido-web)).
 
 ## 6. API
 

@@ -232,10 +232,10 @@ COLUMNAS = ["volumen", "productos", "pqr", "festivos", "equipo", "diagnostico", 
 
 
 def consulta_de_la_guia(conn) -> tuple:
-    """La consulta del paso 1 de «Publicar el pedido web» (docs/despliegue.md), tal como la copia el dueño."""
+    """La consulta del paso 1 de «Publicar el pedido web» (docs/despliegue-operacion.md), tal como la copia el dueño."""
     from app.config import RAIZ
 
-    guia = (RAIZ / "docs" / "despliegue.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1]
+    guia = (RAIZ / "docs" / "despliegue-operacion.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1]
     fin = guia.index("AS nombres;")
     conn.execute("SET search_path TO public")  # la función `consulta` de la guía no fija esquema
     f = conn.execute(guia[guia.rindex("```sql", 0, fin) + 6:guia.index(";", fin)]).fetchone()
@@ -252,7 +252,7 @@ def la_guia_dice(conn) -> str | None:
     from app.config import RAIZ
     from app.db.conexion import version_esquema
 
-    guia = (RAIZ / "docs" / "despliegue.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1].split("\n2. **Respaldo.**")[0]
+    guia = (RAIZ / "docs" / "despliegue-operacion.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1].split("\n2. **Respaldo.**")[0]
     tabla = [[celda.strip(" `") for celda in linea.strip().strip("|").split("|")] for linea in guia.splitlines() if linea.startswith("   |")]
     assert tabla[0] == ["Versión", *COLUMNAS, "Qué hacer"] and len(tabla) == 10
     assert "**Con cualquier otra combinación, deténgase y pregunte.**" in guia
@@ -417,12 +417,12 @@ def test_una_base_de_desarrollo_de_la_rama_se_reconoce_y_se_crea_de_nuevo(cfg, b
 def test_la_guia_manda_crear_de_nuevo_solo_las_bases_de_desarrollo():
     from app.config import RAIZ
 
-    paso = (RAIZ / "docs" / "despliegue.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1].split("\n2. **Respaldo.**")[0]
+    paso = (RAIZ / "docs" / "despliegue-operacion.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1].split("\n2. **Respaldo.**")[0]
     assert "**Si es la de producción, deténgase y pregunte:** nunca la cree de nuevo" in paso and "créela de nuevo" in paso
     assert paso.index("Primero mire a qué servidor apunta `DATABASE_URL_ADMIN`") < paso.index("créela de nuevo") and "127.0.0.1" in paso
     assert "**Si es Supabase, cualquier otro servidor, o tiene datos que alguien usa, no la borre:**" in paso
     assert "consulta < db/migraciones" not in paso and "python -m app.db.cargar\n" not in paso  # nada que ejecutar a mano
-    comprobar = (RAIZ / "docs" / "despliegue.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1].split("\n3. **Migraciones")[1].split("\n4. **Terraform")[0]
+    comprobar = (RAIZ / "docs" / "despliegue-operacion.md").read_text(encoding="utf-8").split("## Publicar el pedido web")[1].split("\n3. **Migraciones")[1].split("\n4. **Terraform")[0]
     assert "nombres_productos" in comprobar
 
 
