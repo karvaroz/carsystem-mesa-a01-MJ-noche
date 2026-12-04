@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from app.auth.seguridad import borrar_eventos_vencidos, firmar
 from app.db.conexion import ahora, conectar
 from app.integraciones import make
+from app.reglas import pedidos
 
 log = logging.getLogger("carsystem.seguimiento")
 
@@ -52,6 +53,11 @@ def enlace_baja(cfg, solicitud_id: int) -> str:
     return f"{cfg.app_url}/baja/?token={firmar(cfg, f'baja:{solicitud_id}')}"
 
 
+def enlace_pedido(cfg, solicitud_id: int) -> str:
+    """El token va después de #: el navegador no lo envía al servidor y no queda en los registros."""
+    return f"{cfg.app_url}/pedido/#{firmar(cfg, f'pedido:{solicitud_id}')}"
+
+
 def datos_respuesta(conn, solicitud_id: int, borrador: str | None = None, cfg=None) -> dict:
     s = conn.execute(
         "SELECT s.solicitud_id AS id, s.codigo, s.valor_cotizado, s.vigencia_hasta, s.borrador_ia, c.nombre, c.correo FROM solicitudes s"
@@ -66,22 +72,28 @@ def datos_respuesta(conn, solicitud_id: int, borrador: str | None = None, cfg=No
         "items": [dict(i) for i in items],
         # Botón «Seguir por WhatsApp» del correo: lo arma la API (agente de WhatsApp).
         "codigo": s["codigo"], "whatsapp_url": _whatsapp_url(cfg, s["codigo"]) if cfg else None,
+        "pedido_url": enlace_pedido(cfg, solicitud_id) if cfg else None,  # botón «Confirmar pedido»
     }
 
 
 def limpiar(cfg) -> None:
-    """Borra las direcciones que guardan los límites de peticiones, a las 25 horas. Un fallo no detiene los recordatorios: se
-    registra solo el tipo de error, sin valores de filas."""
+    """Borrados por plazo: los datos de entrega de los pedidos web a los 30 días del cierre y las direcciones de todos los límites de
+    peticiones a las 25 horas. Cada uno falla por separado y ninguno detiene los recordatorios: se registra solo el tipo de error,
+    sin valores de filas."""
     try:
         conn = conectar(cfg)
         try:
-            n = borrar_eventos_vencidos(conn)
+            for nombre, borrar in (("datos de pedidos", pedidos.borrar_datos_vencidos), ("eventos del límite", borrar_eventos_vencidos)):
+                try:
+                    n = borrar(conn)
+                    if n:
+                        log.info("Borrado por plazo: %s (%d)", nombre, n)
+                except Exception as e:
+                    log.error("Falló el borrado por plazo de %s (%s)", nombre, type(e).__name__)
         finally:
             conn.close()
-        if n:
-            log.info("Borrado por plazo: eventos del límite (%d)", n)
     except Exception as e:
-        log.error("Falló el borrado por plazo de eventos del límite (%s)", type(e).__name__)
+        log.error("Falló la conexión de los borrados por plazo (%s)", type(e).__name__)
 
 
 def ciclo(cfg, con_borrado: bool = True) -> dict:
@@ -103,18 +115,22 @@ def ciclo(cfg, con_borrado: bool = True) -> dict:
     try:
         # Gerencia pudo quitar o corregir el correo del cliente, incluso durante esta pasada: se lee justo antes de cada envío.
         vencidos = conn.execute(
-            "SELECT r.recordatorio_id AS id, r.solicitud_id, r.numero, r.version_ab, c.cliente_id, c.nombre FROM recordatorios r"
+            "SELECT r.recordatorio_id AS id, r.solicitud_id, r.numero, r.version_ab, c.nombre FROM recordatorios r"
             " JOIN solicitudes s ON s.solicitud_id = r.solicitud_id JOIN clientes c ON c.cliente_id = s.cliente_id"
             " WHERE r.enviado_en IS NULL AND NOT r.cancelado AND r.programado_para <= ?"
             " AND s.estado = 'precio_enviado' AND s.baja_seguimiento_en IS NULL AND NOT s.envio_pendiente"
             " AND s.vigencia_hasta > ? AND c.correo IS NOT NULL ORDER BY r.recordatorio_id", (ahora(), ahora())).fetchall()
         for r in vencidos:
-            correo = conn.execute("SELECT correo FROM clientes WHERE cliente_id = ?", (r["cliente_id"],)).fetchone()["correo"]
-            if not correo:
+            # Mientras se enviaban los anteriores pudo llegar el pedido web, la baja o el cierre (BR-16), o cambiar el correo.
+            actual = conn.execute(
+                "SELECT c.correo FROM recordatorios r JOIN solicitudes s ON s.solicitud_id = r.solicitud_id"
+                " JOIN clientes c ON c.cliente_id = s.cliente_id WHERE r.recordatorio_id = ?"
+                " AND r.enviado_en IS NULL AND NOT r.cancelado AND s.estado = 'precio_enviado'", (r["id"],)).fetchone()
+            if not actual or not actual["correo"]:
                 continue
             ok = make.enviar(cfg, "recordatorio", {
                 "solicitud_id": r["solicitud_id"], "numero": r["numero"], "version_ab": r["version_ab"],
-                "nombre": r["nombre"], "correo": correo, "enlace_baja": enlace_baja(cfg, r["solicitud_id"]),
+                "nombre": r["nombre"], "correo": actual["correo"], "enlace_baja": enlace_baja(cfg, r["solicitud_id"]),
             })
             if ok:
                 conn.execute("UPDATE recordatorios SET enviado_en = ? WHERE recordatorio_id = ? AND enviado_en IS NULL", (ahora(), r["id"]))
@@ -142,7 +158,7 @@ def ciclo(cfg, con_borrado: bool = True) -> dict:
     return {"recordatorios": enviados, "reintentos": reintentos, "omitido": False}
 
 
-INTERVALO_BORRADO_S = 600  # el plazo es de 25 horas: no hace falta mirarlo cada 20 segundos
+INTERVALO_BORRADO_S = 600  # los plazos son de 25 horas y 30 días: no hace falta mirarlos cada 20 segundos
 
 
 async def bucle(cfg, intervalo_s: int = 20) -> None:

@@ -1,6 +1,6 @@
 """Solicitud, respuesta automática, bandeja del asesor y cierre (R1-06…R1-09, docs/design/domain-model.md §3)."""
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -14,6 +14,8 @@ from app.ia import gemini
 from app.integraciones import make, seguimiento
 from app.reglas import campanas
 from app.reglas.fotos import fotos_de
+from app.reglas.pedidos import (confirmado_propio, exigir_total_aceptado, exigir_unidades_de_venta, nombre_aceptado, reserva_activa,
+                                sql_apartado_por_otros)
 from app.reglas.precio import TOTAL_MAXIMO, TotalFueraDeRango, cotizar
 
 router = APIRouter(prefix="/api", tags=["solicitudes"])
@@ -178,8 +180,8 @@ def _motivo_bandeja(conn, datos: SolicitudIn) -> tuple[str | None, list[dict]]:
     v = datos.vehiculo or Vehiculo()
     for it in datos.items:
         p = conn.execute(
-            "SELECT p.nombre AS producto, COALESCE(s.saldo, 0) AS unidades FROM productos p"
-            " LEFT JOIN saldo_actual s ON s.sku = p.sku WHERE p.sku = ?", (it.sku,)).fetchone()
+            "SELECT p.nombre AS producto, COALESCE(s.disponible, 0) AS unidades FROM productos p"
+            " LEFT JOIN disponible_actual s ON s.sku = p.sku WHERE p.sku = ?", (it.sku,)).fetchone()
         if p is None:
             raise HTTPException(422, f"Referencia {it.sku} no existe.")
         motivo = None
@@ -307,6 +309,7 @@ def _respuesta_publica(conn, sid: int, cfg=None) -> dict:
         r["mensaje"] = ("Le enviamos la cotización a su correo." if r["correo_enviado"] else
                         "Esta es su cotización. El correo todavía no ha salido: guarde el número de solicitud o una captura de esta página.")
         r["whatsapp_url"] = whatsapp_url(cfg, s["codigo"]) if cfg else None
+        r["pedido_url"] = seguimiento.enlace_pedido(cfg, sid) if cfg else None
     else:
         r["mensaje"] = "Un asesor revisa su solicitud y le responde pronto."
     return r
@@ -333,6 +336,7 @@ def baja(datos: Baja, conn=Depends(obtener_conn), cfg=Depends(obtener_cfg)):
 # ---------- Bandeja del asesor ----------
 
 ORDEN_URGENCIA = "CASE urgencia WHEN 'alta' THEN 0 WHEN 'media' THEN 1 WHEN 'baja' THEN 2 ELSE 3 END"
+DATOS_PEDIDO = ("entrega", "telefono", "municipio", "direccion", "notas", "creado_en", "reservado_hasta", "reserva_vencida", "confirmado_en")
 
 
 @router.get("/bandeja")
@@ -344,9 +348,17 @@ def bandeja(estado: Literal["pendientes", "abiertas", "cerradas"] = "pendientes"
     orden = f"{ORDEN_URGENCIA}, s.first_message_at, s.solicitud_id"
     if estado == "pendientes":
         # Una solicitud cerrada nunca vuelve a la bandeja, aunque su correo siga pendiente.
-        where = "(s.estado = 'en_bandeja' OR (s.estado = 'precio_enviado' AND s.envio_pendiente))"
+        por_confirmar = "(pe.solicitud_id IS NOT NULL AND pe.confirmado_en IS NULL)"
+        where = f"(s.estado = 'en_bandeja' OR (s.estado = 'precio_enviado' AND (s.envio_pendiente OR {por_confirmar})))"
+        # Primero los pedidos que todavía apartan unidades; los vencidos, en su orden: muchos no deben tapar lo urgente.
+        orden = f"({por_confirmar} AND {reserva_activa('s', 'pe')}) DESC, {orden}"
     elif estado == "abiertas":
         where = "s.estado = 'precio_enviado'"
+        # Un pedido confirmado solo aparece aquí y aparta unidades hasta que se cierre: no puede quedar fuera de las 100 filas.
+        # Después, las compras de WhatsApp y los pedidos web que todavía apartan unidades (decisión del dueño, 2026-12-03). Los
+        # vencidos van con el resto. Sin pedido o sin conversación la condición es NULL, que en un CASE no se cumple.
+        orden = (f"CASE WHEN pe.confirmado_en IS NOT NULL THEN 0 WHEN w.estado = 'compra_confirmada' THEN 1"
+                 f" WHEN {reserva_activa('s', 'pe')} THEN 2 ELSE 3 END, {orden}")
     else:
         where, orden = "s.estado IN ('ganada', 'perdida')", "ci.creado_en DESC, ci.cierre_id DESC"
         if resultado:
@@ -362,7 +374,7 @@ def bandeja(estado: Literal["pendientes", "abiertas", "cerradas"] = "pendientes"
         "SELECT s.solicitud_id AS id, s.estado, s.canal, s.urgencia, s.borrador_ia, s.datos_faltantes, s.motivo_bandeja, s.mensaje_cliente,"
         " s.vehiculo_marca, s.vehiculo_linea, s.vehiculo_anio, s.valor_cotizado, s.vigencia_hasta, s.first_message_at,"
         " s.price_sent_at, s.envio_pendiente, s.codigo, COALESCE(w.estado, 'sin_whatsapp') AS estado_conversacion,"
-        " v.nombre AS vendedor, c.nombre AS cliente, c.segmento,"
+        " v.nombre AS vendedor, c.nombre AS cliente, c.segmento, c.condicion_pago, c.dias_credito,"
         " w.vendedor_id, (s.estado NOT IN ('ganada', 'perdida') AND EXISTS (SELECT 1 FROM mensajes_whatsapp m"
         " WHERE m.solicitud_id = s.solicitud_id)) AS tiene_conversacion,"
         # El contacto solo hace falta mientras la solicitud está abierta (SR-18).
@@ -370,22 +382,34 @@ def bandeja(estado: Literal["pendientes", "abiertas", "cerradas"] = "pendientes"
         # El borrador es de la IA solo si nadie del equipo lo ha guardado.
         " EXISTS (SELECT 1 FROM auditoria a WHERE a.accion = 'editar_borrador' AND a.tabla = 'solicitudes'"
         " AND a.registro_id = s.solicitud_id::text) AS borrador_editado,"
-        " ci.motivo AS motivo_perdida, ci.valor_cop AS valor_venta, ci.creado_en AS cerrada_en, cu.usuario AS cerrada_por"
+        " ci.motivo AS motivo_perdida, ci.valor_cop AS valor_venta, ci.creado_en AS cerrada_en, cu.usuario AS cerrada_por,"
+        " pe.solicitud_id AS pedido, pe.entrega, pe.telefono, pe.municipio, pe.direccion, pe.notas, pe.creado_en, pe.reservado_hasta,"
+        " pe.confirmado_en IS NULL AND pe.reservado_hasta <= now() AS reserva_vencida, pe.confirmado_en"
         " FROM solicitudes s LEFT JOIN conversaciones_whatsapp w ON w.solicitud_id = s.solicitud_id"
         " LEFT JOIN vendedores v ON v.vendedor_id = w.vendedor_id LEFT JOIN cierres ci ON ci.solicitud_id = s.solicitud_id"
         " LEFT JOIN usuarios cu ON cu.usuario_id = ci.usuario_id"
+        # Una solicitud cerrada no trae su pedido: los datos de entrega solo se ven mientras está abierta (SR-18).
+        " LEFT JOIN pedidos pe ON pe.solicitud_id = s.solicitud_id AND s.estado NOT IN ('ganada', 'perdida')"
         f" JOIN clientes c ON c.cliente_id = s.cliente_id WHERE {where} ORDER BY {orden} LIMIT 100", params).fetchall())
     items: dict[int, list] = {s["id"]: [] for s in sols}
     for i in filas(conn.execute(
-            "SELECT i.solicitud_id, i.sku, p.nombre AS producto, i.cantidad, i.precio_unitario, COALESCE(sa.saldo, 0) AS existencias"
-            " FROM solicitud_items i JOIN productos p ON p.sku = i.sku LEFT JOIN saldo_actual sa ON sa.sku = i.sku"
-            " WHERE i.solicitud_id = ANY(?::bigint[]) ORDER BY i.item_id", (list(items),)).fetchall()):
+            f"SELECT fila.solicitud_id, fila.sku, {nombre_aceptado('np', 'fila', 'p')} AS producto,"
+            # El de hoy solo si es otro (BR-21). Los nombres no son datos personales: también salen en las cerradas.
+            f" NULLIF(p.nombre, {nombre_aceptado('np', 'fila', 'p')}) AS producto_hoy, fila.cantidad, fila.precio_unitario, COALESCE(sa.saldo, 0) AS existencias,"
+            " ap.total AS reservado_otros, ap.confirmado AS reservado_otros_confirmado"
+            " FROM solicitud_items fila JOIN productos p ON p.sku = fila.sku LEFT JOIN saldo_actual sa ON sa.sku = fila.sku"
+            " LEFT JOIN pedidos np ON np.solicitud_id = fila.solicitud_id"
+            f" CROSS JOIN LATERAL ({sql_apartado_por_otros('fila.sku', 'fila.solicitud_id')}) ap"
+            " WHERE fila.solicitud_id = ANY(?::bigint[]) ORDER BY fila.item_id", (list(items),)).fetchall()):
         items[i.pop("solicitud_id")].append(i)
     # El historial de cerradas no muestra fotos: no se firman URL que nadie usa.
     fotos = fotos_de(conn, cfg, "solicitudes", [] if estado == "cerradas" else [str(sid) for sid in items])
     for s in sols:
         s["items"] = items[s["id"]]
         s["fotos"] = fotos.get(str(s["id"]), [])
+        datos = {k: s.pop(k) for k in DATOS_PEDIDO}
+        # El teléfono lo escribió quien tenía el enlace: hoy nadie lo comprueba (TH-20).
+        s["pedido"] = {**datos, "reserva_vencida": bool(datos["reserva_vencida"]), "telefono_verificado": False} if s["pedido"] else None
     return sols
 
 
@@ -482,6 +506,9 @@ class Cierre(Estricto):
     resultado: Literal["ganada", "perdida"]
     motivo: Literal[MOTIVOS] | None = None  # type: ignore[valid-type]
     items_adicionales: list[Item] = Field(default_factory=list, max_length=5)
+    # BR-19: las unidades por sku que decía el aviso que el asesor aceptó. Un sku que la venta no usa no autoriza nada.
+    usar_apartadas_sin_confirmar: dict[Annotated[str, Field(pattern=SKU)], Annotated[int, Field(strict=True, ge=1, le=10_000)]] = Field(
+        default_factory=dict, max_length=50)
 
 
 @router.post("/solicitudes/{sid}/cierre", status_code=201)
@@ -492,17 +519,20 @@ def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obte
         raise HTTPException(422, "Una venta ganada no lleva motivo de pérdida.")
     reorden = []
     with transaccion(conn, inmediata=True, usuario_id=u["id"]):
+        conn.execute("SELECT 1 FROM solicitudes WHERE solicitud_id = ? FOR UPDATE", (sid,))  # el agente cambia los productos con esta fila
         s = _solicitud(conn, sid)
         if s["estado"] in ("ganada", "perdida"):
             raise HTTPException(409, "La solicitud ya está cerrada.")
         if datos.resultado == "ganada" and s["estado"] != "precio_enviado":
             raise HTTPException(409, "Solo se gana una solicitud con precio enviado.")
         t = ahora()
-        valor = None
+        valor, apartadas = None, {}
         if datos.resultado == "ganada":
-            if datos.items_adicionales:
-                adicionales = [i.model_dump() for i in datos.items_adicionales]
-                lineas, _, _ = cotizar(conn, cfg, s["segmento"], adicionales)
+            # Solo lee. Va antes de los 409 de total y de unidades: una referencia que no existe se responde con 422 (precio.ReferenciaInexistente).
+            lineas = cotizar(conn, cfg, s["segmento"], [i.model_dump() for i in datos.items_adicionales])[0] if datos.items_adicionales else []
+            exigir_total_aceptado(conn, sid)  # el de la cotización guardada: lo que se agregue abajo sí puede subir la venta
+            propio = confirmado_propio(conn, sid)  # antes de agregar productos: lo agregado no está apartado para este cliente
+            if lineas:
                 # Si la referencia ya está en la cotización, se suma a su línea y conserva el precio cotizado
                 # (v3: UNIQUE (solicitud_id, sku)); si no, entra como venta cruzada con el precio de hoy.
                 conn.executemany(
@@ -511,11 +541,7 @@ def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obte
                     [(sid, l.sku, l.cantidad, l.precio_unitario) for l in lineas])
             items = filas(conn.execute("SELECT sku, SUM(cantidad) AS cantidad, SUM(cantidad * precio_unitario)::BIGINT AS valor"
                                        " FROM solicitud_items WHERE solicitud_id = ? GROUP BY sku", (sid,)).fetchall())
-            for it in items:
-                saldo = conn.execute("SELECT COALESCE(SUM(cantidad), 0) FROM movimientos_stock WHERE sku = ?",
-                                     (it["sku"],)).fetchone()[0]
-                if saldo < it["cantidad"]:
-                    raise HTTPException(409, f"No hay existencias suficientes de {it['sku']} (quedan {saldo}).")
+            apartadas = exigir_unidades_de_venta(conn, sid, items, propio, datos.usar_apartadas_sin_confirmar)
             valor = sum(it["valor"] for it in items)
             if valor > TOTAL_MAXIMO:
                 raise TotalFueraDeRango("El valor de la venta supera el máximo permitido. Divida el pedido.")
@@ -535,6 +561,6 @@ def cerrar(sid: int, datos: Cierre, conn=Depends(obtener_conn), cfg=Depends(obte
         conn.execute("UPDATE solicitudes SET estado = ?, actualizado_en = ?, actualizado_por = ? WHERE solicitud_id = ?",
                      (datos.resultado, t, u["id"], sid))
         auditar(conn, u["id"], f"cierre_{datos.resultado}", "solicitudes", sid, {"estado": s["estado"]},
-                {"estado": datos.resultado, "motivo": datos.motivo, "valor_cop": valor})
+                {"estado": datos.resultado, "motivo": datos.motivo, "valor_cop": valor, **apartadas})
     campanas.revisar_alertas(conn, cfg)
     return {"resultado": datos.resultado, "valor_cop": valor, "reorden": reorden}

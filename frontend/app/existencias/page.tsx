@@ -18,18 +18,19 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { api, fecha, pesos } from "@/lib/api"
+import { textoReservadas } from "@/lib/bandeja"
 import { agregar } from "@/lib/cotizacion"
 import { descargarCsv } from "@/lib/csv"
 import { cn } from "@/lib/utils"
 
-type Fila = {
+type Fila = { // reservado falta mientras responde una API anterior al pedido web
   sku: string; producto: string; categoria: string; marca: string; precio_cop: number; ubicacion: string
-  existencias: number; stock_minimo: number; tiempo_reposicion_dias: number; reorden: boolean
+  existencias: number; reservado?: number; stock_minimo: number; tiempo_reposicion_dias: number; reorden: boolean
 }
 const PASOS: DriveStep[] = [
   { element: "#kpis-existencias", popover: { title: "Resumen del inventario", description: "Referencias, unidades, cuántas están en o bajo el mínimo y el valor a precio de lista." } },
   { element: "#filtros-existencias", popover: { title: "Buscar y priorizar", description: "Filtre las que hay que reordenar. El orden por urgencia pone primero las de reposición más lenta." } },
-  { element: "#tabla-existencias", popover: { title: "Existencias frente al mínimo", description: "La barra compara el saldo con el mínimo. «Movimientos» muestra de dónde sale el saldo; gerencia registra ahí entradas y conteos. «+ Cotizar» es para venderla a un cliente." } },
+  { element: "#tabla-existencias", popover: { title: "Existencias frente al mínimo", description: "La barra compara el saldo con el mínimo. «Reservadas» son las unidades del saldo que apartan los pedidos web. «Movimientos» muestra de dónde sale el saldo; gerencia registra ahí entradas y conteos. «+ Cotizar» es para venderla a un cliente." } },
   { element: "#exportar-existencias", popover: { title: "Llévelo a Excel", description: "Exporta la vista filtrada en CSV para el pedido al proveedor." } },
 ]
 type Mov = { id: number; tipo: string; cantidad: number; nota: string | null; creado_en: string; usuario: string | null; solicitud_id: number | null }
@@ -61,13 +62,13 @@ const numero = (n: number) => new Intl.NumberFormat("es-CO").format(n)
 function BarraStock({ f }: { f: Fila }) {
   const pct = Math.max(4, Math.min(100, Math.round((f.existencias / Math.max(f.stock_minimo, 1)) * 50)))
   return (
-    <span className="flex items-center gap-2 md:min-w-[130px]">
+    <span className="block"><span className="flex items-center gap-2 md:min-w-[130px]">
       <b className={cn("tabular-nums", f.reorden ? "text-[#b3261e]" : "text-navy")}>{f.existencias}</b>
       <span className="relative h-1.5 max-w-[110px] min-w-14 flex-1 overflow-hidden rounded-full bg-[#e2e8ef]" aria-hidden>
         <i className={cn("block h-full rounded-full", f.reorden ? "bg-[#e2a100]" : "bg-ok")} style={{ width: `${pct}%` }} />
         <i className="absolute inset-y-0 left-1/2 w-0.5 bg-navy" />
       </span>
-    </span>
+    </span>{textoReservadas(f.reservado) && <span className="block text-[11px] text-[#4e6072]">{textoReservadas(f.reservado)}</span>}</span>
   )
 }
 
@@ -115,8 +116,8 @@ export default function Existencias() {
 
   function exportar() {
     descargarCsv(`existencias-${new Date().toISOString().slice(0, 10)}.csv`,
-      ["SKU", "Producto", "Categoría", "Marca", "Ubicación", "Existencias", "Mínimo", "Reposición (días)", "Estado"],
-      lista.map((f) => [f.sku, f.producto, f.categoria, f.marca, f.ubicacion, f.existencias, f.stock_minimo, f.tiempo_reposicion_dias, f.reorden ? "Reordenar" : "OK"]))
+      ["SKU", "Producto", "Categoría", "Marca", "Ubicación", "Existencias", "Reservado", "Mínimo", "Reposición (días)", "Estado"],
+      lista.map((f) => [f.sku, f.producto, f.categoria, f.marca, f.ubicacion, f.existencias, f.reservado ?? "", f.stock_minimo, f.tiempo_reposicion_dias, f.reorden ? "Reordenar" : "OK"]))
     avisos.exito(`Se descargó el CSV con ${lista.length} referencias.`)
   }
 

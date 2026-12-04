@@ -17,24 +17,27 @@
 | Límites | `POST /solicitudes` y `POST /auth/login` limitados por IP (valor [DD-09]); 5 intentos fallidos bloquean el usuario un tiempo [DD-07] |
 | Idempotencia | `POST /solicitudes` acepta `Idempotency-Key`; la misma clave devuelve la misma solicitud |
 | Paginación | `?limite=50&desde=<id>` en listas (bandeja, auditoría) |
-| Seguridad de respuesta | Encabezados `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` y `Cross-Origin-Opener-Policy`; HSTS cuando hay HTTPS. Con HTTPS no hay `/api/docs` ni `/openapi.json` (SR-30) |
+| Seguridad de respuesta | Encabezados `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` y `Cross-Origin-Opener-Policy`; HSTS cuando hay HTTPS. Todo `/api/` responde `Cache-Control: no-store`, salvo que la ruta fije su propio valor (hoy ninguna). Con HTTPS no hay `/api/docs` ni `/openapi.json` (SR-30) |
 
 ## Endpoints
 
 | Método y ruta | Rol | Tablas | Entrada → Salida | Requisitos |
 |---|---|---|---|---|
-| `GET /api/catalogo?marca&linea&anio&q` | público | productos, compatibilidades, saldo_actual | Filtros → lista `{sku, producto, categoria, precio_cop, disponible: bool, requiere_asesor}` (sin cantidades exactas) | R1-05, R5-03 |
-| `GET /api/catalogo/{sku}` | público | productos, compatibilidades, saldo_actual | → ficha con compatibilidades, `especificacion` (puede ser null), `referencia_fabricante` y `garantia_meses`. En cada compatibilidad, `marca` y `linea` llegan como `''` cuando no aplican y `requiere_asesor` como 0/1. Sin proveedor, costo ni cantidades. 404 si el SKU no existe | R1-05 |
-| `POST /api/solicitudes` | público | clientes, solicitudes, solicitud_items, campanas | `{nombre, correo, tipo_cliente, canal, items:[{sku,cantidad}], vehiculo{marca,linea,anio}, mensaje, acepta_ley_1581: true, autoriza_seguimiento, campana?}` (`campana`: `CMP-01` o `WA-CMP01`; un código desconocido se ignora) → 201 `{id, estado, precio?, vigencia_hasta?}` | R1-06, R1-07, NEG-01, SEC-05 |
-| `POST /api/solicitudes/equipo` | asesor, gerencia | clientes, solicitudes, solicitud_items | Como `POST /api/solicitudes`, con `cliente_id` de un cliente conocido **o** `nombre` y `tipo_cliente`; `canal` obligatorio y `correo` opcional. El precio usa el tipo registrado del cliente. Sin correo no hay envío ni seguimiento | R1-06, KPI-04 |
+| `GET /api/catalogo?marca&linea&anio&q` | público | productos, compatibilidades, disponible_actual | Filtros → lista `{sku, producto, categoria, precio_cop, disponible: bool, requiere_asesor}` (sin cantidades exactas) | R1-05, R5-03 |
+| `GET /api/catalogo/{sku}` | público | productos, compatibilidades, disponible_actual | → ficha con compatibilidades, `especificacion` (puede ser null), `referencia_fabricante` y `garantia_meses`. En cada compatibilidad, `marca` y `linea` llegan como `''` cuando no aplican y `requiere_asesor` como 0/1. Sin proveedor, costo ni cantidades. 404 si el SKU no existe | R1-05 |
+| `POST /api/solicitudes` | público | clientes, solicitudes, solicitud_items, campanas | `{nombre, correo, tipo_cliente, canal, items:[{sku,cantidad}], vehiculo{marca,linea,anio}, mensaje, acepta_ley_1581: true, autoriza_seguimiento, campana?}` (`campana`: `CMP-01` o `WA-CMP01`; un código desconocido se ignora) → 201 `{id, estado, precio?, vigencia_hasta?, pedido_url?}`. `pedido_url`: solo con precio; enlace firmado para confirmar el pedido | R1-06, R1-07, NEG-01, SEC-05 |
+| `POST /api/solicitudes/equipo` | asesor, gerencia | clientes, solicitudes, solicitud_items | Como `POST /api/solicitudes`, con `cliente_id` de un cliente conocido **o** `nombre` y `tipo_cliente`; `canal` obligatorio y `correo` opcional. El precio usa el tipo registrado del cliente. Sin correo no hay envío ni seguimiento. La respuesta es la misma, con `pedido_url` si hay precio | R1-06, KPI-04 |
+| `GET /api/pedido` | quien tenga el enlace (`X-Cotizacion-Token`) | solicitudes, solicitud_items, pedidos, conversaciones_whatsapp, cierres, movimientos_stock | → `{codigo, estado, items:[{sku, producto, cantidad, precio_unitario}], total, vigencia_hasta, puede_pedir, motivo?, pedido?: {estado, entrega, creado_en, reservado_hasta}}`. Solo lee. Sin nombre, correo, teléfono ni dirección. 404 con un token inválido | RP-01, RP-05 |
+| `POST /api/pedido` | quien tenga el enlace (`X-Cotizacion-Token`) | pedidos, recordatorios, auditoria | `{entrega: recoger\|domicilio, telefono, municipio?, direccion?, notas?, total_esperado, acepta_datos: true}` → 201, o 200 si el pedido ya existía (no cambia): lo mismo que el `GET`, más `plazo` (cuándo lo llaman) solo mientras `pedido.estado` sea `recibido`. 404 · 409 · 422 · 429 | RP-01…RP-04, RP-07, RP-08 |
 | `POST /api/seguimiento/baja` | público (token firmado del correo) | solicitudes | `{token}` → 200 | SEC-11 |
 | `POST /api/auth/login` | público | usuarios, sesiones | `{usuario, contrasena}` → 200 + cookie | SEC-01 |
 | `POST /api/auth/logout` | asesor, gerencia | sesiones | → 204 | SEC-01 |
-| `GET /api/bandeja?estado` | asesor, gerencia | solicitudes, solicitud_items, clientes | → lista con urgencia, borrador y antigüedad | R1-08 |
+| `GET /api/bandeja?estado` | asesor, gerencia | solicitudes, solicitud_items, clientes | → lista con urgencia, borrador, antigüedad, `condicion_pago`, `dias_credito` y `pedido` (ver «Pedido web: personal»). Como máximo 100 filas por lista. `pendientes` empieza por los pedidos web sin confirmar con la reserva activa (los vencidos van en el orden normal). `abiertas` va en este orden: 1) pedidos web confirmados, 2) compras confirmadas por WhatsApp, 3) pedidos web sin confirmar con la reserva activa y 4) el resto, incluidos los pedidos web vencidos; dentro de cada grupo, urgencia y antigüedad | R1-08, RP-01 |
 | `PATCH /api/solicitudes/{id}/borrador` | asesor, gerencia | solicitudes, auditoria | `{borrador}` → 200 | R1-08 |
 | `POST /api/solicitudes/{id}/confirmar` | asesor, gerencia | solicitudes, reglas_precio, auditoria | → 200 `{precio, vigencia_hasta}`; precio calculado por la API; llama a Make | R1-08, BR-01 |
-| `POST /api/solicitudes/{id}/cierre` | asesor, gerencia | cierres, movimientos_stock, solicitud_items, auditoria | `{resultado, motivo?, items_adicionales?}` → 201; 409 si no alcanzan las existencias; 422 si una referencia de `items_adicionales` no existe (el mensaje la nombra) y no se escribe nada | R1-09, NEG-14, KPI-06 |
-| `GET /api/existencias` | asesor, gerencia | existencias, saldo_actual | → saldo, mínimo y bandera de reorden | NEG-14 |
+| `POST /api/solicitudes/{id}/pedido/confirmar` | asesor, gerencia | pedidos, movimientos_stock, auditoria | Sin cuerpo → 200 `{confirmado_en}`; repetirlo devuelve la misma fecha. 404 sin pedido web; 409 si la solicitud está cerrada, el total de la cotización ya no es el que aceptó el cliente o no alcanzan las unidades (BR-14) | RP-06 |
+| `POST /api/solicitudes/{id}/cierre` | asesor, gerencia | cierres, movimientos_stock, solicitud_items, pedidos, auditoria | `{resultado, motivo?, items_adicionales?, usar_apartadas_sin_confirmar?: {sku: unidades}}` → 201; 409 si no alcanzan las existencias, sin contar las unidades que otros pedidos web tienen apartadas (el mensaje dice cuántas; BR-15 y BR-19). 422 si una referencia de `items_adicionales` no existe (el mensaje la nombra): se comprueba antes que los 409 por unidades o por un total cambiado, y no se escribe nada. Como `ganada`, también 409 si hay un pedido web y el total de la cotización ya no es el que aceptó el cliente, sin contar `items_adicionales`; como `perdida` siempre se puede | R1-09, NEG-14, KPI-06 |
+| `GET /api/existencias` | asesor, gerencia | existencias, disponible_actual | → saldo, `reservado` (unidades apartadas por pedidos web activos), mínimo y bandera de reorden (sobre el saldo) | NEG-14 |
 | `PUT /api/productos/{sku}/precio` | **gerencia** | productos, auditoria | `{precio_cop}` → 200 | SEC-02 |
 | `GET/POST/PUT /api/reglas-precio` | **gerencia** | reglas_precio, auditoria | CRUD de reglas | NEG-11, NEG-12, SEC-02 |
 | `GET /api/rfm` | **gerencia** | hist_ventas, clientes | → segmentos RFM por cliente | NEG-11, SEC-13 |
@@ -51,11 +54,43 @@
 | `GET /api/contacto` | público | — | → `{whatsapp_numero}`: solo dígitos, o `null` si `WHATSAPP_NUMERO` no está configurado. Para el botón flotante. Aprobado por el dueño (2026-12-02) | — |
 | `GET /api/salud` | público | — | → `{ok: true}` (sin versión ni detalles) | R2-16 |
 
+### Pedido web
+
+- **Enlace:** `{APP_URL}/pedido/#<token>`, con el token `pedido:<solicitud_id>.<firma>`. Lo que va después de `#` no llega al servidor; la página lo envía en el encabezado `X-Cotizacion-Token`. Un token ausente, dañado o de otro tipo da siempre el mismo 404.
+- **`motivo`** (solo si `puede_pedir` es `false`), en este orden: `ya_pedida`, `cerrada`, `sin_precio`, `whatsapp`, `vencida`, `sin_unidades`.
+- **`pedido.estado`:** `recibido`, `confirmado`, `entregado` o `cancelado`. Entregado, `items` y `total` son los de la venta. Con pedido, `items[].producto` es el nombre guardado al hacerlo; sin pedido, o si se agregó al cerrar, el de hoy (BR-21).
+- **409:** cotización cerrada, sin precio, vencida o ya comprada por WhatsApp; `total_esperado` distinto del total actual; o sin unidades (el mensaje trae todas las referencias que faltan). El cuerpo del error no trae `motivo`: se consulta con el `GET`.
+- **Validación:** `telefono` se acepta con espacios, guiones, paréntesis o `+57` y se guardan 10 dígitos (3… o 60…). Con `domicilio` son obligatorios `municipio` (BR-17) y `direccion` (máximo 160); con `recoger` se ignoran y no se guardan. `notas`: máximo 300. `direccion` va en una sola línea: un salto de línea o un carácter de control o invisible (Unicode Cc, Cf, Zl, Zp) da 422. `notas` admite saltos de línea; los demás caracteres de control y los que cambian la dirección del texto dan 422. `acepta_datos` debe ser el booleano `true`: `"yes"` o `1` dan 422. Los errores llegan en `campos` con el nombre del campo.
+- **Avisos:** salen después de guardar el pedido, aunque falle la respuesta, con un intento independiente para cada uno. Si fallan, la respuesta sigue siendo 201 y el error queda en el registro sin datos del cliente.
+- **Límites (429):** `LIMITE_SOLICITUDES_10MIN` peticiones por IP cada 10 minutos, con cuenta propia; y 3 pedidos creados por conexión en 24 horas (BR-20): «Ya se hicieron 3 pedidos desde esta conexión en las últimas 24 horas. Escríbanos o acérquese al mostrador y le ayudamos.» Repetir un pedido que ya existe responde 200 aunque el segundo límite esté lleno.
+
+### Pedido web: personal
+
+- **`pedido` en la bandeja:** `{entrega, telefono, telefono_verificado, municipio, direccion, notas, creado_en, reservado_hasta, reserva_vencida, confirmado_en}`. Es `null` sin pedido web y en toda solicitud cerrada (SR-18). `telefono_verificado` es siempre `false`: lo escribió quien tenía el enlace (SR-34). `reserva_vencida` es `false` si el pedido está confirmado.
+- **Nombres en la bandeja (BR-21):** `items[].producto` es el nombre guardado con el pedido web, también en las cerradas; sin pedido, o si se agregó al cerrar, el de hoy. `items[].producto_hoy` trae el de hoy solo si es otro; si no, `null`.
+- **Productos de la bandeja:** `existencias` es el saldo físico. `reservado_otros` son las unidades que apartan los pedidos activos de otras solicitudes, y `reservado_otros_confirmado`, la parte de los confirmados.
+- **Vender lo apartado sin confirmar (BR-19):** si la venta no alcanza **solo** por pedidos sin confirmar, el 409 trae en `campos` el aviso (`usar_apartadas_sin_confirmar`) y, por cada producto, las unidades que usaría (`usar_apartadas_sin_confirmar.<sku>`, un entero como texto). La página no interpreta el aviso. Las unidades de un pedido propio **confirmado** se entregan sin aviso; lo que se agregue al cerrarlo, no. Para completarlo se repite el cierre con esas unidades. Con los bloqueos tomados se cuenta otra vez: con las aceptadas o menos, 201; si de algún producto harían falta más, o no estaba, 409 con el aviso nuevo completo y sin cambios. Vale para todos los productos del cierre, también `items_adicionales`: si a uno no le alcanza el saldo menos lo confirmado por otros, el 409 no trae `campos` y no se vende nada.
+
+```json
+{"error": {"codigo": "CONFLICTO", "mensaje": "No hay existencias suficientes de FR-101 (quedan 12, 6 reservadas para otros pedidos).",
+           "campos": {"usar_apartadas_sin_confirmar": "Esta venta usaría 2 de las 6 unidades de FR-101 apartadas por pedidos sin confirmar.",
+                      "usar_apartadas_sin_confirmar.FR-101": "2"}}}
+```
+
+```json
+{"resultado": "ganada", "usar_apartadas_sin_confirmar": {"FR-101": 2}}
+```
+
+- **`usar_apartadas_sin_confirmar`, 422:** si no es un objeto (también `true`, `false` o `null`), si una clave no tiene forma de SKU, si las unidades no son un entero JSON de 1 a 10.000 (`2.0` y `"2"` tampoco) o con más de 50 productos.
+- **`usar_apartadas_sin_confirmar`, sin efecto:** no mandarlo o mandar `{}` no acepta nada. Un SKU que la venta no usa, o que no existe, no autoriza nada. De una clave repetida vale la última.
+
+- **Auditoría:** `confirmar_pedido` guarda solo quién y cuándo. Si se usó lo apartado, `cierre_ganada` agrega `apartadas_sin_confirmar: {sku: unidades usadas}` y `pedidos_afectados: [solicitud_id]`: los pedidos sin confirmar que apartaban esos productos.
+
 ## Integraciones salientes (solo desde la API)
 
 | Destino | Cuándo | Contenido | Fallo |
 |---|---|---|---|
-| **Make** · un solo webhook con router por `tipo` ([ADR-003](adr/ADR-003-integraciones-salientes.md)) | `tipo = respuesta` (precio enviado), `aviso_asesor` (nueva en bandeja), `recordatorio` (seguimiento), `alerta_roas` | `{tipo, solicitud_id, correo?, nombre?, precio?, vigencia?, version_ab?, campana?, roas?}`. El correo y el nombre del cliente solo van en `respuesta` y `recordatorio`, que son los que Make envía al cliente | Timeout de 5 s [S]; `envio_pendiente = true`; reintento con el mismo `solicitud_id` + `tipo` (Make debe ignorar duplicados) |
+| **Make** · un solo webhook con router por `tipo` ([ADR-003](adr/ADR-003-integraciones-salientes.md)) | `tipo = respuesta` (precio enviado), `aviso_asesor` (nueva en bandeja), `recordatorio` (seguimiento), `pedido` (pedido web creado), `alerta_roas` | `{tipo, solicitud_id, correo?, nombre?, precio?, vigencia?, version_ab?, campana?, roas?}`. El correo y el nombre del cliente solo van en `respuesta`, `recordatorio` y `pedido`, que son los que Make envía al cliente | Timeout de 5 s [S]; `envio_pendiente = true`; reintento con el mismo `solicitud_id` + `tipo` (Make debe ignorar duplicados). `pedido` y `aviso_asesor` no se reintentan |
 | **Gemini** · API REST con clave del servidor | Solicitud que entra a la bandeja | Mensaje del cliente, vehículo, referencias candidatas y conocimiento activo. **Sin** nombre, correo ni teléfono. Salida JSON validada: `{urgencia: alta/media/baja, borrador, datos_faltantes[]}`. Un borrador que contenga cifras de precio se descarta | Timeout de 10 s [S]; la solicitud entra a la bandeja sin borrador |
 
 Los secretos (`GEMINI_API_KEY`, `MAKE_WEBHOOK_URL`, `SECRET_KEY` de sesión) se leen de variables de entorno o de `.env` (no versionado) (SEC-04).
@@ -93,6 +128,8 @@ Los enlaces de los correos usan `APP_URL`. Payloads de cada `tipo`: [docs/make-c
 
 **2026-12-02 (agente sin herramientas):** `POST /api/agente/entrada` agrega `contexto_json` y `POST /api/agente/salida` acepta `intencion`, `acciones`, `resumen_conversacion` y `objeciones` (opcionales). Sin ellos responde como antes. Sin cambios de esquema.
 
+**2026-12-02 (pedido web):** `carrito`, `preparar` y `confirmar` responden 409 si la cotización tiene un pedido web, y `preparar` y `confirmar` también si no alcanzan las unidades (BR-18). En `salida` con `intencion`, el mismo texto llega en `texto_final`.
+
 ## Hallazgos del recorrido de gerencia (2026-12-02)
 
 Sin cambios de esquema propios (las fotos, ADR-008, exigen v6). Rutas nuevas:
@@ -124,7 +161,7 @@ Rutas que cambian:
 
 ## Descuento por volumen y página Marketing (2026-12-02)
 
-Esquema v8 ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [DESIGN-MKT-01](DESIGN-MKT-01.md) §6 y §7). La aplicación exigía la versión 8 (hoy exige la 13, por las migraciones v9 a v13 de abajo).
+Esquema v8 ([ADR-010](../architecture/decisions/ADR-010-volumen-y-margen.md), [DESIGN-MKT-01](DESIGN-MKT-01.md) §6 y §7). La aplicación exigía la versión 8 (hoy exige la 14, por las migraciones v9 a v13 de abajo y la del pedido web).
 
 | Método y ruta | Rol | Cambio |
 |---|---|---|
@@ -154,7 +191,7 @@ Respuesta de `GET /api/marketing`:
 
 ## Productos (2026-12-03)
 
-Esquema v9 ([ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md), [DESIGN-PROD-01](DESIGN-PROD-01.md) §6, con los cambios de su §14). La aplicación exigía la versión 9 (hoy exige la 13, por PQR, *Proveedores y festivos*, *Equipo* y *Proceso*, y *Diagnóstico*). Las rutas de `/api/productos` y `/api/proveedores` son solo para **gerencia**: sin sesión 401, asesor 403. `/api/imagenes` conserva sus permisos: su `GET` y las fotos de solicitudes también las puede usar un asesor. Los modelos Pydantic de `app/api/productos.py` son la fuente del contrato.
+Esquema v9 ([ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md), [DESIGN-PROD-01](DESIGN-PROD-01.md) §6, con los cambios de su §14). La aplicación exigía la versión 9 (hoy exige la 14). Las rutas de `/api/productos` y `/api/proveedores` son solo para **gerencia**: sin sesión 401, asesor 403. `/api/imagenes` conserva sus permisos: su `GET` y las fotos de solicitudes también las puede usar un asesor. Los modelos Pydantic de `app/api/productos.py` son la fuente del contrato.
 
 | Método y ruta | Cambio |
 |---|---|
@@ -181,7 +218,7 @@ Esquema v9 ([ADR-011](../architecture/decisions/ADR-011-alta-de-productos.md), [
 
 ## Vendedores y conversaciones de WhatsApp (2026-12-03)
 
-Parte 1 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7 (APR-TABLAS-01). Sin cambios de esquema: la versión sigue en 8.
+Parte 1 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7 (APR-TABLAS-01). Sin cambios de esquema.
 
 | Método y ruta | Rol | Cambio |
 |---|---|---|
@@ -197,13 +234,13 @@ Errores de `PATCH /api/solicitudes/{id}/vendedor`, en el orden en que se comprue
 |---|---|---|
 | 404 | La solicitud no existe | «Solicitud no encontrada.» |
 | 409 | Está cerrada (`ganada` o `perdida`) | «Esta solicitud ya está cerrada.» |
-| 409 | `estado_conversacion` no es `compra_confirmada` | «El cliente todavía no confirma la compra. El vendedor se asigna en ese momento.» |
+| 409 | `estado_conversacion` no es `compra_confirmada`, también con un pedido web | «El cliente todavía no confirma la compra. El vendedor se asigna en ese momento.» |
 | 422 | El vendedor no existe | «Vendedor no encontrado.» |
 | 409 | El vendedor está inactivo | «Ese vendedor está inactivo. Elija otro.» |
 
 ## PQR (2026-12-03)
 
-Parte 2 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7 (APR-TABLAS-01). Esquema v10. La aplicación exigía la versión 10 (hoy exige la 13, por las migraciones v11 a v13 de abajo).
+Parte 2 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7 (APR-TABLAS-01). Esquema v10. La aplicación exigía la versión 10 (hoy exige la 14).
 
 | Método y ruta | Rol | Tablas | Entrada → Salida |
 |---|---|---|---|
@@ -271,7 +308,7 @@ Orden: primero las abiertas, por `fecha`, de la más antigua a la más reciente;
 
 ## Proveedores y festivos (2026-12-03)
 
-Parte 3 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, primera mitad, con los cambios de su §15 (APR-TABLAS-01). Esquema v11. La aplicación exigía la versión 11 (hoy exige la 13, por la v12 y la v13 de abajo). Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403. Los modelos Pydantic de `app/api/listas.py` son la fuente del contrato.
+Parte 3 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, primera mitad, con los cambios de su §15 (APR-TABLAS-01). Esquema v11. La aplicación exigía la versión 11 (hoy exige la 14). Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403. Los modelos Pydantic de `app/api/listas.py` son la fuente del contrato.
 
 | Método y ruta | Tablas | Entrada → Salida |
 |---|---|---|
@@ -298,13 +335,13 @@ Parte 3 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, primera mitad, con los c
 | 404 | El festivo o el proveedor no existe | «Festivo no encontrado.» o «Proveedor no encontrado.» |
 | 409 | Otro proveedor ya tiene ese nombre, sin distinguir mayúsculas. También si dos personas lo agregan a la vez | «Ya existe el proveedor {nombre guardado}.» Cambiar solo las mayúsculas de su propio nombre sí se permite |
 
-**Efecto de los festivos.** Un festivo cuenta como domingo: cerrado todo el día. Lo usan `plazo`, `llamar_antes_de` y `en_horario` del agente de WhatsApp, el correo al vendedor y `horas_habiles` de KPI-01 en `GET /api/kpi`. Los campos de esas respuestas no cambian.
+**Efecto de los festivos.** Un festivo cuenta como domingo: cerrado todo el día. Lo usan `plazo`, `llamar_antes_de` y `en_horario` del agente de WhatsApp, el correo al vendedor, `plazo` y `reservado_hasta` del pedido web y `horas_habiles` de KPI-01 en `GET /api/kpi`. Los campos de esas respuestas no cambian. `reservado_hasta` se guarda al crear el pedido: agregar o quitar un festivo después no cambia las reservas que ya existen.
 
 **Auditoría.** Un evento por acción (`crear_festivo`, `editar_festivo`, `eliminar_festivo`, `crear_proveedor`, `editar_proveedor`), con el valor anterior y el nuevo. Guardar sin cambios no escribe nada.
 
 ## Equipo y proceso (2026-12-03)
 
-Parte 3 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, segunda mitad, con los cambios de su §15 (APR-TABLAS-01). Esquema v12. La aplicación exigía la versión 12 (hoy exige la 13, por la v13 de abajo). Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403; una escritura sin token CSRF, 403. Los modelos Pydantic de `app/api/equipo.py` son la fuente del contrato. El cambio de las rutas de PQR está en su sección, arriba. Los booleanos (`activo`, `externo`, `es_personal`, `participa_cliente`, `via_grupo`) se envían como `true` o `false` y llegan como 1 o 0, igual que en las demás rutas.
+Parte 3 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, segunda mitad, con los cambios de su §15 (APR-TABLAS-01). Esquema v12. La aplicación exigía la versión 12 (hoy exige la 14). Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403; una escritura sin token CSRF, 403. Los modelos Pydantic de `app/api/equipo.py` son la fuente del contrato. El cambio de las rutas de PQR está en su sección, arriba. Los booleanos (`activo`, `externo`, `es_personal`, `participa_cliente`, `via_grupo`) se envían como `true` o `false` y llegan como 1 o 0, igual que en las demás rutas.
 
 | Método y ruta | Tablas | Entrada → Salida |
 |---|---|---|
@@ -371,7 +408,7 @@ De una persona nunca guarda el nombre, el cargo, el jefe, las responsabilidades,
 
 ## Diagnóstico, publicaciones e instrucciones de la IA (2026-12-03)
 
-Parte 4 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, con los cambios de su §15 (APR-TABLAS-01). Esquema v13: la aplicación exige la versión 13. Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403; el `PATCH` sin token CSRF, 403. Los modelos Pydantic de `app/api/diagnostico.py` son la fuente del contrato. Los booleanos llegan como 1 o 0, igual que en las demás rutas.
+Parte 4 de [DESIGN-TABLAS-01](DESIGN-TABLAS-01.md) §7, con los cambios de su §15 (APR-TABLAS-01). Esquema v13. La aplicación exigía la versión 13 (hoy exige la 14, por el pedido web). Todas las rutas son solo para **gerencia**: sin sesión 401, asesor 403; el `PATCH` sin token CSRF, 403. Los modelos Pydantic de `app/api/diagnostico.py` son la fuente del contrato. Los booleanos llegan como 1 o 0, igual que en las demás rutas.
 
 | Método y ruta | Tablas | Entrada → Salida |
 |---|---|---|

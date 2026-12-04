@@ -18,9 +18,10 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
 import { api, ApiError, fecha, ORIGENES, pesos, type ItemSolicitud, type Producto } from "@/lib/api"
 import { campanaRecordada, agregar, cambiarCantidad, MAX_ITEMS, quitar, recordarCampana, useCesta, vaciar } from "@/lib/cotizacion"
+import { enlaceAPedido } from "@/lib/pedido"
 import { recordarCotizacion } from "@/lib/whatsapp"
 
-type Respuesta = { id: number; estado: string; mensaje: string; correo_enviado?: boolean; whatsapp_url?: string | null; precio_total?: number; vigencia_hasta?: string; items?: ItemSolicitud[] }
+type Respuesta = { id: number; estado: string; mensaje: string; correo_enviado?: boolean; whatsapp_url?: string | null; pedido_url?: string | null; precio_total?: number; vigencia_hasta?: string; items?: ItemSolicitud[] }
 const PASOS: DriveStep[] = [
   { element: "#seccion-paso-1", popover: { title: "1. Sus repuestos", description: "Lo que agregó desde el catálogo. Ajuste cantidades o agregue hasta 5 referencias." } },
   { element: "#seccion-paso-2", popover: { title: "2. Su vehículo", description: "Con marca, línea y año confirmamos la compatibilidad al instante." } },
@@ -105,6 +106,8 @@ function Formulario() {
 
   if (respuesta) {
     const conPrecio = respuesta.estado === "precio_enviado"
+    const pedido = conPrecio ? enlaceAPedido(respuesta.pedido_url) : null // una API anterior no lo manda: la pantalla queda como antes
+    const comprar = pedido ? "Si lo prefiere, " : "Para comprar, "
     return (
       <Pagina titulo={conPrecio ? "¡Su cotización está lista!" : "Recibimos su solicitud"} migas={[{ texto: "Cotización", href: "/solicitud/" }, { texto: `Solicitud #${respuesta.id}` }]}>
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -124,13 +127,15 @@ function Formulario() {
             <h2 className="font-bold text-navy">¿Qué sigue?</h2>
             <ol className="grid list-decimal gap-2 pl-5">
               {conPrecio ? <>
+                {pedido && <li>Confirme su pedido aquí mismo. Usted paga al recibir.
+                  <Link href={pedido} className={buttonVariants({ variant: "acento", className: "mt-2 h-12 w-full text-base" })}>Confirmar pedido</Link></li>}
                 {respuesta.correo_enviado
                   ? <li>Revise el correo con la cotización (también la carpeta de spam).</li>
                   : <li>Guarde el número <b>#{respuesta.id}</b> o una captura de esta página: el correo todavía no ha salido.</li>}
                 <li>{respuesta.whatsapp_url
-                  ? <>Para comprar, <a className="font-semibold text-navy underline" href={respuesta.whatsapp_url} target="_blank" rel="noopener noreferrer">escríbanos por WhatsApp</a>{respuesta.correo_enviado && " o responda el correo"}.</>
-                  : respuesta.correo_enviado ? <>Para comprar, responda el correo citando el número #{respuesta.id}.</>
-                    : <>Para comprar, acérquese al mostrador con el número #{respuesta.id}; un asesor también puede contactarlo.</>}</li>
+                  ? <>{comprar}<a className="font-semibold text-navy underline" href={respuesta.whatsapp_url} target="_blank" rel="noopener noreferrer">escríbanos por WhatsApp</a>{respuesta.correo_enviado && " o responda el correo"}.</>
+                  : respuesta.correo_enviado ? <>{comprar}responda el correo citando el número #{respuesta.id}.</>
+                    : <>{comprar}acérquese al mostrador con el número #{respuesta.id}; un asesor también puede contactarlo.</>}</li>
                 <li>Entregamos en el área metropolitana en las rutas de las 10:00 a. m. y 3:00 p. m.</li>
               </> : <>
                 <li>Un asesor confirma la compatibilidad o la disponibilidad.</li>

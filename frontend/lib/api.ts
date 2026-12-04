@@ -17,12 +17,20 @@ function cookie(nombre: string): string {
   return fila ? decodeURIComponent(fila.split("=")[1]) : ""
 }
 
-export async function api<T = unknown>(
-  metodo: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+type Metodo = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
+
+export async function api<T = unknown>(metodo: Metodo, url: string, cuerpo?: unknown, extra: Record<string, string> = {}): Promise<T> {
+  return (await apiConEstado<T>(metodo, url, cuerpo, extra)).datos
+}
+
+/** Como api, para quien distingue 200 de 201 o necesita cortar la espera. */
+export async function apiConEstado<T>(
+  metodo: Metodo,
   url: string,
   cuerpo?: unknown,
-  extra: Record<string, string> = {}
-): Promise<T> {
+  extra: Record<string, string> = {},
+  signal?: AbortSignal
+): Promise<{ status: number; datos: T }> {
   const headers: Record<string, string> = { Accept: "application/json", ...extra }
   if (cuerpo !== undefined) headers["Content-Type"] = "application/json"
   if (metodo !== "GET") headers["X-CSRF-Token"] = cookie("carsystem_csrf")
@@ -31,13 +39,14 @@ export async function api<T = unknown>(
     headers,
     credentials: "same-origin",
     body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+    signal,
   })
-  if (r.status === 204) return null as T
+  if (r.status === 204) return { status: r.status, datos: null as T }
   const datos = await r.json().catch(() => ({}))
   if (!r.ok) {
     throw new ApiError(datos?.error?.mensaje ?? "Ocurrió un error.", r.status, datos?.error?.campos ?? {})
   }
-  return datos as T
+  return { status: r.status, datos }
 }
 
 export const pesos = (v: number | null | undefined) =>
@@ -92,6 +101,46 @@ export type ItemSolicitud = {
   cantidad: number
   precio_unitario: number | null
   existencias?: number
+  /** Solo en la bandeja: con un pedido web, producto es el nombre que aceptó el cliente; este es el de hoy si cambió (BR-21) */
+  producto_hoy?: string | null
+  /** Solo en la bandeja: unidades que apartan los pedidos web activos de otras solicitudes, y cuántas son de pedidos confirmados */
+  reservado_otros?: number
+  reservado_otros_confirmado?: number
+}
+
+/** Pedido web como lo ve el personal en una solicitud abierta. El teléfono lo escribió quien tenía el enlace (SR-34). */
+export type PedidoBandeja = {
+  entrega: "recoger" | "domicilio"
+  telefono: string | null
+  telefono_verificado: boolean
+  municipio: string | null
+  direccion: string | null
+  notas: string | null
+  creado_en: string
+  reservado_hasta: string
+  reserva_vencida: boolean
+  confirmado_en: string | null
+}
+
+/** Pedido web como lo ve el cliente: sin teléfono, municipio, dirección ni notas. */
+export type PedidoCliente = {
+  estado: "recibido" | "confirmado" | "entregado" | "cancelado"
+  entrega: "recoger" | "domicilio"
+  creado_en: string
+  reservado_hasta: string
+}
+
+/** Respuesta de GET y POST /api/pedido (app/reglas/pedidos.py, vista). plazo solo llega en el POST y mientras esté recibido. */
+export type VistaPedido = {
+  codigo: string | null
+  estado: SolicitudBandeja["estado"]
+  total: number | null
+  vigencia_hasta: string | null
+  items: ItemSolicitud[]
+  puede_pedir: boolean
+  motivo?: "ya_pedida" | "cerrada" | "sin_precio" | "whatsapp" | "vencida" | "sin_unidades"
+  pedido?: PedidoCliente
+  plazo?: string
 }
 
 export type SolicitudBandeja = {
@@ -119,6 +168,11 @@ export type SolicitudBandeja = {
   tiene_conversacion: number
   cliente: string
   segmento: string
+  // condicion_pago, dias_credito y pedido faltan mientras responde una API anterior al pedido web (despliegue en curso)
+  condicion_pago?: string
+  dias_credito?: number
+  /** null sin pedido web y en las cerradas */
+  pedido?: PedidoBandeja | null
   correo: string | null
   /** 1 si alguien del equipo guardó el borrador: ya no es el texto de la IA */
   borrador_editado: number

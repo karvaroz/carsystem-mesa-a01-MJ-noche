@@ -16,7 +16,7 @@ Es preparación previa al bootcamp, permitida por la decisión K-2: **no contien
 | [adr/ADR-002](adr/ADR-002-publicacion.md) | Dónde se publica (propuesto: local + OCI opcional) | ídem |
 | [adr/ADR-003](adr/ADR-003-integraciones-salientes.md) | Gemini y Make solo desde la API, con un webhook y un router | ídem |
 
-**Propuesta posterior:** [pedido-web.md](pedido-web.md) (`DESIGN-FICHA-01` y `DESIGN-PEDIDO-WEB-01`, 2026-12-02): ficha de producto y pedido en la web. Aprobada por el dueño en la conversación; no está implementada.
+**Propuesta posterior:** [pedido-web.md](pedido-web.md) (`DESIGN-FICHA-01` y `DESIGN-PEDIDO-WEB-01`, 2026-12-02): ficha de producto y pedido en la web. Aprobada por el dueño (APR-PEDIDO-WEB-01) e implementada en el código; **sin desplegar** ([guía](../despliegue-operacion.md#publicar-el-pedido-web)).
 
 ## Comprobación cruzada (ARC-DES-011)
 

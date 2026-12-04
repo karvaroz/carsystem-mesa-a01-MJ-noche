@@ -44,6 +44,14 @@ def siguiente_apertura(momento: datetime, festivos: Festivos) -> datetime:
     raise RuntimeError("Horario sin días hábiles")
 
 
+def cierre_siguiente_dia(momento: datetime, festivos: Festivos) -> datetime:
+    """Hora de cierre del siguiente día de atención: hasta cuándo se apartan las unidades de un pedido web (PD-03)."""
+    dia = momento.astimezone(BOGOTA).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    while not (horas := turno(dia.date(), festivos)):  # termina: los festivos son un conjunto finito
+        dia += timedelta(days=1)
+    return dia + timedelta(hours=horas[1])
+
+
 def llamar_antes_de(momento: datetime, festivos: Festivos) -> datetime:
     """En horario: 15 minutos después. Fuera de horario: la siguiente apertura (7:30)."""
     if en_horario(momento, festivos):
