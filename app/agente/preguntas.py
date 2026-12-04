@@ -1,4 +1,4 @@
-"""Preguntas de producto de un número sin cotización (docs/superpowers/specs/2026-12-03-preguntas-de-producto-design.md).
+"""Preguntas de producto de WhatsApp (docs/superpowers/specs/2026-12-03-preguntas-de-producto-design.md).
 
 Sin IA: el mensaje solo se compara en memoria con el catálogo y el texto lo arma la API, con datos que la web ya publica.
 """
@@ -66,14 +66,16 @@ def _vehiculo(conn, palabras: list[str]) -> tuple[str | None, str | None, int | 
     return marca, linea, anio
 
 
-def responder(conn, texto: str, catalogo: str) -> str | None:
-    """Texto con hasta MAXIMO productos que el mensaje nombra, o None si no nombra ninguno."""
+def buscar(conn, texto: str, vehiculo: tuple = (None, None, None)) -> list[tuple[dict, str]]:
+    """Hasta MAXIMO productos que el mensaje nombra, cada uno con su línea de texto. `vehiculo` (marca, línea, año)
+    es el de la cotización: filtra solo si el mensaje no nombra uno."""
     palabras = _palabras(texto)
     elegidos = _nombrados(palabras, productos_publicos(conn, None, None))
     if not elegidos:
-        return None
+        return []
 
-    marca, linea, anio = _vehiculo(conn, palabras)
+    nombrado = _vehiculo(conn, palabras)
+    marca, linea, anio = nombrado if nombrado[0] else vehiculo
     notas = {}
     if marca:
         compat = compatibilidades_que_aplican(conn, marca, linea, anio)
@@ -84,10 +86,45 @@ def responder(conn, texto: str, catalogo: str) -> str | None:
                 dudosa = linea is None or all(c["requiere_asesor"] for c in suyas)
                 notas[p["sku"]] = " · un asesor confirma si le sirve" if dudosa else ""
         elegidos = [p for p in elegidos if p["sku"] in notas]
-    if not elegidos:
+    return [(p, f"{p['producto']} ({p['sku']}): {'disponible' if p['disponible'] else 'sin existencias'},"
+                f" precio de lista {pesos(p['precio_cop'])}{notas.get(p['sku'], '')}") for p in elegidos[:MAXIMO]]
+
+
+HORARIO = "Atendemos de lunes a viernes de 7:30 a. m. a 6:00 p. m. y sábados hasta la 1:00 p. m."
+# Palabras ya normalizadas (sin tildes y en singular). El orden decide cuando el mensaje trae varias.
+_TEMAS = (
+    ({"garantia"}, "La garantía depende del producto. Dime qué repuesto es y te digo cuántos meses tiene."),
+    ({"horario", "abierto", "abren", "cierran"}, HORARIO),
+    ({"asesor", "persona", "humano", "vendedor", "llamar", "llamen"},
+     "Para que un asesor te atienda, arma tu cotización en {catalogo} y toca «Seguir por WhatsApp». " + HORARIO),
+    ({"vinculada", "vinculado", "estado", "pedido"},
+     "Para ver una cotización, escríbeme su código (empieza por COT-). Si no la tienes, arma una en {catalogo}"),
+    ({"comprar", "cotizar", "cotizacion", "repuesto", "precio", "venden", "tienen", "catalogo", "disponible"},
+     "¡Claro! Manejamos: {categorias}. Dime qué pieza buscas y la marca, línea y año de tu carro."),
+    ({"hola", "buena", "bueno", "saludo", "hey"},
+     "¡Hola! Soy el asistente de Carsystem. Puedo decirte precios y disponibilidad, garantía y horario. "
+     "¿Qué repuesto buscas y para qué carro?"),
+)
+
+
+def tema(conn, texto: str, catalogo: str) -> str | None:
+    """Respuesta fija a una consulta que no nombra un producto, o None."""
+    palabras = set(_palabras(texto))
+    for claves, respuesta in _TEMAS:
+        if palabras & claves:
+            categorias = sorted({p["categoria"] for p in productos_publicos(conn, None, None)})
+            return respuesta.format(catalogo=catalogo, categorias=", ".join(categorias))
+    return None
+
+
+def responder(conn, texto: str, catalogo: str, vehiculo: tuple = (None, None, None)) -> str | None:
+    """Lista de los productos que el mensaje nombra, o None si no nombra ninguno."""
+    encontrados = buscar(conn, texto, vehiculo)
+    if not encontrados:
         return None
-    lineas = [f"• {p['producto']} ({p['sku']}): {'disponible' if p['disponible'] else 'sin existencias'},"
-              f" precio de lista {pesos(p['precio_cop'])}{notas.get(p['sku'], '')}" for p in elegidos[:MAXIMO]]
-    return ("Esto encontré:\n" + "\n".join(lineas)
+    if "garantia" in _palabras(texto):
+        encontrados = [(p, f"{linea} · garantía {p['garantia_meses']} meses") for p, linea in encontrados]
+    return ("Esto encontré:\n" + "\n".join(f"• {linea}\n  Pídelo aquí: {catalogo}repuesto/?sku={p['sku']}"
+                                              for p, linea in encontrados)
             + "\nAl cotizar confirma que le sirva a tu vehículo."
             + f"\nPara tu precio final y comprar, cotiza en {catalogo} y toca «Seguir por WhatsApp».")
