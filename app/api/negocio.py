@@ -11,6 +11,7 @@ from app.api.solicitudes import bloquear_altas, correo_de_otro, exigir_ley_1581,
 from app.auth.seguridad import requiere_rol
 from app.db.conexion import auditar, fila, filas, transaccion
 from app.deps import obtener_cfg, obtener_conn
+from app.ia import gemini
 from app.ia.gemini import menciona_precio
 from app.integraciones import seguimiento
 
@@ -216,3 +217,9 @@ def editar_pregunta(pid: int, datos: Pregunta, conn=Depends(obtener_conn), u=Dep
                      (datos.pregunta, datos.respuesta, datos.activo, int(texto_nuevo), pid))
         auditar(conn, u["id"], "editar_pregunta", "conocimiento", pid, antes, datos.model_dump())
     return {"id": pid}
+
+
+@router.get("/instrucciones-ia")
+def instrucciones(u=Depends(gerencia)):
+    """Las de las respuestas sugeridas en la bandeja. Se lee el mismo archivo que usa la IA, en cada petición."""
+    return {"archivo": gemini.PROMPT.name, "texto": gemini.PROMPT.read_text(encoding="utf-8")}

@@ -1,5 +1,6 @@
 "use client"
 
+import Image from "next/image"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 
@@ -45,6 +46,7 @@ const GERENCIA = [
     { href: "/gerencia/conocimiento/", texto: "Preguntas de la IA" },
     { href: "/gerencia/usuarios/", texto: "Usuarios" },
     { href: "/gerencia/auditoria/", texto: "Auditoría" },
+    { href: "/gerencia/diagnostico/", texto: "Diagnóstico" },
   ] },
 ]
 const boton = "flex h-10 items-center gap-2 rounded-xl border border-line bg-white px-3 text-sm font-semibold text-navy hover:border-[#c9d5df]"
@@ -79,9 +81,8 @@ export function Encabezado() {
       </div>
       <header className="border-b border-line bg-white">
         <div className="mx-auto flex max-w-[1240px] flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 sm:px-7 md:gap-x-8 md:py-3.5">
-          <Link href="/" className="flex items-center gap-2.5" aria-label="Carsystem 360, inicio">
-            <span aria-hidden className="grid size-9 place-items-center rounded-xl bg-amber text-lg md:size-10 md:text-xl font-black text-navy shadow-[inset_0_-3px_0_rgba(0,0,0,.12)]">C</span>
-            <span className="text-lg font-extrabold tracking-tight text-navy md:text-xl">Carsystem <span className="font-semibold text-[#6d7d8d]">360</span></span>
+          <Link href="/" className="flex items-center" aria-label="Carsystem 360, inicio">
+            <Image src="/logo-carsystem-360.png" alt="" width={483} height={240} priority className="h-11 w-auto md:h-14" />
           </Link>
           <nav aria-label="Navegación principal" className="order-3 -mx-2 flex basis-full items-center justify-between text-[13px] sm:text-sm font-semibold text-[#526477] md:order-none md:mx-0 md:flex-1 md:basis-auto md:gap-1">
             {enlaces.map((e) => (

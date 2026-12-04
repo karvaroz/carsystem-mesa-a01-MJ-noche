@@ -17,7 +17,7 @@ Revisión de todas las rutas de la exportación de Next.js, con la aplicación c
 | `/gerencia/usuarios/` | gerencia | Alta, activación y rol de usuarios | `/api/usuarios` | — |
 | `/gerencia/auditoria/` | gerencia | Quién cambió qué y cuándo | `GET /api/auditoria` | — |
 | `/_not-found` | — | 404 | — | Página por defecto de Next.js (en inglés) |
-| `/api/docs` | — | Documentación de la API (Swagger, para el jurado) | — | Fuera de la interfaz |
+| `/api/docs` | — | Documentación de la API (Swagger, para el jurado). Solo en la ejecución local: con HTTPS (AWS) no se publica (SR-30) | — | Fuera de la interfaz |
 
 ## 2. Hallazgos priorizados
 

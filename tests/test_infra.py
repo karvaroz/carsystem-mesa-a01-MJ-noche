@@ -26,10 +26,18 @@ def test_csp_de_cloudfront_igual_a_la_constante():
     assert _csp_de_cloudfront() == CSP_APP.format(fotos=" ${var.origen_imagenes}")
 
 
+def test_permisos_y_aislamiento_de_cloudfront_iguales_a_la_api():
+    # Sin base de datos: SR-30 exige los mismos valores en CloudFront (Terraform) y en la API.
+    from app.main import COOP, PERMISOS
+    texto = (RAIZ / "infra/modules/frontend/main.tf").read_text(encoding="utf-8")
+    valores = dict(re.findall(r'^\s*(permisos_app|coop_app)\s*=\s*"([^"\n]*)"', texto, re.MULTILINE))
+    assert valores == {"permisos_app": PERMISOS, "coop_app": COOP}
+
+
 def test_todo_reemplazo_de_servidores_conserva_el_anterior():
     """Sin preferencias, AWS termina el servidor mientras arranca el nuevo: con uno solo, la API queda caída."""
     preferencias = '''--preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200,"InstanceWarmup":420}\''''
-    for ruta in (".github/scripts/reemplazar-servidores.sh", "docs/despliegue.md"):
+    for ruta in (".github/scripts/reemplazar-servidores.sh", "docs/despliegue-operacion.md"):
         lineas = [x for x in (RAIZ / ruta).read_text(encoding="utf-8").splitlines() if "autoscaling start-instance-refresh" in x]
         assert lineas and all(x.count("autoscaling start-instance-refresh") == x.count(preferencias) for x in lineas), ruta
     # La espera tras arrancar debe superar el periodo de gracia: antes de que termine, AWS no mira la salud que informa el ALB.

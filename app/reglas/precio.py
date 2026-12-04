@@ -64,6 +64,10 @@ class TotalFueraDeRango(ValueError):
     """El total de la cotización no cabe en la base."""
 
 
+class ReferenciaInexistente(ValueError):
+    """Se pidió precio para un SKU que no está en el catálogo."""
+
+
 def _vigente(regla, ahora_iso: str) -> bool:
     """[vigente_desde, vigente_hasta): instantes UTC en texto ISO, comparables como texto. vigente_hasta es exclusivo:
     una regla "hasta el 31" se guarda hasta el 1 a las 00:00 (ver app/api/gerencia.py)."""
@@ -103,6 +107,8 @@ def cotizar(conn, cfg, segmento: str, items: list[dict]) -> tuple[list[Linea], i
             "SELECT p.precio_cop, e.costo_promedio_cop FROM productos p JOIN existencias e ON e.sku = p.sku WHERE p.sku = ?",
             (it["sku"],),
         ).fetchone()
+        if p is None:
+            raise ReferenciaInexistente(f"La referencia {it['sku']} no existe. Revise el SKU.")
         elegible = capacidad_pct(p["precio_cop"], p["costo_promedio_cop"], margen) >= CAPACIDAD_MINIMA_PCT
         filas.append((it, p, elegible))
     # El tramo sale de las referencias elegibles y se pide una sola vez; las demás no suman ni lo reciben.

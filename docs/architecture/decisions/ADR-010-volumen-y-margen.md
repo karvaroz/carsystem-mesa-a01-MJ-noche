@@ -33,9 +33,9 @@
 - **Costo.** Sin servicios ni dependencias nuevos: la página usa los componentes existentes.
 
 ## Cómo se revierte
-1. **Reglas, por tipo y valor y no por identificador:** desactive la regla de `margen_minimo` de 36,99 (vuelve a regir la anterior, si existe) y los tres tramos de `volumen`. El SQL exacto y su comprobación están en [despliegue](../../despliegue.md#publicar-el-descuento-por-volumen-y-la-página-marketing). La regla de margen no se edita en la interfaz; los tramos sí se pueden desactivar en *Precios y reglas*.
+1. **Reglas, por tipo y valor y no por identificador:** desactive la regla de `margen_minimo` de 36,99 (vuelve a regir la anterior, si existe) y los tres tramos de `volumen`. El SQL exacto y su comprobación están en [despliegue](../../despliegue-operacion.md#publicar-el-descuento-por-volumen-y-la-página-marketing). La regla de margen no se edita en la interfaz; los tramos sí se pueden desactivar en *Precios y reglas*.
 2. **La columna y el índice pueden quedarse:** no cambian ningún precio. La versión del esquema sigue en 8 y la migración no vuelve a sembrar datos.
-3. **Si hay que volver a la aplicación anterior,** siga los niveles 2 y 3 de «Revertir» en [despliegue](../../despliegue.md#revertir). La aplicación anterior funciona con la base en la versión 8. Volver solo la imagen deja la interfaz nueva sobre la API anterior.
+3. **Si hay que volver a la aplicación anterior,** siga los niveles 2 y 3 de «Revertir» en [despliegue](../../despliegue-operacion.md#revertir). La aplicación anterior funciona con la base en la versión 8. Volver solo la imagen deja la interfaz nueva sobre la API anterior.
 4. **Un respaldo anterior a v8 sigue siendo restaurable:** `scripts/respaldo.py` reaplica las migraciones y deja la base en la versión 8, con las reglas nuevas.
 5. **Límite conocido:** un respaldo tomado después de v8 no se restaura con código anterior a v8. Las filas de `volumen` violan su `reglas_precio_tipo_check`, la restauración falla y no queda nada a medias.
 

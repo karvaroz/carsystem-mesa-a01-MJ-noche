@@ -5,7 +5,7 @@
 ## Aprobación
 La dueña aprobó el diseño y pidió construir en la conversación del 2026-12-03. El registro **APR-PROD-01** (aprobadora Karina Vargas Rios; alcance DESIGN-PROD-01, TASK-PROD-01, TASK-PROD-02 y TASK-PROD-03; concedido el 2026-12-03; vence el 2026-12-13) lo transcribió Claude por instrucción expresa de la dueña; el texto está en la sección 13 de [DESIGN-PROD-01](../../design/DESIGN-PROD-01.md). El plazo de 10 días lo puso Claude y la dueña puede cambiarlo.
 
-**No autoriza** fusionar en `main`, migrar producción, aplicar Terraform ni desplegar: eso lo hace la dueña con los pasos de «Publicar la página Productos» en [despliegue.md](../../despliegue.md#publicar-la-página-productos) (GOV-AUTH-006). Hoy el código está construido en una rama y **no está publicado**.
+**No autoriza** fusionar en `main`, migrar producción, aplicar Terraform ni desplegar: eso lo hace la dueña con los pasos de «Publicar la página Productos» en [despliegue.md](../../despliegue-operacion.md#publicar-la-página-productos) (GOV-AUTH-006). Hoy el código está construido en una rama y **no está publicado**.
 
 ## Contexto
 Los productos solo entran con la carga inicial. La API puede insertar en `productos`, `existencias` y `compatibilidades`, pero no crear proveedores ni borrar compatibilidades. El trigger del margen mínimo actúa al actualizar el precio, no al insertar.

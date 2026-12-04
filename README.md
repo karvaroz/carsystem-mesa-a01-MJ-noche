@@ -2,6 +2,8 @@
 
 Catálogo de repuestos con cotización automática, descuento por volumen (1, 2 y 3 % desde $500.000, $1.000.000 y $2.000.000) y margen mínimo del 27 % del precio, bandeja del asesor con borrador de IA, cierre que descuenta existencias, tablero de indicadores, página *Marketing* para gerencia (campañas, segmentos de clientes, margen y punto de reorden) y ocho controles de seguridad. Objetivo: **reducir el tiempo de respuesta en la venta** (mediana actual 4 h).
 
+**MVP publicado:** https://di7x59mz5tbyq.cloudfront.net · equipo: `/login/` · resumen del despliegue: [docs/despliegue.md](docs/despliegue.md)
+
 ## Arranque (un solo comando)
 | Sistema | Comando |
 |---|---|
@@ -13,7 +15,7 @@ Base de datos PostgreSQL ([ADR-005](docs/architecture/decisions/ADR-005-postgres
 La primera vez el script crea `.env` desde `.env.example` y pide las contraseñas de los usuarios `gerencia` y `asesor`.
 Luego abra **http://127.0.0.1:8000** (equipo: `/login/`, documentación de la API: `/api/docs`).
 
-Alternativa con Docker y despliegue en AWS (guía y retiro): ver [docs/despliegue.md](docs/despliegue.md).
+Publicación en AWS: [docs/despliegue.md](docs/despliegue.md) (resumen para el jurado). Alternativa con Docker, pasos de despliegue y retiro: [docs/despliegue-operacion.md](docs/despliegue-operacion.md).
 
 ## Cómo probarlo (jurado)
 1. **Rama con existencias (H2):** en el catálogo elija Mazda · 3 · 2016 → "Solicitar precio" en FR-101 → complete el formulario → el precio aparece en segundos y Make envía el correo.
@@ -96,7 +98,7 @@ flowchart TB
 El diagrama omite el endpoint de gateway de S3, que evita pasar por el NAT el tráfico de los servidores hacia S3.
 
 ### Despliegue y monitoreo
-Un push nunca despliega. Una persona lanza el flujo [*Desplegar*](.github/workflows/desplegar.yml) sobre `main`, y este exige que el CI haya pasado para ese mismo commit. Terraform también se aplica a mano. Pasos y retiro: [docs/despliegue.md](docs/despliegue.md).
+Un push nunca despliega. Una persona lanza el flujo [*Desplegar*](.github/workflows/desplegar.yml) sobre `main`, y este exige que el CI haya pasado para ese mismo commit. Terraform también se aplica a mano. Pasos y retiro: [docs/despliegue-operacion.md](docs/despliegue-operacion.md).
 
 ```mermaid
 flowchart LR
@@ -165,11 +167,12 @@ python -m scripts.respaldo --probar     # respaldo + prueba de restauración (SE
 ## Estado
 - [x] Cotización automática, bandeja, tablero y agente de WhatsApp
 - [x] Infraestructura en AWS con Terraform y primer despliegue
-- [ ] Descuento por volumen, margen del 27 % y página *Marketing*: código listo ([ADR-010](docs/architecture/decisions/ADR-010-volumen-y-margen.md), [diseño](docs/design/DESIGN-MKT-01.md)). Antes de publicar falta: autorización de la dueña para fusionar y desplegar; respaldo, migración v8, `terraform apply` (ruta `/marketing`) y *Desplegar*, en ese orden ([guía](docs/despliegue.md#publicar-el-descuento-por-volumen-y-la-página-marketing)); leer la versión de la base de producción (hoy desconocida); y confirmar con el equipo si el costo promedio incluye IVA, porque de eso depende el 27 %. Sin verificar: el `ROAS_UMBRAL` de producción. Siguen sin aprobar la oferta de inauguración y Carsystem Puntos
-- [ ] Página *Productos* (crear y editar productos con sus fotos): código listo, **no publicado** ([ADR-011](docs/architecture/decisions/ADR-011-alta-de-productos.md), [diseño](docs/design/DESIGN-PROD-01.md)). Fusionada en `main`. Se publica junto con *Vendedores*, *PQR*, *Proveedores y festivos*, *Equipo* y *Proceso*: respaldo, migraciones v9 a v12, `terraform apply` y *Desplegar*, en ese orden ([guía](docs/despliegue.md#publicar-todo-lo-pendiente)); antes hay que leer la versión de la base de producción (la 8 o mayor, según el último despliegue, que exige la 8). Falta además subir una foto real, porque las pruebas simulan S3; y comprobar que el escenario de Make activo escapa `items[].producto` con `escapeHTML()`. Sin verificar: producción, un teléfono real, un lector de pantalla y S3 real
-- [ ] Página *PQR* (registrar, seguir y cerrar peticiones, quejas, reclamos y garantías): código listo, **no publicado** ([diseño](docs/design/DESIGN-TABLAS-01.md), parte 2). Trae la migración v10 y se publica junto con *Vendedores*, *Productos*, *Proveedores y festivos*, *Equipo* y *Proceso* ([guía](docs/despliegue.md#publicar-todo-lo-pendiente)).
-- [ ] Página *Proveedores y festivos*, y festivos descontados del plazo que promete el agente y de las horas hábiles: código listo, **no publicado** ([diseño](docs/design/DESIGN-TABLAS-01.md), parte 3, primera mitad). Trae la migración v11 y se publica con las anteriores ([guía](docs/despliegue.md#publicar-todo-lo-pendiente)). Hasta entonces, el agente publicado promete llamadas también en festivos
-- [ ] Páginas *Equipo* (personas, áreas y herramientas) y *Proceso* (las 9 etapas y sus responsables), y personas inactivas fuera de las PQR nuevas: código en esta rama, **no publicado** ([diseño](docs/design/DESIGN-TABLAS-01.md), parte 3, segunda mitad). Traen la migración v12 y dos rutas que exigen `terraform apply` antes de *Desplegar*, y se publican con lo anterior que falte ([guía](docs/despliegue.md#publicar-todo-lo-pendiente)). El pedido web también usa el número v12: el segundo en fusionarse toma la v13
+- [ ] Descuento por volumen, margen del 27 % y página *Marketing*: código listo ([ADR-010](docs/architecture/decisions/ADR-010-volumen-y-margen.md), [diseño](docs/design/DESIGN-MKT-01.md)). Antes de publicar falta: autorización de la dueña para fusionar y desplegar; respaldo, migración v8, `terraform apply` (ruta `/marketing`) y *Desplegar*, en ese orden ([guía](docs/despliegue-operacion.md#publicar-el-descuento-por-volumen-y-la-página-marketing)); leer la versión de la base de producción (hoy desconocida); y confirmar con el equipo si el costo promedio incluye IVA, porque de eso depende el 27 %. Sin verificar: el `ROAS_UMBRAL` de producción. Siguen sin aprobar la oferta de inauguración y Carsystem Puntos
+- [ ] Página *Productos* (crear y editar productos con sus fotos): código listo, **no publicado** ([ADR-011](docs/architecture/decisions/ADR-011-alta-de-productos.md), [diseño](docs/design/DESIGN-PROD-01.md)). Fusionada en `main`. Se publica junto con *Vendedores*, *PQR*, *Proveedores y festivos*, *Equipo*, *Proceso* y *Diagnóstico*: respaldo, migraciones v9 a v13, `terraform apply` y *Desplegar*, en ese orden ([guía](docs/despliegue-operacion.md#publicar-todo-lo-pendiente)); antes hay que leer la versión de la base de producción (la 8 o mayor, según el último despliegue, que exige la 8). Falta además subir una foto real, porque las pruebas simulan S3; y comprobar que el escenario de Make activo escapa `items[].producto` con `escapeHTML()`. Sin verificar: producción, un teléfono real, un lector de pantalla y S3 real
+- [ ] Página *PQR* (registrar, seguir y cerrar peticiones, quejas, reclamos y garantías): código listo, **no publicado** ([diseño](docs/design/DESIGN-TABLAS-01.md), parte 2). Trae la migración v10 y se publica junto con *Vendedores*, *Productos*, *Proveedores y festivos*, *Equipo*, *Proceso* y *Diagnóstico* ([guía](docs/despliegue-operacion.md#publicar-todo-lo-pendiente)).
+- [ ] Página *Proveedores y festivos*, y festivos descontados del plazo que promete el agente y de las horas hábiles: código listo, **no publicado** ([diseño](docs/design/DESIGN-TABLAS-01.md), parte 3, primera mitad). Trae la migración v11 y se publica con las anteriores ([guía](docs/despliegue-operacion.md#publicar-todo-lo-pendiente)). Hasta entonces, el agente publicado promete llamadas también en festivos
+- [ ] Páginas *Equipo* (personas, áreas y herramientas) y *Proceso* (las 9 etapas y sus responsables), y personas inactivas fuera de las PQR nuevas: código listo, **no publicado** ([diseño](docs/design/DESIGN-TABLAS-01.md), parte 3, segunda mitad). Fusionadas en `main`. Traen la migración v12 y dos rutas que exigen `terraform apply` antes de *Desplegar*, y se publican con lo anterior que falte ([guía](docs/despliegue-operacion.md#publicar-todo-lo-pendiente)).
+- [ ] Página *Diagnóstico* (los 46 problemas de datos, que gerencia marca como resueltos con una nota, y las 9 entrevistas), publicaciones de julio a septiembre en *Marketing* e instrucciones de la IA en *Preguntas de la IA*: código en esta rama, **no publicado** ([diseño](docs/design/DESIGN-TABLAS-01.md), parte 4). Trae la migración v13 y una ruta que exige `terraform apply` antes de *Desplegar*, y se publica con lo anterior que falte ([guía](docs/despliegue-operacion.md#publicar-todo-lo-pendiente)). El pedido web también usa el número v13: el segundo en fusionarse toma la v14
 - [ ] Fotos de productos y solicitudes, con subida directa a S3 (fase 2): código listo ([ADR-008](docs/architecture/decisions/ADR-008-fotos-s3.md)); faltan las migraciones v6 y v7, `terraform apply` y el despliegue
 - [ ] Retiro del entorno de AWS después de la evaluación
 

@@ -6,6 +6,7 @@ import { useCallback, useRef, useState } from "react"
 import { DialogoFormulario } from "@/components/dialogo-formulario"
 import { CargandoTabla, EstadoError } from "@/components/estados"
 import { useRecurso } from "@/components/recurso"
+import { ANCHO, AreaTexto, exigirTexto } from "@/components/texto-formulario"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -17,7 +18,7 @@ import {
 } from "@/lib/equipo"
 
 import { Entrada, Grupo } from "../productos/partes"
-import { ANCHO, AreaTexto, exigirTexto, FilaElegida, quitarYEnfocar } from "./partes"
+import { FilaElegida, quitarYEnfocar } from "./partes"
 
 const MAX_RESPONSABILIDADES = 20 // los topes de la API
 const MAX_HERRAMIENTAS = 40
