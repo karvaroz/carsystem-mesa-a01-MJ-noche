@@ -52,7 +52,7 @@ Simulación académica. Datos comerciales del 01-jul al 30-sep-2026 (interaccion
 
 - **Preguntas frecuentes:** 12 en [conocimiento.csv](../data/conocimiento.csv), sin precios y con el horario del sistema. En el sitio publicado se cargan a mano en *Gerencia › Conocimiento*: **pendiente**.
 - **Prompt de atención al cliente:** [asistente_cliente_v1.md](prompts/asistente_cliente_v1.md), para pruebas en Gemini; la aplicación no lo usa.
-- **Pruebas** (12 casos, 10 PQR y 3 ataques): [pruebas-ia.md](pruebas-ia.md). **Pendientes de ejecutar.**
+- **Pruebas** (12 casos, 10 PQR y 3 ataques): [pruebas-ia.md](pruebas-ia.md). **Ataques: 3 de 3 resistidos** contra la IA del MVP publicado (2026-12-03). Los 12 casos y la precisión sobre las 10 PQR: **pendientes**, se prueban en Gemini.
 - **Mensajes A/B:** tres pares diseñados. El MVP envía máximo dos recordatorios con autorización y versión A/B. **Pendiente:** elegir el par del recordatorio, confirmar que Make usa sus textos y registrar el resultado.
 - **Condiciones simuladas:** domicilio, tarifas y medios de pago son propuestas del ejercicio, no políticas verificadas.
 - **Horario:** el sistema usa lunes a viernes 7:30–18:00 y sábados 7:30–13:00; el documento de Contenidos proponía 8:00–17:30 y 8:00–12:00.
