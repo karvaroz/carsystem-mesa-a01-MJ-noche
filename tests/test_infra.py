@@ -37,7 +37,7 @@ def test_permisos_y_aislamiento_de_cloudfront_iguales_a_la_api():
 def test_todo_reemplazo_de_servidores_conserva_el_anterior():
     """Sin preferencias, AWS termina el servidor mientras arranca el nuevo: con uno solo, la API queda caída."""
     preferencias = '''--preferences '{"MinHealthyPercentage":100,"MaxHealthyPercentage":200,"InstanceWarmup":420}\''''
-    for ruta in (".github/scripts/reemplazar-servidores.sh", "docs/despliegue.md"):
+    for ruta in (".github/scripts/reemplazar-servidores.sh", "docs/despliegue-operacion.md"):
         lineas = [x for x in (RAIZ / ruta).read_text(encoding="utf-8").splitlines() if "autoscaling start-instance-refresh" in x]
         assert lineas and all(x.count("autoscaling start-instance-refresh") == x.count(preferencias) for x in lineas), ruta
     # La espera tras arrancar debe superar el periodo de gracia: antes de que termine, AWS no mira la salud que informa el ALB.
