@@ -62,7 +62,7 @@ La nube se describe en [Infraestructura en la nube](#infraestructura-en-la-nube)
 | Prueba A/B | Dos versiones del recordatorio, medidas en `KPI-09` |
 | Ataques a la IA | Pruebas automáticas de montos inventados y de borradores con precio |
 
-**No está en el repositorio:** `docs/negocio.md`, las piezas de Canva, el lanzamiento, las plantillas y diagramas del equipo, la medición de precisión de la IA y el informe con la recomendación firmada.
+El análisis de negocio está en [`docs/negocio.md`](docs/negocio.md), con los enlaces a las piezas de Canva. Los demás materiales del equipo están en la carpeta de Drive del equipo. **Pendiente:** la recomendación firmada.
 
 ### 5. Aportes y trabajo en equipo (15 %)
 
