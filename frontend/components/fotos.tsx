@@ -49,7 +49,7 @@ export function Portada({ fotos = [], nombre, ilustracion }: { fotos?: Foto[]; n
   return (
     <>
       <button type="button" onClick={() => setAbierto(true)} aria-label={`Ver fotos de ${nombre}`} className="absolute inset-0">
-        <Image src={primera.url} alt="" fill className="object-cover" onError={() => setFallida(primera.url)} />
+        <Image src={primera.url} alt="" fill className="object-contain bg-white" onError={() => setFallida(primera.url)} />
       </button>
       <Visor fotos={fotos} nombre={nombre} abierto={abierto} cerrar={() => setAbierto(false)} />
     </>
