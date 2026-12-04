@@ -11,7 +11,7 @@ Catálogo de repuestos con cotización automática, descuento por volumen (1, 2 
 | [El flujo funciona](#1-el-flujo-funciona-25-) | 25 % | Recorrido completo sobre la API y PostgreSQL, publicado en AWS | La prueba no anunciada no se puede anticipar |
 | [Tablero e indicadores](#2-tablero-e-indicadores-15-) | 15 % | Línea base y meta en `/indicadores/` y en Power BI | Metas de algunos indicadores sin definir |
 | [Seguridad y nube](#3-seguridad-y-nube-15-) | 15 % | Ocho controles, AWS con Terraform, claves fuera del código | Confirmar MFA de la cuenta de AWS |
-| [Frente de negocio](#4-frente-de-negocio-15-) | 15 % | Página *Marketing*, RFM, prueba A/B, precios con margen mínimo | Piezas e informe del equipo de negocio |
+| [Frente de negocio](#4-frente-de-negocio-15-) | 15 % | Página *Marketing*, RFM, prueba A/B, precios con margen mínimo | Recomendación firmada |
 | [Aportes y trabajo en equipo](#5-aportes-y-trabajo-en-equipo-15-) | 15 % | Integrantes, pull requests y CI | Llenar la tabla de aportes |
 | [Uso responsable de la IA](#6-uso-responsable-de-la-ia-10-) | 10 % | La IA no fija precios y su salida se valida | Declarar los tres ejemplos corregidos |
 | [Ejecución reproducible](#7-ejecución-reproducible-5-) | 5 % | `iniciar.bat` o `./iniciar.sh` | Falta ensayarlo en Windows |
