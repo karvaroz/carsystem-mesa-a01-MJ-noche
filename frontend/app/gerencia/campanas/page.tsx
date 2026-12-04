@@ -1,7 +1,9 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
 import { useState } from "react"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { useAvisos } from "@/components/avisos"
 import { CargandoTabla, EstadoError, SinPermiso } from "@/components/estados"
 import { Insignia } from "@/components/insignia"
@@ -14,6 +16,11 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { api, dia, pesos } from "@/lib/api"
+
+const PASOS: DriveStep[] = [
+  { popover: { title: "Campañas", description: "«Nueva campaña» la registra con sus fechas e inversión." } },
+  { element: "#contenido table", popover: { title: "Cada campaña tiene su enlace", description: "«Copiar enlace» para publicarla: quien cotice desde él queda atribuido a la campaña." } },
+]
 
 type Campana = { id: string; nombre: string; canal: string; tipo: string; fecha_inicio: string; fecha_fin: string; objetivo: string | null; inversion_cop: number; editable: number }
 const TIPOS = ["Pauta", "Orgánico", "Difusión", "Perfil local"]
@@ -78,7 +85,7 @@ export default function Campanas() {
   if (r.estado === "sin_permiso") return <Pagina titulo="Campañas" migas={migas}><SinPermiso /></Pagina>
   return (
     <Pagina titulo="Campañas" migas={migas} descripcion="Cada campaña tiene un enlace: quien cotiza desde él queda atribuido. Los resultados están en Gerencia › Resultados."
-      acciones={<Button variant="acento" onClick={() => setAbierta(NUEVA)}>Nueva campaña</Button>}>
+      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_campanas" /><Button variant="acento" onClick={() => setAbierta(NUEVA)}>Nueva campaña</Button></>}>
       {r.estado === "cargando" && !lista && <CargandoTabla />}
       {r.estado === "error" && <EstadoError mensaje={r.mensaje} reintentar={r.recargar} />}
       {lista && (

@@ -1,12 +1,18 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
 import Link from "next/link"
 import { useEffect, useState } from "react"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { Pagina } from "@/components/pagina"
 import { mensajeDe } from "@/components/recurso"
 import { buttonVariants } from "@/components/ui/button"
 import { api } from "@/lib/api"
+
+const PASOS: DriveStep[] = [
+  { element: "#contenido [role=\"status\"]", popover: { title: "Baja de mensajes", description: "Al abrir el enlace del correo la baja se hace sola. Aquí ve si quedó lista o si hubo un error." } },
+]
 
 type Estado = { tipo: "procesando" } | { tipo: "ok" } | { tipo: "error"; mensaje: string }
 
@@ -19,7 +25,7 @@ export default function Baja() {
       .catch((e) => setEstado({ tipo: "error", mensaje: mensajeDe(e) }))
   }, [])
   return (
-    <Pagina titulo="Mensajes de seguimiento" ancho="estrecho">
+    <Pagina titulo="Mensajes de seguimiento" ancho="estrecho" acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_baja" />}>
       <div role="status" className="grid gap-3 rounded-2xl border border-line bg-white p-6">
         {estado.tipo === "procesando" && <p>Procesando su solicitud…</p>}
         {estado.tipo === "ok" && <>

@@ -1,7 +1,9 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
 import { useState } from "react"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { useAvisos } from "@/components/avisos"
 import { useConfirmar } from "@/components/confirmar"
 import { CargandoTabla, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
@@ -12,6 +14,11 @@ import { TablaDatos } from "@/components/tabla-datos"
 import { Button } from "@/components/ui/button"
 import { api, fecha } from "@/lib/api"
 import { avisoDesactivar, type Vendedor } from "@/lib/vendedores"
+
+const PASOS: DriveStep[] = [
+  { popover: { title: "Vendedores", description: "Reciben por turnos las compras que los clientes confirman por WhatsApp." } },
+  { element: "#contenido table", popover: { title: "Quién recibe", description: "«Desactivar» saca a alguien de los turnos y «Activar» lo devuelve." } },
+]
 
 const migas = [{ texto: "Gerencia", href: "/gerencia/" }, { texto: "Vendedores" }]
 const cargar = () => api<Vendedor[]>("GET", "/api/vendedores")
@@ -41,7 +48,7 @@ export default function Vendedores() {
   })
 
   return (
-    <Pagina titulo="Vendedores" migas={migas} descripcion="Reciben por turnos las compras que los clientes confirman por WhatsApp.">
+    <Pagina titulo="Vendedores" migas={migas} descripcion="Reciben por turnos las compras que los clientes confirman por WhatsApp." acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_vendedores" />}>
       {r.estado === "cargando" && !filas.length && <CargandoTabla filas={3} />}
       {r.estado === "error" && <EstadoError mensaje={r.mensaje} reintentar={r.recargar} />}
       {r.estado === "listo" && filas.length === 0 && <EstadoVacio titulo="No hay vendedores cargados" texto="Se toman de la configuración al arrancar la aplicación." />}

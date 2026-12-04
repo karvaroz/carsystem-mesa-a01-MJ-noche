@@ -1,7 +1,9 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
 import { useCallback, useRef, useState } from "react"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { useAvisos } from "@/components/avisos"
 import { useConfirmar } from "@/components/confirmar"
 import { CargandoTabla, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
@@ -19,6 +21,12 @@ import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { api, ApiError, type Cliente } from "@/lib/api"
 import { cn } from "@/lib/utils"
+
+const PASOS: DriveStep[] = [
+  { popover: { title: "Clientes", description: "«Nuevo cliente» lo registra, con su autorización de datos." } },
+  { element: "#contenido input[type=\"search\"]", popover: { title: "Busque primero", description: "Por nombre, código o ciudad, para no repetir un cliente." } },
+  { element: "#contenido table", popover: { title: "La cartera", description: "Tipo, ciudad, forma de pago y correo. «Editar» corrige los datos." } },
+]
 
 const migas = [{ texto: "Gerencia", href: "/gerencia/" }, { texto: "Clientes" }]
 
@@ -108,7 +116,7 @@ export default function Clientes() {
   if (r.estado === "sin_permiso" || usuario?.rol === "asesor") return <Pagina titulo="Clientes" migas={migas}><SinPermiso /></Pagina>
   return (
     <Pagina titulo="Clientes" migas={migas} descripcion="Cree clientes o corrija su tipo, ciudad, forma de pago y correo. También se crean solos con su primera cotización."
-      acciones={<Button variant="acento" onClick={(e) => abrir(e.currentTarget, "nuevo")}>Nuevo cliente</Button>}>
+      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_clientes" /><Button variant="acento" onClick={(e) => abrir(e.currentTarget, "nuevo")}>Nuevo cliente</Button></>}>
       <form onSubmit={(e) => { e.preventDefault(); setBuscado(texto.trim()) }}>
         <BarraHerramientas resultado={lista ? (lista.length === 100 ? "Primeros 100: afine la búsqueda" : `${lista.length} ${lista.length === 1 ? "cliente" : "clientes"}`) : undefined}>
           <input type="search" maxLength={80} value={texto} onChange={(e) => setTexto(e.target.value)} aria-label="Buscar cliente"

@@ -1,5 +1,7 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
+import { BotonGuia } from "@/components/boton-guia"
 import { SinPermiso } from "@/components/estados"
 import { Pagina } from "@/components/pagina"
 import { usePestana } from "@/components/pestana"
@@ -11,6 +13,11 @@ import type { Area, Herramienta, Persona } from "@/lib/equipo"
 import { PestanaAreas } from "./areas"
 import { PestanaHerramientas } from "./herramientas"
 import { PestanaPersonas } from "./personas"
+
+const PASOS: DriveStep[] = [
+  { element: "#contenido [role=\"tablist\"]", popover: { title: "Tres vistas", description: "Personas, áreas y herramientas de la empresa." } },
+  { element: "#contenido [role=\"tabpanel\"][data-state=\"active\"]", popover: { title: "El detalle", description: "El contenido de la pestaña elegida." } },
+]
 
 const PESTANAS = ["personas", "areas", "herramientas"]
 const TITULO = "Equipo"
@@ -29,7 +36,7 @@ export default function Equipo() {
 
   if ([personas, areas, herramientas].some((r) => r.estado === "sin_permiso")) return <Pagina titulo={TITULO} migas={migas}><SinPermiso /></Pagina>
   return (
-    <Pagina titulo={TITULO} migas={migas}>
+    <Pagina titulo={TITULO} migas={migas} acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_equipo" />}>
       <Tabs value={pestana} onValueChange={elegirPestana}>
         <TabsList aria-label={TITULO}>
           <TabsTrigger value="personas">Personas</TabsTrigger>
