@@ -156,16 +156,19 @@ export default function Marketing() {
               <span role="status" className="text-xs text-[#4e6072] md:ml-auto">{r.estado === "cargando" ? "Cargando… Se ven datos" : r.estado === "error" ? "No se pudo actualizar. Se ven datos" : "Datos"} hasta el {dia(d.corte)}</span>
               {r.estado === "error" && <Button size="sm" variant="outline" onClick={r.recargar}>Reintentar</Button>}
             </div>
-            <TablaDatos titulo="Segmentos de clientes" filas={conTotal(d.segmentos)} clave={(g) => g.grupo} claseFila={(g) => (g.grupo === "Total" ? "bg-[#f8fafc] font-bold" : undefined)} columnas={[
-              { titulo: "Grupo", anchoMovil: true, celda: (g) => <span><b className="text-navy">{g.grupo}</b>{REGLAS[g.grupo] && <span className={cifra}>{REGLAS[g.grupo]}</span>}</span> },
-              { titulo: "Clientes", celda: (g) => g.clientes, numerica: true },
-              { titulo: "Compras", celda: (g) => g.compras, numerica: true },
-              { titulo: "Valor", celda: (g) => pesos(g.valor_cop), numerica: true },
-              { titulo: "% del valor", celda: (g) => pct(g.valor_pct), numerica: true },
-              { titulo: "Cotizaciones", celda: (g) => g.cotizaciones, numerica: true },
-              { titulo: "Ganadas", celda: (g) => g.ganadas, numerica: true },
-              { titulo: "Conversión", celda: (g) => pct(g.conversion_pct), numerica: true },
-            ]} />
+            {/* Son ocho columnas: en una tableta solo caben con menos espacio entre ellas. */}
+            <div className="md:max-lg:[&_td]:px-1.5 md:max-lg:[&_th]:px-1.5 md:max-lg:[&_th]:whitespace-normal">
+              <TablaDatos titulo="Segmentos de clientes" filas={conTotal(d.segmentos)} clave={(g) => g.grupo} claseFila={(g) => (g.grupo === "Total" ? "bg-[#f8fafc] font-bold" : undefined)} columnas={[
+                { titulo: "Grupo", anchoMovil: true, celda: (g) => <span><b className="text-navy">{g.grupo}</b>{REGLAS[g.grupo] && <span className={cifra}>{REGLAS[g.grupo]}</span>}</span> },
+                { titulo: "Clientes", celda: (g) => g.clientes, numerica: true },
+                { titulo: "Compras", celda: (g) => g.compras, numerica: true },
+                { titulo: "Valor", celda: (g) => pesos(g.valor_cop), numerica: true },
+                { titulo: "% del valor", celda: (g) => pct(g.valor_pct), numerica: true },
+                { titulo: "Cotizaciones", celda: (g) => g.cotizaciones, numerica: true },
+                { titulo: "Ganadas", celda: (g) => g.ganadas, numerica: true },
+                { titulo: "Conversión", celda: (g) => pct(g.conversion_pct), numerica: true },
+              ]} />
+            </div>
             <h3 className="mt-5 mb-3 font-bold text-navy">Clientes por grupo</h3>
             {clientes.length ? (
               <TablaDatos titulo="Clientes por grupo" filas={clientes} clave={(c) => c.cliente_id} columnas={[
