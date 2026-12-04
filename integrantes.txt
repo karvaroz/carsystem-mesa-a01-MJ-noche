@@ -1,4 +1,4 @@
-Mesa: carsystem-mesa-a01
+Mesa: carsystem-mesa-a01-MJ-noche
 
 Integrantes:
 - María Camila Sánchez Cortés
@@ -11,7 +11,7 @@ Integrantes:
 URL del MVP: https://di7x59mz5tbyq.cloudfront.net
 Ingreso del equipo: https://di7x59mz5tbyq.cloudfront.net/login/
 URL de la API: https://di7x59mz5tbyq.cloudfront.net/api/
-Repositorio: https://github.com/karvaroz/carsystem-mesa-a01
+Repositorio: https://github.com/karvaroz/carsystem-mesa-a01-MJ-noche
 Alternativa local (un comando): iniciar.bat (Windows) o ./iniciar.sh (Linux/macOS), ver README.
 
 Usuarios de prueba: uno por rol, se entregan por el formulario docente, nunca en este repositorio.
