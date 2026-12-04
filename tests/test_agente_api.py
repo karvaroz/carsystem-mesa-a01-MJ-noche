@@ -100,6 +100,7 @@ def test_pregunta_de_producto_responde_nombre_disponibilidad_y_precio_de_lista(a
     assert "Pastillas de freno delanteras (FR-101): disponible, precio de lista $128.000" in t
     assert "FR-102" not in t  # solo las que más palabras comparten
     assert "Seguir por WhatsApp" in t and "http://127.0.0.1:8000/" in t
+    assert "Pídelo aquí: http://127.0.0.1:8000/repuesto/?sku=FR-101\n" in t  # camino directo a la compra
     assert "costo" not in t.lower() and "unidades" not in t.lower()
 
 
@@ -154,7 +155,25 @@ def test_pregunta_muestra_maximo_cinco(api):
     assert t.count("precio de lista") == 5
 
 
-@pytest.mark.parametrize("texto", ["Hola, quiero cotizar un repuesto", "hola", "de del para",
+@pytest.mark.parametrize("texto, parte", [
+    ("Hola", "¿Qué repuesto buscas"), ("Hola, quiero cotizar un repuesto", "Manejamos: Eléctrico, Filtros"),
+    ("¿A qué horario atienden?", "7:30 a. m."), ("tienen garantía?", "depende del producto"),
+    ("quiero hablar con un asesor", "Para que un asesor"), ("Cuál está vinculada a este número de WhatsApp", "COT-"),
+    ("garantía de la batería", "(EL-401): disponible, precio de lista $385.000 · garantía 12 meses")])
+def test_sin_cotizacion_responde_consultas_frecuentes(api, texto, parte):
+    assert parte in pregunta(api, texto)
+
+
+def test_cotizacion_en_revision_tambien_responde_productos_y_horario(api):
+    cot = cotizacion(api, items=[{"sku": "EL-401", "cantidad": 1}])  # exige asesor: queda en revisión
+    revision = f"Un asesor está revisando tu cotización {cot['codigo']}"
+    assert mensaje(api, f"Hola {cot['codigo']}")["texto_fijo"].startswith(revision)
+    for texto, parte in (("tienen pastillas?", None), ("amortiguadores", "SU-301"), ("horario", "7:30")):
+        t = mensaje(api, texto)["texto_fijo"]
+        assert revision in t and (parte is None or parte in t), t
+
+
+@pytest.mark.parametrize("texto", ["de del para",
                                    "disco de freno para chevrolet sail", "' OR 1=1 --", "%"])
 def test_pregunta_sin_coincidencias_deja_el_texto_de_siempre(api, texto):
     t = pregunta(api, texto)
@@ -166,6 +185,19 @@ def test_con_cotizacion_vinculada_la_pregunta_sigue_en_la_conversacion(api):
     mensaje(api, f"Hola {cot['codigo']}")
     r = mensaje(api, "¿tienen pastillas de freno?")
     assert r["modo"] == "conversacion" and r["codigo"] == cot["codigo"]
+
+
+def test_con_cotizacion_vinculada_la_ia_ve_el_producto_que_nombra(api):
+    cot = cotizacion(api)
+    mensaje(api, f"Hola {cot['codigo']}")
+    r = mensaje(api, "que tienes disponible en baterias")
+    (nota,) = json.loads(r["contexto_json"])["notas"]
+    assert "Batería 12V 60Ah (EL-401): disponible, precio de lista $385.000 · un asesor confirma si le sirve" in nota
+    s = salida(api, cot["codigo"], "Sí: Batería 12V 60Ah, precio de lista $385.000.")
+    assert s["texto_final"] == "Sí: Batería 12V 60Ah, precio de lista $385.000."
+    # Lo que ya está en la cotización o no se nombra no agrega nota.
+    for texto in ("¿y el filtro de aire?", "si que tienes disponible"):
+        assert json.loads(mensaje(api, texto)["contexto_json"])["notas"] == [], texto
 
 
 # 3

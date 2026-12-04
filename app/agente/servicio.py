@@ -364,13 +364,35 @@ def _respuesta_fija(texto: str) -> dict:
     return {"modo": "respuesta_fija", "texto_fijo": texto}
 
 
-def _contexto_json(conn, cfg, codigo: str, contexto: dict) -> str:
+def _fija_con_consulta(conn, s, texto: str, catalogo: str, estado: str) -> dict:
+    """Cotización en revisión o cerrada: responde también el producto, la garantía o el horario que pregunte."""
+    extra = preguntas.responder(conn, texto, catalogo, (s["vehiculo_marca"], s["vehiculo_linea"], s["vehiculo_anio"]))
+    if not extra and {"garantia", "horario"} & set(preguntas._palabras(texto)):
+        extra = preguntas.tema(conn, texto, catalogo)
+    return _respuesta_fija(f"{extra}\n\n{estado}" if extra else estado)
+
+
+def _nota_catalogo(conn, s, vista: dict, texto: str) -> list[str]:
+    """Lo que el mensaje nombra y no está en la cotización: sin esto la IA diría que no se vende. No lo vuelve agregable."""
+    en_carrito = {i["sku"] for i in vista["items"]}
+    vehiculo = (s["vehiculo_marca"], s["vehiculo_linea"], s["vehiculo_anio"])
+    nuevos = [(p, linea) for p, linea in preguntas.buscar(conn, texto, vehiculo) if p["sku"] not in en_carrito]
+    if not nuevos:
+        return []
+    _anotar_oficiales(conn, s["id"], [p["precio_cop"] for p, _ in nuevos], None)
+    return ["El catálogo sí tiene lo que el cliente nombra; cuéntaselo. Si no está en alternativas, no lo agregues: "
+            "lo revisa un asesor. " + "; ".join(linea for _, linea in nuevos)]
+
+
+def _contexto_json(conn, cfg, codigo: str, contexto: dict, texto: str) -> str:
     """Todo lo que necesita un agente sin herramientas, en un solo texto. Cada monto que lleva queda anotado como oficial."""
     vista = ver_cotizacion(conn, cfg, codigo)
+    s = _solicitud(conn, codigo)
     datos = {"codigo": codigo, "cliente": contexto["nombre"], **{k: v for k, v in contexto.items() if k != "nombre"},
-             **{k: vista[k] for k in ("items", "total", "vigencia_hasta", "promociones", "notas")},
+             **{k: vista[k] for k in ("items", "total", "vigencia_hasta", "promociones")},
+             "notas": vista["notas"] + _nota_catalogo(conn, s, vista, texto),
              "alternativas": alternativas(conn, cfg, codigo, None, None)["alternativas"],
-             "pedido_web": tiene_pedido(conn, _solicitud(conn, codigo)["id"])}  # solo si existe, sin datos de entrega
+             "pedido_web": tiene_pedido(conn, s["id"])}  # solo si existe, sin datos de entrega
     return json.dumps(jsonable_encoder(datos), ensure_ascii=False)
 
 
@@ -402,7 +424,8 @@ def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, t
             s = conn.execute("SELECT solicitud_id AS id FROM conversaciones_whatsapp WHERE wa_id = ? ORDER BY solicitud_id DESC LIMIT 1",
                              (wa_id,)).fetchone()
             if s is None:
-                return _respuesta_fija(preguntas.responder(conn, texto, catalogo) or TEXTO_SIN_CODIGO.format(catalogo=catalogo))
+                return _respuesta_fija(preguntas.responder(conn, texto, catalogo) or preguntas.tema(conn, texto, catalogo)
+                                       or TEXTO_SIN_CODIGO.format(catalogo=catalogo))
             sid = s["id"]
         s = conn.execute(
             "SELECT s.solicitud_id AS id, s.codigo, s.estado, COALESCE(w.estado, 'sin_whatsapp') AS estado_conversacion,"
@@ -411,10 +434,11 @@ def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, t
             " LEFT JOIN conversaciones_whatsapp w ON w.solicitud_id = s.solicitud_id"
             " LEFT JOIN vendedores v ON v.vendedor_id = w.vendedor_id WHERE s.solicitud_id = ?", (sid,)).fetchone()
         if s["estado"] in ("ganada", "perdida"):
-            return _respuesta_fija(f"Tu cotización {s['codigo']} ya fue atendida por {s['vendedor'] or 'nuestro equipo'}. "
-                                   f"Para una nueva compra, arma otra cotización en {catalogo}")
+            return _fija_con_consulta(conn, s, texto, catalogo,
+                                      f"Tu cotización {s['codigo']} ya fue atendida por {s['vendedor'] or 'nuestro equipo'}. "
+                                      f"Para una nueva compra, arma otra cotización en {catalogo}")
         if s["estado"] != "precio_enviado":
-            return _respuesta_fija(TEXTO_EN_REVISION.format(codigo=s["codigo"]))
+            return _fija_con_consulta(conn, s, texto, catalogo, TEXTO_EN_REVISION.format(codigo=s["codigo"]))
         if len(texto) > MAX_MENSAJE:
             return _respuesta_fija("Tu mensaje es muy largo. ¿Me lo resumes en pocas líneas?")
         inicio_dia = datetime.now(horario.BOGOTA).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
@@ -438,7 +462,7 @@ def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, t
             "hoy": momento.astimezone(horario.BOGOTA).strftime("%A %d/%m/%Y %H:%M"),
         }
         return {"modo": "conversacion", "codigo": s["codigo"], "mensaje_cliente": texto, "contexto": contexto,
-                "contexto_json": _contexto_json(conn, cfg, s["codigo"], contexto)}
+                "contexto_json": _contexto_json(conn, cfg, s["codigo"], contexto, texto)}
 
 
 def _lineas_oficiales(vista: dict) -> str:
