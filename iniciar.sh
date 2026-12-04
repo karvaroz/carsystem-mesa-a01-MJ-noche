@@ -5,7 +5,8 @@ cd "$(dirname "$0")"
 PY=${PYTHON:-python3}
 if [ ! -d .venv ]; then
   if ! "$PY" -m venv .venv 2>/dev/null; then
-    command -v uv >/dev/null && uv venv .venv || { echo "No se pudo crear el entorno: instale python3-venv o uv."; exit 1; }
+    # El intento fallido deja .venv a medias: uv lo reemplaza y, si tampoco puede, se borra para poder reintentar.
+    command -v uv >/dev/null && uv venv --clear .venv || { rm -rf .venv; echo "No se pudo crear el entorno: instale python3-venv o uv."; exit 1; }
   fi
 fi
 if [ -x .venv/bin/pip ]; then .venv/bin/pip install -q -r requirements.txt; else uv pip install -q --python .venv/bin/python -r requirements.txt; fi
