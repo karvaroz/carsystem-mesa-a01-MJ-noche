@@ -49,8 +49,9 @@ def tiene_pedido(conn, solicitud_id: int) -> bool:
 
 
 def faltantes(conn, solicitud_id: int, solo_confirmados: bool = False) -> list[dict]:
-    """Productos de la cotización que hoy no alcanzan, con las unidades que quedan para este cliente."""
-    items = filas(conn.execute("SELECT i.sku, p.nombre AS producto, i.cantidad FROM solicitud_items i JOIN productos p ON p.sku = i.sku"
+    """Productos de la cotización que hoy no alcanzan, con las unidades que quedan para este cliente y el nombre que aceptó (BR-21)."""
+    items = filas(conn.execute(f"SELECT i.sku, {nombre_aceptado('pe', 'i', 'p')} AS producto, i.cantidad FROM solicitud_items i"
+                               " JOIN productos p ON p.sku = i.sku LEFT JOIN pedidos pe ON pe.solicitud_id = i.solicitud_id"
                                " WHERE i.solicitud_id = ? ORDER BY i.item_id", (solicitud_id,)).fetchall())
     for i in items:
         i["quedan"] = disponible_para(conn, i["sku"], solicitud_id, solo_confirmados)
@@ -87,8 +88,9 @@ def _aviso_de_uso(usadas: dict[str, int], apartadas: dict[str, int]) -> str:
 
 def exigir_unidades_de_venta(conn, solicitud_id: int, items: list[dict], propio: dict[str, int], aceptadas: dict[str, int]) -> dict:
     """Se llama con el bloqueo global tomado. Lo físico y lo confirmado por otros nunca se pasan por alto; lo apartado sin
-    confirmar, solo hasta las unidades por sku que el personal aceptó: si hoy harían falta más, se avisa otra vez. propio (confirmado_propio): esas unidades ya son de este cliente y se entregan sin
-    aviso. Devuelve lo que se agrega a la auditoría: vacío si no hizo falta usar lo apartado."""
+    confirmar, solo hasta las unidades por sku que el personal aceptó: si hoy harían falta más, se avisa otra vez.
+    propio (confirmado_propio): esas unidades ya son de este cliente y se entregan sin aviso.
+    Devuelve lo que se agrega a la auditoría: vacío si no hizo falta usar lo apartado."""
     avisos, apartadas, usadas = [], {}, {}
     for it in sorted(items, key=lambda i: i["sku"]):
         sku, cantidad, suyas = it["sku"], it["cantidad"], propio.get(it["sku"], 0)

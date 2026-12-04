@@ -1666,6 +1666,19 @@ def test_cambiar_el_nombre_despues_del_pedido_no_cambia_lo_aceptado(cliente, cfg
     assert nombres_en_bandeja(cliente, cot["id"], "cerradas") == [(antes[0], None)]
 
 
+def test_sin_unidades_para_confirmar_se_dice_el_nombre_aceptado(cliente, cfg):
+    """BR-21: el mismo nombre que muestran la bandeja y el enlace de ese pedido, no el que gerencia puso después."""
+    cot = cotizar(cliente, 7)
+    aceptado, = nombre_en_enlace(cliente, cot)
+    assert pedir(cliente, cot, total=cot["precio_total"]).status_code == 201
+    h = entrar(cliente, "gerente1")
+    editar_fr101(cliente, h, nombre=HOY)
+    conectar(cfg).execute("INSERT INTO movimientos_stock (sku, tipo, cantidad, nota) VALUES ('FR-101', 'garantia', -7, 'prueba')")
+    r = confirmar(cliente, h, cot["id"])
+    assert r.status_code == 409 and mensaje_error(r) == (
+        f"No alcanzan las unidades para confirmar este pedido: FR-101 {aceptado} (pide 7, quedan 5).")
+
+
 def test_cambiar_el_nombre_antes_del_pedido_guarda_el_de_ese_momento(cliente, cfg):
     cot = cotizar(cliente)
     h = entrar(cliente, "gerente1")
