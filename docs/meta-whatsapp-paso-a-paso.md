@@ -158,7 +158,7 @@ Esto se hace mientras creas el módulo **Watch Events** en Make (paso 2 de [make
 | No me deja crear el portafolio empresarial | Mismo motivo; prueba desde **business.facebook.com → Crear cuenta** y vuelve al paso 2 |
 | No llega el código de verificación al celular | Revisa el número (+57, sin 0); espera 1 minuto y pide **Resend**; el celular debe tener WhatsApp activo |
 | `hello_world` no llega | El número no está en la lista del paso 4 |
-| Error **131030** («recipient not in allowed list») en Make | El cliente que escribe no es uno de los 5 números autorizados |
+| Error **131030** («recipient not in allowed list») en Make | El cliente que escribe no es uno de los 5 números autorizados. Sin manejador de error, Make además desactiva el escenario ([paso 9 de Make](make-paso-a-paso.md#paso-9--manejo-de-errores-para-que-el-cliente-nunca-quede-sin-respuesta)) |
 | Make envía «bien», pero el mensaje no llega | Pasaron más de 24 h desde el último mensaje de esa persona; que vuelva a escribir primero |
 | Watch Events se queda «esperando datos» | Falta suscribir **`messages`** en *Webhook fields* (paso 7.3), o escribiste desde un número no autorizado |
 | Watch Events sigue sin recibir nada, con `messages` suscrito | Crea otro webhook en el módulo (paso 2 de [make-paso-a-paso.md](make-paso-a-paso.md)) |

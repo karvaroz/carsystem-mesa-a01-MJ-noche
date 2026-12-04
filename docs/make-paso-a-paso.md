@@ -247,6 +247,10 @@ En cada uno de estos módulos: **HTTP «entrada»**, **agente** y **HTTP «salid
 
 En el módulo de **correo**: clic derecho → **Add error handler** → **Skip**, sin mensaje de WhatsApp (el cliente ya recibió su respuesta).
 
+Los dos módulos **Send a Message** del flujo normal también necesitan manejador. Fallan, por ejemplo, con el error **131030** si quien escribe no está en la lista de destinatarios del número de prueba, y sin manejador Make desactiva el escenario:
+- **Texto fijo** (ruta A del paso 5): **Add error handler** → **Skip**.
+- **Respuesta al cliente** (paso 8): **Add error handler** → **Resume**, para que el correo al vendedor salga aunque WhatsApp falle. Con *Skip* ese correo no saldría. Si Make pide valores de reemplazo, déjelos vacíos. **No se ha probado aquí.** Con el manejador la ejecución no avisa del fallo: revise en **History** si el cliente recibió la respuesta.
+
 > **No omita el del correo.** En la primera prueba, **un solo error** del correo bastó para que Make desactivara todo el escenario, y el agente dejó de responder.
 
 > **Compruébelo (pendiente: no se ha probado aquí):** en «entrada», cambie por un momento a una conexión con una clave falsa y escriba al número. Debe llegar el mensaje de error; si no llega nada, revise los errores HTTP (paso 4). Vuelva a la conexión buena y repita la prueba en «salida».
@@ -275,6 +279,7 @@ Mapa final del escenario:
    ├─ Texto fijo ───► [WhatsApp Send]
    └─ Conversación ─► [Agente] ─► [HTTP salida] ─► [WhatsApp Send] ─(Avisar vendedor)─► [Outlook]
    (errores en HTTP entrada, Agente y HTTP salida → WhatsApp Send → Skip)
+   (error en Texto fijo → Skip · error en la respuesta al cliente → Resume)
    (error en Outlook → Skip)
 ```
 
@@ -309,7 +314,7 @@ Guarda capturas de cada paso en `docs/evidencias/agente/`, **sin números de cel
 
 ## Paso 12 · Escenario 2 «Carsystem · eventos» (correos)
 
-La API envía todos los correos a **un solo webhook** con un campo `tipo`; los textos se escriben en Make. Campos de cada tipo y textos sugeridos: [make-correos.md](make-correos.md). Son **8 tipos**: si falta la ruta de las contraseñas, el personal no recibe sus invitaciones ni sus enlaces.
+La API envía todos los correos a **un solo webhook** con un campo `tipo`; los textos se escriben en Make. Campos de cada tipo y textos sugeridos: [make-correos.md](make-correos.md). Son **9 tipos**: Make responde 200 aunque falte una ruta, así que ese correo se pierde sin error. Por ejemplo, sin las de contraseñas el personal no recibe sus invitaciones ni sus enlaces.
 
 1. **Create a new scenario** → nombre `Carsystem · eventos`.
 2. **+** → **Webhooks → Custom webhook** → *Add* → nombre `carsystem-eventos` → *Save* → **Copy address to clipboard**. **Esa dirección es un secreto:** quien la tenga puede enviar correos a nombre de Carsystem. No la ponga en el repositorio ni en capturas.
@@ -317,7 +322,7 @@ La API envía todos los correos a **un solo webhook** con un campo `tipo`; los t
 4. Enséñele los campos al webhook: *Redetermine data structure* y, mientras espera, envíele un ejemplo con datos ficticios (pegue su URL en lugar de `<URL del webhook>`):
 
    ```bash
-   curl -H 'Content-Type: application/json' '<URL del webhook>' -d '{"tipo":"respuesta","correo":"prueba@example.com","destinatarios":["prueba@example.com"],"nombre":"Prueba","usuario":"prueba","rol":"asesor","solicitud_id":1,"codigo":"COT-AAAAA","whatsapp_url":"https://wa.me/15551234567","precio_total":100000,"vigencia_hasta":"2026-12-12T00:00:00Z","items":[{"sku":"FR-102","producto":"Disco","cantidad":1,"precio_unitario":100000}],"mensaje":"Hola","enlace_baja":"https://example.com","numero":1,"version_ab":"A","urgencia":"alta","motivo":"prueba","enlace":"https://example.com","campana":"C1","roas":1.5,"umbral":2,"vence_en_minutos":30}'
+   curl -H 'Content-Type: application/json' '<URL del webhook>' -d '{"tipo":"respuesta","correo":"prueba@example.com","destinatarios":["prueba@example.com"],"nombre":"Prueba","usuario":"prueba","rol":"asesor","solicitud_id":1,"codigo":"COT-AAAAA","whatsapp_url":"https://wa.me/15551234567","precio_total":100000,"vigencia_hasta":"2026-12-12T00:00:00Z","items":[{"sku":"FR-102","producto":"Disco","cantidad":1,"precio_unitario":100000}],"mensaje":"Hola","enlace_baja":"https://example.com","pedido_url":"https://example.com/pedido/#prueba","total":100000,"entrega":"recoger","plazo":"en los próximos 15 minutos","numero":1,"version_ab":"A","urgencia":"alta","motivo":"prueba","enlace":"https://example.com","campana":"C1","roas":1.5,"umbral":2,"vence_en_minutos":30}'
    ```
 5. **Router** con una ruta por tipo, cada una con el filtro `tipo` **Equal to** …, y un módulo **Microsoft 365 Email (Outlook) → Send an Email** (o Gmail), con la conexión del paso 1.2:
 
@@ -325,6 +330,7 @@ La API envía todos los correos a **un solo webhook** con un campo `tipo`; los t
 |---|---|---|
 | `respuesta` | `correo` | `Tu cotización {{codigo}} de Carsystem` |
 | `recordatorio` | `correo` | `¿Seguimos con tu cotización?` |
+| `pedido` | `correo` | `Recibimos tu pedido {{codigo}}` |
 | `aviso_asesor` | `destinatarios[]` (todos) | `Nueva solicitud en la bandeja` |
 | `alerta_roas` | el correo de gerencia, escrito en Make | `ROAS bajo: {{nombre}}` |
 | `invitacion` | `correo` | `Tu cuenta de Carsystem` |
@@ -332,7 +338,7 @@ La API envía todos los correos a **un solo webhook** con un campo `tipo`; los t
 | `restablecer_contrasena` | `correo` | `Cambia tu contraseña` |
 | `contrasena_cambiada` | `correo` | `Tu contraseña cambió` |
 
-6. Al mapear textos en un contenido **HTML**, use la función `escapeHTML()` de Make con los que escribe una persona o la IA (`nombre`, `mensaje` y `items[].producto`). Desde la página *Productos*, el nombre de un producto lo escribe gerencia: la API le prohíbe saltos de línea, caracteres invisibles, cifras de dinero y porcentajes, pero no `<` ni `&`, así que el escenario que ya está publicado debe escaparlo (revíselo según «Publicar la página Productos» en [despliegue.md](despliegue-operacion.md#publicar-la-página-productos)). En `respuesta` y `recordatorio` incluya siempre `enlace_baja` si viene. Para no enviar dos veces, vea «Duplicados» en [make-correos.md](make-correos.md).
+6. Al mapear textos en un contenido **HTML**, use la función `escapeHTML()` de Make con los que escribe una persona o la IA (`nombre`, `mensaje` y `items[].producto`, también en `pedido`). Desde la página *Productos*, el nombre de un producto lo escribe gerencia: la API le prohíbe saltos de línea, caracteres invisibles, cifras de dinero y porcentajes, pero no `<` ni `&`, así que el escenario que ya está publicado debe escaparlo (revíselo según «Publicar la página Productos» en [despliegue.md](despliegue-operacion.md#publicar-la-página-productos)). En `respuesta` y `recordatorio` incluya siempre `enlace_baja` si viene. Para no enviar dos veces, vea «Duplicados» en [make-correos.md](make-correos.md): en `aviso_asesor` la llave lleva además `motivo`. El texto sugerido de `pedido` está en el mismo archivo.
 7. Reloj → **Immediately** → **Save** → **ON**. Después cargue la dirección del webhook en el parámetro `/carsystem/prod/app/MAKE_WEBHOOK_URL` y reemplace los servidores, con los comandos del [paso 8 de la guía de Meta](meta-whatsapp-paso-a-paso.md#paso-8--llevar-el-número-a-la-api-y-a-la-web).
 8. Compruebe: cree una cotización en la web con su propio correo → llega el correo `respuesta`.
 
@@ -366,6 +372,8 @@ La API envía todos los correos a **un solo webhook** con un campo `tipo`; los t
 | El mensaje sale en Make pero no llega al celular | El número no está registrado, o pasaron más de 24 h desde el último mensaje del cliente | Registrar el número; que el cliente escriba primero |
 | Llega el resumen pero nunca el correo | El cliente no respondió «sí» justo después del resumen, o el filtro `Avisar vendedor` está mal, o el correo falló y *Skip* lo ocultó | Usar **Boolean operators → Is true**; revisar el módulo de correo en **History** (paso 9) |
 | Con dos cotizaciones en el mismo celular, el agente responde sobre la otra | Un mensaje sin código usa siempre la cotización más reciente vinculada a ese número | Escribe el código en el mensaje, también al confirmar: `Sí, COT-XXXXX` |
+| Un envío de WhatsApp falla con `131030` | Quien escribe no está en la lista de destinatarios del número de prueba | Registrar el número ([guía de Meta](meta-whatsapp-paso-a-paso.md)); si el escenario se apagó, agregar los manejadores (paso 9) y activarlo |
+| Outlook: `invalid_grant`, y el escenario se detiene antes de ejecutar ningún módulo | La autorización de la conexión dejó de valer (causa no determinada) | *Credentials* → la conexión → **Reauthorize**; revisar los **dos** escenarios y enviar un mensaje de prueba |
 | Gmail: «invalid_grant» | Venció la autorización de la app de Google en modo de prueba | Publicar la app de Google y reautorizar la conexión |
 
 ---
