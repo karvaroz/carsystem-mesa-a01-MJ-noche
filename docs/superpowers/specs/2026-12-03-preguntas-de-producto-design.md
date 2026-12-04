@@ -54,3 +54,13 @@ La dueña fusiona y lanza *Desplegar*; ningún agente despliega. Para revertir, 
 - Ensayar después de publicar.
 
 **Límites conocidos:** un solo vehículo y año por mensaje; «mazda3» o «cx30» sin espacio no se reconocen; una marca que no está en la tabla no filtra. No entiende sinónimos («balatas», «pastas»). Una pieza nombrada en una queja también recibe su precio. «Disco de embrague» devuelve el disco de freno, con su nombre completo. «Trasero» en cualquier parte quita todas las piezas delanteras; «de atrás» no se reconoce.
+
+## Cambio: quien ya tiene cotización (3 de diciembre de 2026)
+
+Aprobado por Karina Vargas Rios en el chat («Approve, build it»). El agente respondía «no hay baterías» porque la IA solo veía la cotización y sus alternativas. Ahora, si el mensaje nombra un producto que no está en la cotización, `contexto_json.notas` lo trae (regla 1 a 3 de arriba; el vehículo es el del mensaje o, si no nombra uno, el de la cotización) y su precio de lista cuenta como monto oficial. Make y las instrucciones no cambian. El carrito sigue con sus reglas: no agrega lo que exige asesor. Reemplaza el «no cambiar la conversación de quien ya tiene cotización».
+
+## Cambio: consultas frecuentes sin IA (3 de diciembre de 2026)
+
+Aprobado por Karina Vargas Rios en el chat («Fixed replies, no AI»; «it needs to be able to sell»). Cada producto lleva el enlace a su ficha para pedirlo. Sin cotización vinculada, un mensaje que no nombra un producto se responde por palabra clave (`preguntas._TEMAS`): garantía, horario, asesor, estado de la cotización, qué vendemos o saludo. «Garantía» junto a un producto agrega sus meses. Con la cotización en revisión o cerrada, antes del texto de siempre va el producto, la garantía o el horario preguntado. Make no cambia y no se gasta IA.
+
+**Límites:** entiende palabras, no frases libres; no registra reclamos ni avisa a un asesor; el horario no descuenta festivos; la compra sigue pasando por la web.
