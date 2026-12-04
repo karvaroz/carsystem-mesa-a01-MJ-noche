@@ -7,7 +7,12 @@ test.describe("Páginas públicas", () => {
     test(`${ruta} carga sin errores, sin desbordarse y sin fallas graves de accesibilidad`, async ({ page }, info) => {
       const errores: string[] = []
       page.on("pageerror", (e) => errores.push(e.message))
-      page.on("console", (m) => { if (m.type() === "error") errores.push(m.text()) })
+      // El navegador anota cada respuesta 4xx/5xx como error de consola; se revisan aparte por dirección,
+      // porque /api/auth/yo responde 401 a propósito cuando el visitante no tiene sesión.
+      page.on("console", (m) => { if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errores.push(m.text()) })
+      page.on("response", (r) => {
+        if (r.status() >= 400 && !(r.status() === 401 && r.url().endsWith("/api/auth/yo"))) errores.push(`${r.status()} ${r.url()}`)
+      })
 
       const r = await page.goto(ruta)
       expect(r?.status()).toBe(200)
@@ -42,7 +47,9 @@ test.describe("Páginas públicas", () => {
 test.describe("Formulario de solicitud", () => {
   test("sin la autorización de la Ley 1581 no se envía", async ({ page }) => {
     await solicitar(page, { nombre: `Sin ley ${unico()}`, ley: false })
-    await expect(page.getByRole("alert").filter({ hasText: "Necesitamos su autorización" })).toBeVisible()
+    await expect(page.getByRole("checkbox", { name: /Ley 1581/ })).toHaveAttribute("aria-invalid", "true")
+    await expect(page.getByText("Necesitamos su autorización para responder la solicitud.")).toBeVisible()
+    await expect(page.getByRole("alert").filter({ hasText: "Revise los campos marcados" })).toBeVisible()
     await expect(page).toHaveURL(/\/solicitud\/$/)
   })
 
