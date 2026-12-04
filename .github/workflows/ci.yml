@@ -19,7 +19,7 @@ jobs:
   backend:
     name: Backend (pytest + arranque)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     # PostgreSQL efímero del runner (ADR-005): las pruebas nunca usan la base de Supabase.
     services:
       postgres:
@@ -53,7 +53,7 @@ jobs:
           python -m app.db.cargar
           python -m uvicorn app.main:app --port 8000 &
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:8000/api/salud && break; sleep 1; done
-          for ruta in / /solicitud/ /repuesto/ /login/ /bandeja/ /cotizar/ /existencias/ /pqr/ /gerencia/usuarios/ /gerencia/productos/ /gerencia/clientes/ /gerencia/campanas/ /gerencia/conocimiento/ /gerencia/listas/ /gerencia/equipo/ /gerencia/proceso/ /gerencia/diagnostico/ /gerencia/vendedores/ /indicadores/ /marketing/ /olvide/ /api/catalogo; do
+          for ruta in / /solicitud/ /pedido/ /repuesto/ /login/ /bandeja/ /cotizar/ /existencias/ /pqr/ /gerencia/usuarios/ /gerencia/productos/ /gerencia/clientes/ /gerencia/campanas/ /gerencia/conocimiento/ /gerencia/listas/ /gerencia/equipo/ /gerencia/proceso/ /gerencia/diagnostico/ /gerencia/vendedores/ /indicadores/ /marketing/ /olvide/ /api/catalogo; do
             codigo=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8000$ruta")
             echo "$codigo $ruta"
             test "$codigo" = 200

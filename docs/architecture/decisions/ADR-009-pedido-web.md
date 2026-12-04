@@ -25,9 +25,9 @@ Para las unidades: descontarlas al pedir exigiría devoluciones por cada pedido 
 ## Consecuencias
 - Se reutilizan el precio, la bandeja y el cierre, y el asesor conserva la última palabra.
 - Un pedido falso aparta unidades hasta que vence la reserva o un asesor lo cancela.
-- Una venta de mostrador puede rechazarse porque las unidades están reservadas: el asesor debe cancelar antes el otro pedido.
+- Una venta de mostrador se rechaza si las unidades que necesita son de otro pedido **confirmado**: el asesor debe cancelarlo antes. Las apartadas por pedidos **sin confirmar** no la impiden: el asesor acepta un aviso con las unidades que usaría, y queda en la auditoría cuáles fueron y qué pedidos afectan (BR-19).
 - Quien tenga el enlace puede ver y confirmar esa cotización.
-- Migración v8, solo agrega. Al volver a la versión anterior, la tabla queda sin uso.
+- Migración v14 (decidida como v9; *Productos* tomó la 9, *PQR* la 10, *Proveedores y festivos* la 11, *Equipo* y *Proceso* la 12 y *Diagnóstico* la 13), solo agrega. Al volver a la versión anterior, la tabla queda sin uso.
 - Sin dependencias, infraestructura ni servicios nuevos. Make gasta un envío más al cliente y otro al personal por cada pedido.
 
 ## Historial

@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.agente.servicio import sembrar_vendedores
-from app.api import agente, auth, catalogo, diagnostico, equipo, gerencia, imagenes, inventario, kpi, listas, marketing, negocio, pqr, productos, resultados, solicitudes
+from app.api import agente, auth, catalogo, diagnostico, equipo, gerencia, imagenes, inventario, kpi, listas, marketing, negocio, pedidos, pqr, productos, resultados, solicitudes
 from app.auth.seguridad import LimitadorPG
 from app.config import Config, cargar_config
 from app.db.conexion import VERSION, conectar, version_esquema
@@ -98,14 +98,18 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
         respuesta.headers["X-Frame-Options"] = "DENY"
         respuesta.headers["Permissions-Policy"] = PERMISOS
         respuesta.headers["Cross-Origin-Opener-Policy"] = COOP
+        if request.url.path.startswith("/api/"):  # datos de clientes y precios: ni el navegador ni un intermediario los guarda
+            respuesta.headers.setdefault("Cache-Control", "no-store")
         if cfg.https:
             respuesta.headers["Strict-Transport-Security"] = "max-age=31536000"
         return respuesta
 
     @app.exception_handler(StarletteHTTPException)
     async def error_http(request: Request, exc: StarletteHTTPException):
-        return JSONResponse({"error": {"codigo": CODIGOS.get(exc.status_code, "ERROR"), "mensaje": exc.detail}},
-                            status_code=exc.status_code)
+        error = {"codigo": CODIGOS.get(exc.status_code, "ERROR"), "mensaje": exc.detail}
+        if campos := getattr(exc, "campos", None):  # app.reglas.pedidos.SinUnidades
+            error["campos"] = campos
+        return JSONResponse({"error": error}, status_code=exc.status_code)
 
     @app.exception_handler(RequestValidationError)
     async def error_validacion(request: Request, exc: RequestValidationError):
@@ -148,10 +152,10 @@ def crear_app(cfg: Config | None = None, seguimiento_activo: bool = True) -> Fas
     async def error_interno(request: Request, exc: Exception):
         logging.getLogger("carsystem").exception("Error no controlado")
         return JSONResponse({"error": {"codigo": "ERROR_INTERNO", "mensaje": "Ocurrió un error. Intente de nuevo."}},
-                            status_code=500)
+                            status_code=500, headers={"Cache-Control": "no-store"})  # este error no pasa por encabezados()
 
     for r in (catalogo.router, solicitudes.router, gerencia.router, inventario.router, resultados.router, marketing.router, negocio.router, productos.router, kpi.router, auth.router,
-              agente.router, agente.gestion, imagenes.router, pqr.router, listas.router, equipo.router, diagnostico.router):
+              pedidos.router, agente.router, agente.gestion, imagenes.router, pqr.router, listas.router, equipo.router, diagnostico.router):
         app.include_router(r)
 
     @app.get("/api/salud")

@@ -14,6 +14,7 @@
 
 - A signed approval record (K088) that names the tasks below. Agents never write or sign it. The request is at the end of this file.
 - Every task is reviewed by someone who did not write it (GOV-AUTH-011). Tasks 2–6 also get a separate security-focused review (CQ-REVIEW-004): public input, signed links and personal data.
+- 2026-12-02: the owner approved in the conversation that the orders migration is v9 instead of v8, because marketing (feat/marketing-precios) merges first with its own v8; and that WhatsApp refuses purchases without enough units (BR-18).
 - Two pull requests. **PR A:** Task 1. **PR B:** Tasks 2–8. PR A can ship alone.
 - No agent merges, deploys, runs `terraform plan/apply`, edits Make, or touches Supabase, RDS or AWS. Task 9 belongs to the owner.
 

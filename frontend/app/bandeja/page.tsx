@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import type { DriveStep } from "driver.js"
 
 import { useAvisos } from "@/components/avisos"
@@ -14,7 +14,7 @@ import { Historial } from "@/components/historial"
 import { Insignia } from "@/components/insignia"
 import { BarraHerramientas, claseCampo, Kpi, Kpis } from "@/components/kpi"
 import { Pagina } from "@/components/pagina"
-import { useManejarError, useRecurso } from "@/components/recurso"
+import { mensajeDe, useManejarError, useRecurso } from "@/components/recurso"
 import { useSesion } from "@/components/sesion"
 import { useAvisoSinGuardar } from "@/components/sin-guardar"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -24,16 +24,20 @@ import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
-import { mailto, api, fecha, pesos, type SolicitudBandeja } from "@/lib/api"
-import { compraConfirmada, confirmadasPrimero, detallePorCerrar } from "@/lib/bandeja"
+import { mailto, api, ApiError, fecha, pesos, type PedidoBandeja, type SolicitudBandeja } from "@/lib/api"
+import {
+  aceptar, alcance, avisoCorte, avisoFuera, buscar, cambiarVenta, cierreNuevo, compraConfirmada, conDatos, condicionPago, cuenta, cuerpoCierre, detallePorCerrar,
+  detalleSinResponder, enDialogo, enlaceTelefono, impedimento, nombreProducto, porId, puedeCambiarVendedor, recordatorioCredito, resumen, textoConfirmar, textoEntrega, textoReserva,
+  textoReservado, trasRechazo, type Cierre,
+} from "@/lib/bandeja"
 import { cn } from "@/lib/utils"
 
 const MOTIVOS = ["Precio", "Compró a competidor", "Respuesta tardía", "Sin seguimiento", "Sin disponibilidad"]
 const URGENCIA = { alta: { tono: "peligro", texto: "Urgencia alta" }, media: { tono: "alerta", texto: "Urgencia media" }, baja: { tono: "info", texto: "Urgencia baja" } } as const
-type Cierre = { resultado: "ganada" | "perdida"; valor_cop: number | null; reorden: { sku: string; existencias: number; stock_minimo: number }[] }
+type RespuestaCierre = { resultado: "ganada" | "perdida"; valor_cop: number | null; reorden: { sku: string; existencias: number; stock_minimo: number }[] }
 const PASOS: DriveStep[] = [
-  { element: "#kpis-bandeja", popover: { title: "Su día de un vistazo", description: "Cuántas solicitudes esperan respuesta, cuántas son urgentes, qué correos están pendientes y qué ventas faltan por cerrar." } },
-  { element: "#pestanas-bandeja", popover: { title: "Tres listas", description: "«Requieren acción»: escriba la respuesta, revise el precio y envíelo. «Por cerrar»: ya tienen precio; regístrelas como venta o pérdida; las compras confirmadas por WhatsApp van primero. «Cerradas»: el historial, con valor o motivo." } },
+  { element: "#kpis-bandeja", popover: { title: "Su día de un vistazo", description: "Cuántas solicitudes esperan respuesta, cuántas son urgentes, qué correos están pendientes y qué ventas faltan por cerrar. Una solicitud que está en dos listas cuenta una sola vez." } },
+  { element: "#pestanas-bandeja", popover: { title: "Tres listas", description: "«Requieren acción»: confirme los pedidos web, que van primero, y responda las demás con su precio. «Por cerrar»: ya tienen precio; regístrelas como venta o pérdida; van primero los pedidos web confirmados y después las compras confirmadas por WhatsApp. «Cerradas»: el historial, con valor o motivo." } },
   { element: "#buscar-bandeja", popover: { title: "Encuentre una solicitud", description: "Busque por cliente, vendedor, SKU, vehículo, código o número." } },
   { element: "#primera-solicitud", popover: { title: "Cada solicitud", description: "Muestra por qué llegó a la bandeja, lo pedido frente a las existencias y el mensaje del cliente. La respuesta nunca lleva precio: el sistema lo calcula y usted lo revisa antes de enviarlo." } },
 ]
@@ -50,7 +54,7 @@ const cargar = async (): Promise<Datos> => {
     api<SolicitudBandeja[]>("GET", "/api/bandeja?estado=pendientes"),
     api<SolicitudBandeja[]>("GET", "/api/bandeja?estado=abiertas"),
   ])
-  return { pendientes, abiertas: confirmadasPrimero(abiertas) }
+  return { pendientes, abiertas } // en el orden de la API
 }
 
 function hace(iso: string) {
@@ -58,6 +62,37 @@ function hace(iso: string) {
   if (min < 60) return `hace ${min} min`
   const h = Math.round(min / 60)
   return h < 48 ? `hace ${h} h` : `hace ${Math.round(h / 24)} días`
+}
+
+/** Texto de aviso o error de un diálogo. Al aparecer recibe el foco, para que se lea y se siga desde ahí con el teclado. */
+function Alerta({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => ref.current?.focus(), [])
+  return <div ref={ref} role="alert" tabIndex={-1} className="grid gap-2 rounded-lg bg-[#fdecec] px-3 py-2 text-sm break-words text-[#7a1f17] outline-none focus-visible:ring-3 focus-visible:ring-ring/50">{children}</div>
+}
+
+const Recordatorio = ({ texto }: { texto: string }) =>
+  texto ? <p role="note" className="rounded-lg bg-[#fff5d9] px-3 py-2 text-sm font-semibold text-[#8a5d00]">{texto}</p> : null
+
+/** Datos que escribió el cliente: React los escapa, nunca se insertan como HTML (SR-12). Solo salen con la solicitud abierta (SR-18). */
+function PedidoWeb({ id, p, credito }: { id: number; p: PedidoBandeja; credito: string }) {
+  const llamar = enlaceTelefono(p.telefono)
+  return (
+    <section aria-labelledby={`p-${id}`} className="grid gap-2 rounded-xl border border-[#cfdeeb] bg-[#f6fafd] p-3.5 text-sm">
+      <h3 id={`p-${id}`} className="text-[11px] font-extrabold tracking-[.6px] text-[#4e6072] uppercase">Pedido web · {fecha(p.creado_en)}</h3>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 [&_dt]:text-[#4e6072]">
+        <dt>Entrega</dt><dd className="font-semibold text-navy">{textoEntrega(p)}</dd>
+        {p.entrega === "domicilio" && <><dt>Dirección</dt><dd className="break-words">{p.direccion}, {p.municipio}</dd></>}
+        <dt>Teléfono</dt>
+        <dd className="grid gap-1.5"><span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {llamar ? <a href={llamar} className="inline-block py-1 font-semibold text-navy underline">{p.telefono}</a> : p.telefono ?? "—"}
+          {!p.telefono_verificado && <Insignia tono="alerta">teléfono sin verificar</Insignia>}
+        </span><Recordatorio texto={credito} /></dd>
+        {p.notas && <><dt>Notas</dt><dd className="break-words whitespace-pre-wrap">{p.notas}</dd></>}
+      </dl>
+      <p className={cn("text-xs font-semibold", p.reserva_vencida ? "rounded-lg bg-[#fff5d9] px-3 py-2 text-[#8a5d00]" : "text-[#4e6072]")}>{textoReserva(p, fecha)}</p>
+    </section>
+  )
 }
 
 export default function Bandeja() {
@@ -70,17 +105,42 @@ export default function Bandeja() {
   const [borradores, setBorradores] = useState<Record<number, string>>({})
   const [ocupado, setOcupado] = useState<number | null>(null)
   const [envio, setEnvio] = useState<{ s: SolicitudBandeja; precio: VistaPrecio } | null>(null)
-  const [cierre, setCierre] = useState<{ s: SolicitudBandeja; resultado: "ganada" | "perdida"; motivo: string; sku: string; cantidad: string } | null>(null)
+  const [cierre, setCierre] = useState<Cierre | null>(null)
+  const [pedido, setPedido] = useState<{ id: number; error: string } | null>(null)
+  const [ultima, setUltima] = useState<SolicitudBandeja | null>(null) // lo último que se vio de la solicitud del diálogo abierto
   const [conversacion, setConversacion] = useState<SolicitudBandeja | null>(null)
   const [cambioVendedor, setCambioVendedor] = useState<SolicitudBandeja | null>(null)
   const esGerencia = usuario?.rol === "gerencia"
 
   const datos = useMemo(() => ("datos" in r && r.datos) || SIN_DATOS, [r])
-  const lista = useMemo(() => {
-    const q = texto.trim().toLowerCase()
-    return (pestana === "cerradas" ? [] : datos[pestana]).filter((s) => !q || [s.cliente, s.correo, s.codigo, s.vendedor, s.vehiculo_marca, s.vehiculo_linea, ...s.items.map((i) => `${i.sku} ${i.producto}`), `#${s.id}`]
-      .join(" ").toLowerCase().includes(q))
-  }, [datos, pestana, texto])
+  const lista = useMemo(() => buscar(pestana === "cerradas" ? [] : datos[pestana], texto), [datos, pestana, texto])
+  const corte = pestana === "cerradas" ? "" : avisoCorte(datos[pestana])
+  const letra = avisoCorte(datos.pendientes) || avisoCorte(datos.abiertas) ? "max-sm:text-xs" : undefined // con «100+» las pestañas no caben a 375 px
+  const cuentas = useMemo(() => resumen(datos), [datos])
+
+  // Los diálogos se abren sin DialogTrigger, así que Radix no sabe a dónde devolver el foco.
+  const origen = useRef<Element | null>(null)
+  const recordarFoco = () => { origen.current = document.activeElement }
+  const devolverFoco = (e: Event) => {
+    e.preventDefault()
+    const destino = origen.current?.isConnected ? origen.current : document.querySelector("#pestanas-bandeja [role=tab][aria-selected=true]")
+    if (destino instanceof HTMLElement) destino.focus()
+  }
+  const abrirCierre = (s: SolicitudBandeja, resultado: Cierre["resultado"]) => { recordarFoco(); setUltima(s); setCierre(cierreNuevo(s.id, resultado)) }
+
+  // Los dos diálogos leen la solicitud de la última carga, no una copia de cuando se abrieron.
+  const abierta = pedido?.id ?? cierre?.id
+  const hallada = abierta === undefined ? undefined : porId(datos, abierta)
+  if (hallada && hallada !== ultima) setUltima(hallada)
+  const fuera = abierta === undefined ? "" : avisoFuera(datos, abierta)
+  const sPedido = pedido ? enDialogo(datos, pedido.id, ultima) : undefined
+  const sCierre = cierre ? enDialogo(datos, cierre.id, ultima) : undefined
+  const noPedido = pedido ? impedimento(sPedido, "pedido") : ""
+  const noCierre = cierre ? impedimento(sCierre, "cierre") : ""
+  if (cierre && sCierre) {
+    const vigente = conDatos(cierre, sCierre)
+    if (vigente !== cierre) setCierre(vigente)
+  }
 
   const borrador = (s: SolicitudBandeja) => borradores[s.id] ?? s.borrador_ia ?? ""
 
@@ -89,6 +149,35 @@ export default function Bandeja() {
   async function accion(id: number, f: () => Promise<void>) {
     setOcupado(id)
     try { await f(); r.recargar() } catch (e) { manejar(e) } finally { setOcupado(null) }
+  }
+
+  /** Para los diálogos del pedido y del cierre: el error se queda en el diálogo, con el mensaje de la API tal como llega. La lista se
+   *  vuelve a pedir siempre: un rechazo suele indicar que lo que se ve ya cambió. */
+  async function enviarDialogo(id: number, f: () => Promise<void>, rechazo: (mensaje: string, campos: Record<string, string>) => void) {
+    setOcupado(id)
+    try {
+      await f()
+      origen.current = null // la solicitud cambia de lista: el foco va a la pestaña
+      setPedido(null)
+      setCierre(null)
+    } catch (e) {
+      const sinAcceso = e instanceof ApiError && (e.status === 401 || e.status === 403)
+      if (e instanceof ApiError && e.status === 409) rechazo(e.message, e.campos)
+      else rechazo(sinAcceso ? manejar(e) : mensajeDe(e), {})
+    } finally {
+      setOcupado(null)
+      r.recargar()
+    }
+  }
+
+  async function confirmarPedido() {
+    if (!pedido) return
+    const { id } = pedido
+    setPedido({ id, error: "" })
+    await enviarDialogo(id, async () => {
+      await api("POST", `/api/solicitudes/${id}/pedido/confirmar`)
+      avisos.exito(`#${id}: pedido confirmado. Cuando lo entregue, ciérrelo en «Por cerrar».`)
+    }, (error) => setPedido({ id, error }))
   }
 
   async function revisarPrecio(s: SolicitudBandeja) {
@@ -117,21 +206,15 @@ export default function Bandeja() {
 
   async function cerrar() {
     if (!cierre) return
-    const { s, resultado, motivo, sku, cantidad } = cierre
-    await accion(s.id, async () => {
-      const res = await api<Cierre>("POST", `/api/solicitudes/${s.id}/cierre`, {
-        resultado, motivo: resultado === "perdida" ? motivo : null,
-        items_adicionales: resultado === "ganada" && sku ? [{ sku: sku.toUpperCase(), cantidad: Number(cantidad) }] : [],
-      })
+    const { id } = cierre
+    setCierre({ ...cierre, error: "" })
+    await enviarDialogo(id, async () => {
+      const res = await api<RespuestaCierre>("POST", `/api/solicitudes/${id}/cierre`, cuerpoCierre(cierre))
       const reorden = res.reorden.length ? ` Reordenar: ${res.reorden.map((x) => `${x.sku} (quedan ${x.existencias}, mínimo ${x.stock_minimo})`).join(", ")}.` : ""
-      avisos.exito(`#${s.id} cerrada como ${res.resultado}${res.valor_cop ? ` por ${pesos(res.valor_cop)}` : ""}.${reorden}`)
-      setCierre(null)
-    })
+      avisos.exito(`#${id} cerrada como ${res.resultado}${res.valor_cop ? ` por ${pesos(res.valor_cop)}` : ""}.${reorden}`)
+    }, (error, campos) => setCierre(trasRechazo(cierre, error, campos)))
   }
 
-  const urgentes = datos.pendientes.filter((s) => s.urgencia === "alta").length
-  const correos = datos.pendientes.filter((s) => s.envio_pendiente).length
-  const confirmadas = datos.abiertas.filter(compraConfirmada).length
   const skuValido = !cierre?.sku || /^[A-Za-z]{2}-\d{3}$/.test(cierre.sku)
 
   return (
@@ -140,18 +223,18 @@ export default function Bandeja() {
       {r.estado === "sin_permiso" ? <SinPermiso /> : (
         <>
           <Kpis etiqueta="Resumen de la bandeja" id="kpis-bandeja">
-            <Kpi etiqueta="Sin responder" valor={datos.pendientes.filter((s) => s.estado === "en_bandeja").length} detalle="Sin precio automático" />
-            <Kpi etiqueta="Urgentes" valor={urgentes} detalle="Clasificadas por la IA" tono={urgentes ? "alerta" : undefined} />
-            <Kpi etiqueta="Correos pendientes" valor={correos} detalle={correos ? "No han salido: escríbales usted" : "Todos salieron"} tono={correos ? "alerta" : undefined} />
-            <Kpi etiqueta="Por cerrar" valor={datos.abiertas.length} detalle={detallePorCerrar(confirmadas)} tono={confirmadas ? "alerta" : undefined} />
+            <Kpi etiqueta="Sin responder" valor={cuentas.sinResponder} detalle={detalleSinResponder(cuentas.porConfirmar)} tono={cuentas.porConfirmar ? "alerta" : undefined} />
+            <Kpi etiqueta="Urgentes" valor={cuentas.urgentes} detalle="Clasificadas por la IA" tono={parseInt(cuentas.urgentes) ? "alerta" : undefined} />
+            <Kpi etiqueta="Correos pendientes" valor={cuentas.correos} detalle={parseInt(cuentas.correos) ? "No han salido: escríbales usted" : avisoCorte(datos.pendientes) ? "Ninguno en las primeras 100" : "Todos salieron"} tono={parseInt(cuentas.correos) ? "alerta" : undefined} />
+            <Kpi etiqueta="Por cerrar" valor={cuentas.porCerrar} detalle={detallePorCerrar(cuentas)} tono={cuentas.compras || cuentas.confirmados ? "alerta" : undefined} />
           </Kpis>
 
           <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
             <Tabs id="pestanas-bandeja" value={pestana} onValueChange={(v) => setPestana(v as typeof pestana)}>
               <TabsList>
-                <TabsTrigger value="pendientes">Requieren acción ({datos.pendientes.length})</TabsTrigger>
-                <TabsTrigger value="abiertas">Por cerrar ({datos.abiertas.length})</TabsTrigger>
-                <TabsTrigger value="cerradas">Cerradas</TabsTrigger>
+                <TabsTrigger value="pendientes" className={letra}>Requieren acción ({cuenta(datos.pendientes)})</TabsTrigger>
+                <TabsTrigger value="abiertas" className={letra}>Por cerrar ({cuenta(datos.abiertas)})</TabsTrigger>
+                <TabsTrigger value="cerradas" className={letra}>Cerradas</TabsTrigger>
               </TabsList>
             </Tabs>
           </div>
@@ -161,6 +244,7 @@ export default function Bandeja() {
               placeholder="Buscar por cliente, vendedor, SKU, vehículo o número…" className={cn(claseCampo, "min-w-[190px] flex-1")} />
           </BarraHerramientas>
 
+          {corte && <p role="note" className="mb-3.5 rounded-lg bg-[#fff5d9] px-3 py-2 text-xs font-semibold text-[#8a5d00]">{corte}</p>}
           {r.estado === "cargando" && !("datos" in r && r.datos) && <CargandoTarjetas />}
           {r.estado === "error" && <EstadoError mensaje={r.mensaje} reintentar={r.recargar} />}
           {"datos" in r && r.datos && lista.length === 0 && (
@@ -172,6 +256,7 @@ export default function Bandeja() {
             {lista.map((s, indice) => {
               const veh = [s.vehiculo_marca, s.vehiculo_linea, s.vehiculo_anio].filter(Boolean).join(" ") || "Vehículo no indicado"
               const enBandeja = s.estado === "en_bandeja"
+              const porConfirmar = !!s.pedido && !s.pedido.confirmado_en
               const verConversacion = esGerencia && !!s.tiene_conversacion && <Button variant="outline" onClick={() => setConversacion(s)}>Ver conversación</Button>
               return (
                 <article key={s.id} id={indice === 0 ? "primera-solicitud" : undefined} className="overflow-hidden rounded-2xl border border-line bg-white" aria-labelledby={`t-${s.id}`}>
@@ -183,6 +268,7 @@ export default function Bandeja() {
                       <p className="mt-0.5 text-xs text-[#6d7d8d]">
                         {s.canal} · <time dateTime={s.first_message_at} title={fecha(s.first_message_at)}>{hace(s.first_message_at)}</time> · {veh}
                       </p>
+                      {condicionPago(s) && <p className="mt-0.5 text-xs text-[#6d7d8d]">Pago: <b className={s.dias_credito ? "text-[#8a5d00]" : "text-navy"}>{condicionPago(s)}</b></p>}
                       {(s.codigo || s.vendedor) && (
                         <p className="mt-0.5 text-xs text-[#6d7d8d]">
                           {s.codigo && <>Cotización <b className="text-navy">{s.codigo}</b></>}
@@ -193,6 +279,8 @@ export default function Bandeja() {
                       {s.correo && <p className="mt-1 text-xs"><a className="inline-block py-1 font-semibold break-all text-navy underline" href={enlaceCorreo(s)}>{s.correo}</a></p>}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
+                      {s.pedido && <Insignia tono="info">Pedido web</Insignia>}
+                      {s.pedido && (porConfirmar ? <Insignia tono="alerta">Por confirmar</Insignia> : <Insignia tono="ok">Confirmado</Insignia>)}
                       {compraConfirmada(s) && <Insignia tono="ok">Compra confirmada por WhatsApp</Insignia>}
                       {s.urgencia && <Insignia tono={URGENCIA[s.urgencia].tono}>{URGENCIA[s.urgencia].texto}</Insignia>}
                       {enBandeja ? <Insignia tono="alerta">Necesita respuesta</Insignia> : <Insignia tono={s.envio_pendiente ? "info" : "ok"}>{s.envio_pendiente ? "Precio confirmado" : "Precio enviado"}</Insignia>}
@@ -202,15 +290,18 @@ export default function Bandeja() {
                   <div className="grid gap-4 px-4 py-4 sm:px-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
                     <div className="grid content-start gap-3">
                       {enBandeja && s.motivo_bandeja && <p className="rounded-lg bg-[#fff5d9] px-3 py-2 text-xs font-semibold text-[#8a5d00]">Por qué está aquí: {s.motivo_bandeja}</p>}
+                      {s.pedido && <PedidoWeb id={s.id} p={s.pedido} credito={recordatorioCredito(s)} />}
                       <ul className="grid gap-1.5" aria-label="Repuestos pedidos">
                         {s.items.map((i) => {
-                          const falta = (i.existencias ?? 0) < i.cantidad
+                          const alcanza = alcance(i, !!s.pedido && !porConfirmar)
+                          const reservado = textoReservado(i)
                           return (
                             <li key={i.sku} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#edf0f3] px-3 py-2 text-sm">
-                              <span className="min-w-0"><b className="text-navy">{i.sku}</b> · {i.producto}</span>
-                              <span className="flex items-center gap-2 text-xs">
-                                Pide {i.cantidad} · hay <b className={falta ? "text-[#b3261e]" : "text-ok"}>{i.existencias}</b>
-                                {i.precio_unitario != null && <span className="text-[#6d7d8d]">· {pesos(i.precio_unitario)} c/u</span>}
+                              <span className="min-w-0 break-words"><b className="text-navy">{i.sku}</b> · {nombreProducto(i)}</span>
+                              <span className="text-xs">
+                                Pide {i.cantidad} · hay <b className={alcanza === "falta" ? "text-[#b3261e]" : alcanza === "con_aviso" ? "text-[#8a5d00]" : "text-ok"}>{i.existencias}</b>
+                                {reservado && ` (${reservado})`}
+                                {i.precio_unitario != null && <span className="text-[#6d7d8d]"> · {pesos(i.precio_unitario)} c/u</span>}
                               </span>
                             </li>
                           )
@@ -257,15 +348,16 @@ export default function Bandeja() {
                             avisos.exito("Borrador guardado.")
                           })}>Guardar borrador</Button>
                         {verConversacion}
-                        <Button variant="ghost" className="sm:ml-auto" onClick={() => setCierre({ s, resultado: "perdida", motivo: "", sku: "", cantidad: "1" })}>Cerrar como perdida</Button>
+                        <Button variant="ghost" className="sm:ml-auto" onClick={() => abrirCierre(s, "perdida")}>Cerrar como perdida</Button>
                       </>
                     ) : (
                       <>
-                        <Button variant="acento" onClick={() => setCierre({ s, resultado: "ganada", motivo: "", sku: "", cantidad: "1" })}>Cerrar solicitud</Button>
+                        {porConfirmar && <Button variant="acento" onClick={() => { recordarFoco(); setUltima(s); setPedido({ id: s.id, error: "" }) }}>Confirmar pedido</Button>}
+                        <Button variant={porConfirmar ? "outline" : "acento"} onClick={() => abrirCierre(s, "ganada")}>Cerrar solicitud</Button>
                         {!!s.envio_pendiente && <Button variant="outline" disabled={ocupado === s.id} title="El sistema no volverá a enviarle esta cotización"
                           onClick={() => accion(s.id, async () => { await api("POST", `/api/solicitudes/${s.id}/correo-manual`); avisos.exito(`#${s.id}: queda como respondida.`) })}>Ya le escribí</Button>}
                         {verConversacion}
-                        {esGerencia && compraConfirmada(s) && s.estado === "precio_enviado" && <Button variant="outline" onClick={() => setCambioVendedor(s)}>Cambiar vendedor</Button>}
+                        {puedeCambiarVendedor(s, esGerencia) && <Button variant="outline" onClick={() => setCambioVendedor(s)}>Cambiar vendedor</Button>}
                       </>
                     )}
                   </footer>
@@ -311,53 +403,98 @@ export default function Bandeja() {
             </DialogContent>
           </Dialog>
 
-          <Dialog open={cierre !== null} onOpenChange={(o) => { if (!o && ocupado === null) setCierre(null) }}>
-            <DialogContent>
+          <Dialog open={pedido !== null} onOpenChange={(o) => { if (!o && ocupado === null) setPedido(null) }}>
+            <DialogContent className="max-h-[90vh] overflow-y-auto" onCloseAutoFocus={devolverFoco}>
               <DialogHeader>
-                <DialogTitle>Cerrar solicitud #{cierre?.s.id}</DialogTitle>
+                <DialogTitle>Confirmar pedido · #{pedido?.id}</DialogTitle>
+                <DialogDescription>{sPedido && !noPedido ? `${sPedido.cliente}. ${textoConfirmar(sPedido)}` : "No se puede confirmar."}</DialogDescription>
+              </DialogHeader>
+              {pedido?.error && <Alerta><p>{pedido.error}</p></Alerta>}
+              {noPedido && <Alerta><p>{noPedido}</p></Alerta>}
+              {sPedido?.pedido && !noPedido && (
+                <div className="grid gap-3">
+                  <Recordatorio texto={fuera} />
+                  <Recordatorio texto={recordatorioCredito(sPedido)} />
+                  <div className="grid gap-1 rounded-lg bg-muted/60 p-3 text-sm">
+                    {sPedido.items.map((i) => <p key={i.sku}>{i.cantidad} × {i.sku} {nombreProducto(i)}</p>)}
+                    <p>Total con IVA: <b className="text-navy">{pesos(sPedido.valor_cotizado)}</b></p>
+                    <p>Entrega: <b className="text-navy">{textoEntrega(sPedido.pedido)}</b></p>
+                  </div>
+                  {sPedido.pedido.reserva_vencida && <Recordatorio texto="Reserva vencida: revise existencias. Si ya no alcanzan, el sistema no lo confirma." />}
+                </div>
+              )}
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setPedido(null)} disabled={ocupado !== null}>Cancelar</Button>
+                <Button variant="acento" onClick={confirmarPedido} disabled={ocupado !== null || !!noPedido}>{ocupado !== null ? "Confirmando…" : "Confirmar pedido"}</Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog open={cierre !== null} onOpenChange={(o) => { if (!o && ocupado === null) setCierre(null) }}>
+            <DialogContent className="max-h-[90vh] overflow-y-auto" onCloseAutoFocus={devolverFoco}>
+              <DialogHeader>
+                <DialogTitle>Cerrar solicitud #{cierre?.id}</DialogTitle>
                 <DialogDescription>
                   {cierre?.resultado === "ganada" ? "Una venta ganada descuenta las existencias y no se puede deshacer." : "Indique por qué se perdió: alimenta el análisis de cierre."}
                 </DialogDescription>
               </DialogHeader>
-              {cierre && (
+              {cierre && noCierre && <>{cierre.error && <Alerta><p>{cierre.error}</p></Alerta>}<Alerta><p>{noCierre}</p></Alerta></>}
+              {cierre && sCierre && (
                 <div className="grid gap-4">
-                  {cierre.s.estado === "precio_enviado" && (
+                  <Recordatorio texto={fuera} />
+                  {sCierre.estado === "precio_enviado" && (
                     <div className="grid gap-1.5"><Label htmlFor="resultado">Resultado</Label>
-                      <NativeSelect id="resultado" className="w-full" value={cierre.resultado} onChange={(e) => setCierre({ ...cierre, resultado: e.target.value as "ganada" | "perdida" })}>
+                      <NativeSelect id="resultado" className="w-full" value={cierre.resultado} disabled={ocupado !== null} onChange={(e) => setCierre(cambiarVenta(cierre, { resultado: e.target.value as Cierre["resultado"] }))}>
                         <NativeSelectOption value="ganada">Ganada (venta)</NativeSelectOption>
                         <NativeSelectOption value="perdida">Perdida</NativeSelectOption>
                       </NativeSelect></div>
                   )}
                   {cierre.resultado === "perdida" ? (
                     <div className="grid gap-1.5"><Label htmlFor="motivo">Motivo <span className="text-destructive">*</span></Label>
-                      <NativeSelect id="motivo" className="w-full" value={cierre.motivo} onChange={(e) => setCierre({ ...cierre, motivo: e.target.value })} required>
+                      <NativeSelect id="motivo" className="w-full" value={cierre.motivo} disabled={ocupado !== null} onChange={(e) => setCierre(cambiarVenta(cierre, { motivo: e.target.value }))} required>
                         <NativeSelectOption value="">Seleccione el motivo…</NativeSelectOption>
                         {MOTIVOS.map((m) => <NativeSelectOption key={m} value={m}>{m}</NativeSelectOption>)}
                       </NativeSelect></div>
                   ) : (
                     <>
+                      <Recordatorio texto={recordatorioCredito(sCierre)} />
                       <div className="grid gap-1 rounded-lg bg-muted/60 p-3 text-sm">
-                        {cierre.s.items.map((i) => <p key={i.sku} className="flex justify-between gap-3"><span>{i.cantidad} × {i.sku} {i.producto}</span><span className="text-[#6d7d8d]">quedarán {(i.existencias ?? 0) - i.cantidad}</span></p>)}
-                        <p>Valor cotizado: <b className="text-navy">{pesos(cierre.s.valor_cotizado)}</b></p>
+                        {sCierre.items.map((i) => (
+                          <p key={i.sku} className="flex justify-between gap-3">
+                            <span>{i.cantidad} × {i.sku} {nombreProducto(i)}{textoReservado(i) && <span className="block text-xs text-[#4e6072]">Hay {i.existencias} ({textoReservado(i)})</span>}</span>
+                            <span className="text-[#6d7d8d]">quedarán {(i.existencias ?? 0) - i.cantidad}</span>
+                          </p>
+                        ))}
+                        <p>Valor cotizado: <b className="text-navy">{pesos(sCierre.valor_cotizado)}</b></p>
                       </div>
                       <div className="grid grid-cols-[1fr_96px] gap-3">
                         <div className="grid gap-1.5"><Label htmlFor="extra">Venta cruzada (opcional)</Label>
-                          <Input id="extra" placeholder="Ej. FI-602" maxLength={6} value={cierre.sku} aria-invalid={!skuValido} aria-describedby="extra-ayuda"
-                            onChange={(e) => setCierre({ ...cierre, sku: e.target.value.toUpperCase() })} />
+                          <Input id="extra" placeholder="Ej. FI-602" maxLength={6} value={cierre.sku} aria-invalid={!skuValido} aria-describedby="extra-ayuda" disabled={ocupado !== null}
+                            onChange={(e) => setCierre(cambiarVenta(cierre, { sku: e.target.value.toUpperCase() }))} />
                           <span id="extra-ayuda" className={cn("text-[11px]", skuValido ? "text-[#6d7d8d]" : "text-destructive")}>
                             {skuValido ? "Referencia adicional vendida en la misma visita." : "Formato: dos letras, guion y tres números."}
                           </span></div>
                         <div className="grid content-start gap-1.5"><Label htmlFor="cant">Cantidad</Label>
-                          <Input id="cant" type="number" min={1} max={50} value={cierre.cantidad} onChange={(e) => setCierre({ ...cierre, cantidad: e.target.value })} /></div>
+                          <Input id="cant" type="number" min={1} max={50} value={cierre.cantidad} disabled={ocupado !== null} onChange={(e) => setCierre(cambiarVenta(cierre, { cantidad: e.target.value }))} /></div>
                       </div>
                     </>
+                  )}
+                  {cierre.error && (
+                    <Alerta>
+                      <p>{cierre.error}</p>
+                      {cierre.aviso && <p className="font-semibold">{cierre.aviso}</p>}
+                    </Alerta>
+                  )}
+                  {cierre.aviso && (
+                    <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5 size-4 flex-none accent-navy" checked={!!cierre.aceptado} disabled={ocupado !== null}
+                      onChange={(e) => setCierre(aceptar(cierre, sCierre, e.target.checked))} /> Acepto usar esas unidades. Los otros pedidos siguen abiertos y pueden quedar sin existencias.</label>
                   )}
                 </div>
               )}
               <DialogFooter>
                 <Button variant="outline" onClick={() => setCierre(null)} disabled={ocupado !== null}>Cancelar</Button>
                 <Button variant={cierre?.resultado === "perdida" ? "destructive" : "acento"} onClick={cerrar}
-                  disabled={ocupado !== null || (cierre?.resultado === "perdida" && !cierre.motivo) || !skuValido}>
+                  disabled={ocupado !== null || (cierre?.resultado === "perdida" && !cierre.motivo) || !skuValido || !!noCierre || (!!cierre?.aviso && !cierre.aceptado)}>
                   {ocupado !== null ? "Guardando…" : cierre?.resultado === "perdida" ? "Cerrar como perdida" : "Registrar venta"}
                 </Button>
               </DialogFooter>

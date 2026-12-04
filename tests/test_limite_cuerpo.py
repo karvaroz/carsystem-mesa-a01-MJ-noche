@@ -10,6 +10,7 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
+from app.auth.seguridad import firmar
 from app.main import crear_app
 from tests.conftest import solicitud
 
@@ -156,3 +157,17 @@ def test_el_agente_conserva_su_tope_de_20000(cfg, enviados):
         texto = json.dumps({"resumen_conversacion": "🚗" * 4000, "objeciones": "🚗" * 4000}, ensure_ascii=False).encode()
         assert len(texto) > 32_000
         assert c.post("/api/agente/compra/COT-AAAAA/confirmar", content=texto, headers=h).status_code == 409
+
+
+def test_un_pedido_web_cabe_y_uno_enorme_no_se_guarda(cfg, enviados):
+    """El pedido más largo que admite la página pasa; con más de MAX_CUERPO bytes da 413 y no aparta nada."""
+    with TestClient(crear_app(cfg, seguimiento_activo=False)) as c:
+        cot = c.post("/api/solicitudes", json=solicitud(items=[{"sku": "FR-101", "cantidad": 1}])).json()
+        h = {"X-Cotizacion-Token": firmar(cfg, f"pedido:{cot['id']}"), **JSON}
+        cuerpo = json.dumps({"entrega": "domicilio", "telefono": "3001112233", "municipio": "Medellín", "direccion": "Ñ" * 160,
+                             "notas": "🚗" * 300, "total_esperado": c.get("/api/pedido", headers=h).json()["total"], "acepta_datos": True}).encode()
+        r = c.post("/api/pedido", content=cuerpo.ljust(MAX_CUERPO + 1), headers=h)
+        assert r.status_code == 413 and r.json()["error"]["codigo"] == "CUERPO_DEMASIADO_GRANDE"
+        assert r.headers["Cache-Control"] == "no-store"
+        assert "pedido" not in c.get("/api/pedido", headers=h).json()
+        assert c.post("/api/pedido", content=cuerpo, headers=h).status_code == 201

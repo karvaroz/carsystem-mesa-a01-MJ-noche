@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import ipaddress
+import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
@@ -12,6 +13,9 @@ from pydantic import AfterValidator, Field
 
 from app.db.conexion import ahora, auditar, conectar, transaccion
 from app.deps import obtener_conn
+
+log = logging.getLogger("carsystem.seguridad")
+_aviso_proxy_emitido = False  # una vez por proceso
 
 COOKIE_SESION = "carsystem_sesion"
 COOKIE_CSRF = "carsystem_csrf"
@@ -34,7 +38,33 @@ def ip_cliente(request: Request, cfg) -> str:
             return str(ipaddress.ip_address(valor.rsplit(":", 1)[0]))
         except ValueError:
             pass
+    if confiable:
+        _avisar_sin_direccion_del_visitante()
     return origen
+
+
+def _avisar_sin_direccion_del_visitante() -> None:
+    """Una petición llegó desde la red del proxy sin una dirección de visitante válida: los límites por conexión (BR-20, 10
+    minutos) contarían a todos los clientes como uno solo. Un aviso por proceso, sin direcciones ni valores de cabeceras."""
+    global _aviso_proxy_emitido
+    if not _aviso_proxy_emitido:
+        _aviso_proxy_emitido = True
+        log.warning("Una petición llegó desde una red de REDES_PROXY sin CloudFront-Viewer-Address válida: los límites por "
+                    "conexión pueden estar contando a todos los visitantes como uno solo. Revise la configuración de CloudFront y del ALB.")
+
+
+def conexion_de(ip: str) -> str:
+    """A quién se le cuenta un límite diario: la IPv4 completa o la red /64 en IPv6, que un mismo equipo recorre a voluntad.
+    Una IPv4 escrita como IPv6 (::ffff:a.b.c.d) es esa IPv4. Lo que no es una dirección queda igual."""
+    try:
+        dir_ = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if dir_.version == 4:
+        return str(dir_)
+    if dir_.ipv4_mapped:
+        return str(dir_.ipv4_mapped)
+    return str(ipaddress.IPv6Network((int(dir_), 64), strict=False))
 
 
 def _iso(dt: datetime) -> str:
@@ -175,7 +205,7 @@ class LimitadorPG:
             conn.close()
 
 
-HORAS_EVENTOS = 25  # más que cualquier ventana de LimitadorPG.permitir, incluso una de 24 horas
+HORAS_EVENTOS = 25  # más que la ventana más larga que cuenta filas de eventos_limite: las 24 horas de BR-20 (app/reglas/pedidos.py)
 
 
 def borrar_eventos_vencidos(conn) -> int:
@@ -196,6 +226,8 @@ def firmar(cfg, valor: str) -> str:
 
 
 def verificar_firma(cfg, token: str) -> str | None:
+    if not token.isascii():  # compare_digest falla con texto que no es ASCII: un enlace dañado no debe dar un error 500
+        return None
     valor, _, firma = token.rpartition(".")
     if not valor:
         return None

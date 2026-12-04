@@ -11,6 +11,7 @@ import { useSesion } from "@/components/sesion"
 import { TablaDatos } from "@/components/tabla-datos"
 import { Button } from "@/components/ui/button"
 import { api, fecha, pesos, type SolicitudBandeja } from "@/lib/api"
+import { nombreProducto } from "@/lib/bandeja"
 import { cn } from "@/lib/utils"
 
 const MAXIMO = 100 // el tope de la API
@@ -52,7 +53,7 @@ export function Historial() {
       {filas.length > 0 && (
         <TablaDatos titulo="Solicitudes cerradas" filas={filas} clave={(s) => s.id} columnas={[
           { titulo: "Solicitud", anchoMovil: true, celda: (s) => <span><strong className="block text-navy">#{s.id} · {s.cliente}</strong><span className="text-[11px] text-[#6d7d8d]">{s.segmento} · {s.canal}</span></span> },
-          { titulo: "Repuestos", anchoMovil: true, celda: (s) => s.items.map((i) => `${i.sku} ${i.producto} × ${i.cantidad}`).join(", ") },
+          { titulo: "Repuestos", anchoMovil: true, celda: (s) => s.items.map((i) => `${i.sku} ${nombreProducto(i)} × ${i.cantidad}`).join(", ") },
           { titulo: "Resultado", celda: (s) => s.estado === "ganada" ? <Insignia tono="ok">Ganada</Insignia> : <Insignia tono="peligro">Perdida</Insignia> },
           { titulo: "Valor o motivo", celda: (s) => s.estado === "ganada" ? <b className="tabular-nums">{pesos(s.valor_venta)}</b> : <span>{s.motivo_perdida}{s.valor_cotizado != null && <span className="block text-[11px] text-[#6d7d8d]">Cotizada en {pesos(s.valor_cotizado)}</span>}</span> },
           { titulo: "Cierre", celda: (s) => <span>{fecha(s.cerrada_en)}<span className="block text-[11px] text-[#6d7d8d]">{s.cerrada_por}</span></span> },

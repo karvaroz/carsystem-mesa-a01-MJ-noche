@@ -13,6 +13,7 @@ from fastapi.encoders import jsonable_encoder
 from app.agente import codigos, correo_vendedor, horario, montos, preguntas
 from app.api.catalogo import compatibilidades_que_aplican
 from app.db.conexion import ahora, auditar, filas, transaccion
+from app.reglas.pedidos import disponible_para, faltantes, tiene_pedido
 from app.reglas.precio import Linea, cotizar
 
 MAX_ITEMS = 10
@@ -73,6 +74,32 @@ def asignar_codigo(conn, sid: int) -> str:
             conn.execute("UPDATE solicitudes SET codigo = ? WHERE solicitud_id = ?", (codigo, sid))
             return codigo
     raise RuntimeError("No se pudo generar un código de cotización único")
+
+
+def _exigir_abierta(s) -> None:
+    """Va antes que _exigir_sin_pedido_web: un pedido ya cancelado o entregado no se anuncia como recién recibido."""
+    if s["estado"] != "precio_enviado":
+        raise Rechazo("La cotización no está disponible para compra; un asesor la revisa.")
+
+
+def _exigir_sin_pedido_web(conn, s) -> None:
+    """Una cotización se compra por un solo canal (RP-07). Se llama con la fila de la solicitud ya bloqueada."""
+    if tiene_pedido(conn, s["id"]):
+        raise Rechazo("Ya recibimos tu pedido por la web; un asesor te contacta para confirmarlo.")
+
+
+def _anular_si_faltan_unidades(conn, s) -> str | None:
+    """BR-18: si algo no alcanza, la conversación vuelve a 'abierta' y se devuelve el texto para el cliente.
+
+    No lanza el Rechazo: quien llama lo lanza después de cerrar su transacción, para que el cambio de estado quede guardado."""
+    faltan = faltantes(conn, s["id"])
+    if not faltan:
+        return None
+    _conversacion(conn, s["id"], estado="abierta")
+    quedan = {0: "no queda ninguna", 1: "queda 1"}
+    detalle = "; ".join(f"de {f['producto']} {quedan.get(f['quedan'], 'quedan ' + str(f['quedan']))}" for f in faltan)
+    pregunta = "¿Quieres cambiar la cantidad?" if all(f["quedan"] for f in faltan) else "¿Buscamos otra opción?"
+    return f"Ya no tenemos unidades suficientes: {detalle}. {pregunta}"
 
 
 def _vehiculo(s) -> str:
@@ -166,10 +193,11 @@ def _montos(total, items: list[dict]) -> list:
 def ver_cotizacion(conn, cfg, codigo: str) -> dict:
     s = _solicitud(conn, codigo)
     items = filas(conn.execute(
-        "SELECT i.sku, p.nombre AS producto, p.categoria, i.cantidad, COALESCE(sa.saldo, 0)::BIGINT AS existencias,"
-        " p.precio_cop AS precio_lista, i.precio_unitario, i.regla, (i.cantidad * i.precio_unitario)::BIGINT AS subtotal,"
-        " i.origen FROM solicitud_items i JOIN productos p ON p.sku = i.sku LEFT JOIN saldo_actual sa ON sa.sku = i.sku"
+        "SELECT i.sku, p.nombre AS producto, p.categoria, i.cantidad, p.precio_cop AS precio_lista,"
+        " i.precio_unitario, i.regla, (i.cantidad * i.precio_unitario)::BIGINT AS subtotal, i.origen FROM solicitud_items i JOIN productos p ON p.sku = i.sku"
         " WHERE i.solicitud_id = ? ORDER BY i.item_id", (s["id"],)).fetchall())
+    for i in items:  # lo que este cliente puede comprar: las unidades que aparta su propio pedido cuentan como suyas
+        i["existencias"] = disponible_para(conn, i["sku"], s["id"])
     lineas, _, _ = cotizar(conn, cfg, s["segmento"], items)
     aplicadas = {}  # un descuento es real si explica el precio guardado y no lo recortó el piso
     for i, l in zip(items, lineas):
@@ -197,8 +225,8 @@ def alternativas(conn, cfg, codigo: str, categoria: str | None, texto: str | Non
     compat = compatibilidades_que_aplican(conn, s["vehiculo_marca"], s["vehiculo_linea"], s["vehiculo_anio"])
     claros = {c["sku"] for c in compat if not c["requiere_asesor"]}
     candidatos = filas(conn.execute(
-        "SELECT p.sku, p.nombre AS producto, p.categoria, COALESCE(sa.saldo, 0)::BIGINT AS existencias FROM productos p"
-        " LEFT JOIN saldo_actual sa ON sa.sku = p.sku ORDER BY p.precio_cop").fetchall())
+        "SELECT p.sku, p.nombre AS producto, p.categoria, COALESCE(sa.disponible, 0)::BIGINT AS existencias FROM productos p"
+        " LEFT JOIN disponible_actual sa ON sa.sku = p.sku ORDER BY p.precio_cop").fetchall())
     q = (texto or "").strip().lower()
     elegidos = [c for c in candidatos if c["sku"] in claros and c["sku"] not in en_carrito and c["existencias"] > 0
                 and (not categoria or c["categoria"].lower() == categoria.strip().lower())
@@ -217,6 +245,7 @@ def modificar_carrito(conn, cfg, codigo: str, acciones: list[dict]) -> dict:
         s = _solicitud(conn, codigo, bloquear=True)
         if s["estado"] != "precio_enviado" or s["estado_conversacion"] == "compra_confirmada":
             raise Rechazo("Esta cotización ya no se puede modificar por aquí; el vendedor asignado la gestiona.")
+        _exigir_sin_pedido_web(conn, s)
         actuales = {r["sku"]: r for r in conn.execute(
             "SELECT item_id, sku, cantidad FROM solicitud_items WHERE solicitud_id = ?", (s["id"],)).fetchall()}
         cantidades = {k: v["cantidad"] for k, v in actuales.items()}
@@ -254,9 +283,9 @@ def modificar_carrito(conn, cfg, codigo: str, acciones: list[dict]) -> dict:
             if tipo not in ("agregar", "cambiar_cantidad") or nueva > 50:
                 rechazos.append(f"{sku}: acción no válida (máximo 50 unidades por producto).")
                 continue
-            saldo = conn.execute("SELECT COALESCE(SUM(cantidad), 0)::BIGINT FROM movimientos_stock WHERE sku = ?", (sku,)).fetchone()[0]
-            if saldo < nueva:
-                rechazos.append(f"{sku}: solo hay {saldo} unidades.")
+            libres = disponible_para(conn, sku, s["id"])
+            if libres < nueva:
+                rechazos.append(f"{sku}: solo hay {libres} unidades.")
                 continue
             cambios.append(f"{'Agregó' if sku not in cantidades else 'Cambió a'} {nueva} × {sku} ({producto['producto']})")
             cantidades[sku] = nueva
@@ -279,13 +308,17 @@ def modificar_carrito(conn, cfg, codigo: str, acciones: list[dict]) -> dict:
 def preparar_compra(conn, cfg, codigo: str) -> dict:
     with transaccion(conn):
         s = _solicitud(conn, codigo, bloquear=True)
-        if s["estado"] != "precio_enviado":
-            raise Rechazo("La cotización no está disponible para compra; un asesor la revisa.")
+        _exigir_abierta(s)
         if s["estado_conversacion"] == "compra_confirmada":
             raise Rechazo(f"La compra ya está confirmada; te contactará {s['vendedor_nombre']}.")
-        if _vencida(s):  # si sigue vigente, conserva precios, total y vigencia
-            _recalcular(conn, cfg, s)
-        _conversacion(conn, s["id"], estado="confirmando")
+        _exigir_sin_pedido_web(conn, s)
+        faltan = _anular_si_faltan_unidades(conn, s)
+        if not faltan:
+            if _vencida(s):  # si sigue vigente, conserva precios, total y vigencia
+                _recalcular(conn, cfg, s)
+            _conversacion(conn, s["id"], estado="confirmando")
+    if faltan:
+        raise Rechazo(faltan)
     vista = ver_cotizacion(conn, cfg, codigo)
     return {"resumen": {k: vista[k] for k in ("items", "total", "vigencia_hasta", "vehiculo")},
             "pregunta": "¿Confirmas la compra?"}
@@ -293,31 +326,36 @@ def preparar_compra(conn, cfg, codigo: str) -> dict:
 
 def confirmar_compra(conn, cfg, codigo: str, resumen: str | None, objeciones: str | None,
                      festivos: horario.Festivos | None = None) -> dict:
-    """Solo desde 'confirmando' y una sola vez. Asigna el vendedor que lleva más tiempo sin recibir una compra.
+    """Solo desde 'confirmando', con unidades y una sola vez. Asigna el vendedor que lleva más tiempo sin recibir una compra.
     salida() pasa los festivos que ya leyó; sin ellos, se leen aquí."""
     t = ahora()
     if festivos is None:
         festivos = horario.festivos_de(conn)
     with transaccion(conn):
         s = _solicitud(conn, codigo, bloquear=True)
+        _exigir_abierta(s)  # pudo cerrarse entre el resumen y el «sí»
+        _exigir_sin_pedido_web(conn, s)
         if s["estado_conversacion"] != "confirmando":
             return {"ok": False, "error": "Primero usa preparar_compra, muestra el resumen y pregunta si confirma."}
         if _vencida(s):  # venció entre el resumen y el «sí»: no se vende al precio viejo
             return {"ok": False, "error": "La cotización venció. Usa preparar_compra otra vez, muestra el total nuevo y pregunta si confirma."}
-        v = conn.execute("SELECT vendedor_id AS id, nombre FROM vendedores WHERE activo"
-                         " ORDER BY ultima_asignacion NULLS FIRST, vendedor_id"
-                         " LIMIT 1 FOR UPDATE SKIP LOCKED").fetchone()
-        if v is None:
-            return {"ok": False, "error": "No hay vendedores disponibles. Dile al cliente que un asesor lo contactará."}
-        conn.execute("UPDATE vendedores SET ultima_asignacion = ? WHERE vendedor_id = ?", (t, v["id"]))
-        _conversacion(conn, s["id"], vendedor_id=v["id"], compra_solicitada_en=t, estado="compra_confirmada",
-                      resumen_ia=(resumen or "")[:2000] or None, objeciones_ia=(objeciones or "")[:2000] or None)
-        auditar(conn, None, "compra_whatsapp", "solicitudes", s["id"], None, {"vendedor": v["nombre"], "codigo": codigo})
-        # Dentro de la transacción: si no hay día hábil que prometer, la compra no queda confirmada a medias.
-        momento = datetime.now(timezone.utc)
-        return {"ok": True, "vendedor": {"nombre": v["nombre"]},
-                "llamar_antes_de": horario.llamar_antes_de(momento, festivos).isoformat(),
-                "plazo": horario.texto_plazo(momento, festivos)}
+        faltan = _anular_si_faltan_unidades(conn, s)
+        if not faltan:
+            v = conn.execute("SELECT vendedor_id AS id, nombre FROM vendedores WHERE activo"
+                             " ORDER BY ultima_asignacion NULLS FIRST, vendedor_id"
+                             " LIMIT 1 FOR UPDATE SKIP LOCKED").fetchone()
+            if v is None:
+                return {"ok": False, "error": "No hay vendedores disponibles. Dile al cliente que un asesor lo contactará."}
+            conn.execute("UPDATE vendedores SET ultima_asignacion = ? WHERE vendedor_id = ?", (t, v["id"]))
+            _conversacion(conn, s["id"], vendedor_id=v["id"], compra_solicitada_en=t, estado="compra_confirmada",
+                          resumen_ia=(resumen or "")[:2000] or None, objeciones_ia=(objeciones or "")[:2000] or None)
+            auditar(conn, None, "compra_whatsapp", "solicitudes", s["id"], None, {"vendedor": v["nombre"], "codigo": codigo})
+            # Dentro de la transacción: si no hay día hábil que prometer, la compra no queda confirmada a medias.
+            momento = datetime.now(timezone.utc)
+            return {"ok": True, "vendedor": {"nombre": v["nombre"]},
+                    "llamar_antes_de": horario.llamar_antes_de(momento, festivos).isoformat(),
+                    "plazo": horario.texto_plazo(momento, festivos)}
+    raise Rechazo(faltan)  # fuera de la transacción: la conversación ya volvió a «abierta»
 
 
 # ---------- Entrada y salida de mensajes (§5.1, §5.3) ----------
@@ -331,7 +369,8 @@ def _contexto_json(conn, cfg, codigo: str, contexto: dict) -> str:
     vista = ver_cotizacion(conn, cfg, codigo)
     datos = {"codigo": codigo, "cliente": contexto["nombre"], **{k: v for k, v in contexto.items() if k != "nombre"},
              **{k: vista[k] for k in ("items", "total", "vigencia_hasta", "promociones", "notas")},
-             "alternativas": alternativas(conn, cfg, codigo, None, None)["alternativas"]}
+             "alternativas": alternativas(conn, cfg, codigo, None, None)["alternativas"],
+             "pedido_web": tiene_pedido(conn, _solicitud(conn, codigo)["id"])}  # solo si existe, sin datos de entrega
     return json.dumps(jsonable_encoder(datos), ensure_ascii=False)
 
 
@@ -412,11 +451,11 @@ def _sin_precios(vista: dict) -> bool:
     return vista["total"] is None or any(i["subtotal"] is None for i in vista["items"])
 
 
-def _resumen_oficial(vista: dict) -> str:
+def _resumen_oficial(vista: dict, pedido_web: bool) -> str:
     if _sin_precios(vista):
         return TEXTO_EN_REVISION.format(codigo=vista["codigo"])
     return ("Te confirmo los valores oficiales de tu cotización:\n" + _lineas_oficiales(vista)
-            + "\n¿Te ayudo con algo más o quieres comprarla?")
+            + ("\n¿Te ayudo con algo más?" if pedido_web else "\n¿Te ayudo con algo más o quieres comprarla?"))
 
 
 def _escrito_tras_el_resumen(conn, s, mensaje_id: str) -> bool:
@@ -451,9 +490,11 @@ def _ejecutar_intencion(conn, cfg, s, mensaje_id: str, intencion: str, acciones:
             _conversacion(conn, s["id"], estado="abierta")
         if intencion != "modificar":
             return True, ""
+        if not acciones and s["estado"] == "precio_enviado":  # con acciones lo revisa modificar_carrito
+            _exigir_sin_pedido_web(conn, s)
         if acciones == []:  # la IA pregunta qué quiere; si además afirma un cambio, el cliente ve que no se hizo
             vista = ver_cotizacion(conn, cfg, codigo)
-            return True, _resumen_oficial(vista) if _sin_precios(vista) else "Tu cotización sigue así:\n" + _lineas_oficiales(vista)
+            return True, _resumen_oficial(vista, False) if _sin_precios(vista) else "Tu cotización sigue así:\n" + _lineas_oficiales(vista)
         if acciones is None:
             return False, "No pude hacer ese cambio. ¿Me dices el producto y la cantidad que quieres?"
         r = modificar_carrito(conn, cfg, codigo, acciones)
@@ -493,7 +534,7 @@ def salida(conn, cfg, mensaje_id: str, codigo: str, respuesta: str, intencion: s
             dinero = set(_montos(vista["total"], vista["items"]))
         revisar = bool(montos.no_oficiales(texto, dinero, pct))
         if revisar:
-            texto = "" if bloque else _resumen_oficial(vista)
+            texto = "" if bloque else _resumen_oficial(vista, tiene_pedido(conn, s["id"]))
         texto = "\n\n".join(x for x in (texto, bloque) if x) or "¿Te ayudo con algo más de tu cotización?"
         if s["estado_conversacion"] == "compra_confirmada" and s["vendedor_avisado_en"] is None:
             _conversacion(conn, s["id"], vendedor_avisado_en=ahora())
