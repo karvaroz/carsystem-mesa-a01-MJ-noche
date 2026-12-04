@@ -1,15 +1,22 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { Suspense, useState } from "react"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { Pagina } from "@/components/pagina"
 import { mensajeDe } from "@/components/recurso"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { api } from "@/lib/api"
+
+const PASOS: DriveStep[] = [
+  { popover: { title: "Nueva contraseña", description: "Esta página se abre desde el enlace del correo. El enlace sirve una sola vez y vence pronto." } },
+  { element: "#contenido form", popover: { title: "Escríbala dos veces", description: "Mínimo 10 caracteres. Al guardar se cierran las sesiones que tenía abiertas." } },
+]
 
 function Formulario() {
   const token = useSearchParams().get("token") ?? ""
@@ -81,7 +88,7 @@ function Formulario() {
 export default function Restablecer() {
   return (
     <Pagina titulo="Nueva contraseña" migas={[{ texto: "Ingreso del equipo", href: "/login/" }, { texto: "Nueva contraseña" }]} ancho="estrecho"
-      descripcion="El enlace sirve una sola vez y vence pronto.">
+      descripcion="El enlace sirve una sola vez y vence pronto." acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_restablecer" />}>
       <Suspense fallback={<p className="text-sm text-muted-foreground">Cargando…</p>}><Formulario /></Suspense>
     </Pagina>
   )

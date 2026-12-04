@@ -1,8 +1,10 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
 import Link from "next/link"
 import { useMemo, useState } from "react"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { CargandoTabla, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
 import { Insignia } from "@/components/insignia"
 import { BarraHerramientas, claseCampo } from "@/components/kpi"
@@ -15,6 +17,12 @@ import { api, pesos } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 import { Formulario, type Producto } from "./formulario"
+
+const PASOS: DriveStep[] = [
+  { popover: { title: "Productos", description: "«Nuevo producto» lo crea con sus fotos. El precio se cambia en Precios y reglas." } },
+  { element: "#contenido input[type=\"search\"]", popover: { title: "Buscar", description: "Por SKU, producto o marca." } },
+  { element: "#contenido table", popover: { title: "El catálogo", description: "«Editar» corrige los datos y las fotos de cada producto." } },
+]
 
 const migas = [{ texto: "Gerencia", href: "/gerencia/" }, { texto: "Productos" }]
 const cargar = () => api<Producto[]>("GET", "/api/productos")
@@ -35,7 +43,7 @@ export default function Productos() {
   if (r.estado === "sin_permiso" || usuario?.rol === "asesor") return <Pagina titulo="Productos" migas={migas}><SinPermiso /></Pagina>
   return (
     <Pagina titulo="Productos" migas={migas} descripcion="Agregue productos con sus fotos o corrija sus datos. El precio se cambia en Precios y reglas."
-      acciones={<Button variant="acento" disabled={!todos} onClick={() => abrir(null)}>Nuevo producto</Button>}>
+      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_productos" /><Button variant="acento" disabled={!todos} onClick={() => abrir(null)}>Nuevo producto</Button></>}>
       <div role="status">
         {creado && (
           <p className="mb-3.5 rounded-2xl bg-ok-bg px-4 py-3 text-sm text-ink">

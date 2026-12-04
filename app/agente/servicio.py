@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from fastapi.encoders import jsonable_encoder
 
-from app.agente import codigos, correo_vendedor, horario, montos
+from app.agente import codigos, correo_vendedor, horario, montos, preguntas
 from app.api.catalogo import compatibilidades_que_aplican
 from app.db.conexion import ahora, auditar, filas, transaccion
 from app.reglas.precio import Linea, cotizar
@@ -363,7 +363,7 @@ def entrada(conn, cfg, wa_id: str, nombre_perfil: str | None, mensaje_id: str, t
             s = conn.execute("SELECT solicitud_id AS id FROM conversaciones_whatsapp WHERE wa_id = ? ORDER BY solicitud_id DESC LIMIT 1",
                              (wa_id,)).fetchone()
             if s is None:
-                return _respuesta_fija(TEXTO_SIN_CODIGO.format(catalogo=catalogo))
+                return _respuesta_fija(preguntas.responder(conn, texto, catalogo) or TEXTO_SIN_CODIGO.format(catalogo=catalogo))
             sid = s["id"]
         s = conn.execute(
             "SELECT s.solicitud_id AS id, s.codigo, s.estado, COALESCE(w.estado, 'sin_whatsapp') AS estado_conversacion,"

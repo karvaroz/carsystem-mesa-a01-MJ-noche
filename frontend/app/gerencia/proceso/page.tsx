@@ -1,7 +1,9 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
 import { useRef, useState } from "react"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { DialogoFormulario } from "@/components/dialogo-formulario"
 import { CargandoTabla, EstadoError, SinPermiso } from "@/components/estados"
 import { Insignia } from "@/components/insignia"
@@ -16,6 +18,10 @@ import { nuevaClave, opciones, type Etapa, type Fila, type Persona } from "@/lib
 
 import { FilaElegida, quitarYEnfocar } from "../equipo/partes"
 import { Entrada, Grupo } from "../productos/partes"
+
+const PASOS: DriveStep[] = [
+  { element: "#contenido ol:not(nav ol)", popover: { title: "El proceso de atención", description: "Las etapas en orden, de la necesidad al seguimiento, con sus responsables. «Editar» cambia el nombre y los responsables." } },
+]
 
 const TITULO = "Proceso"
 const MAX_RESPONSABLES = 40 // el tope de la API
@@ -76,7 +82,7 @@ export default function Proceso() {
 
   if (r.estado === "sin_permiso") return <Pagina titulo={TITULO} migas={migas}><SinPermiso /></Pagina>
   return (
-    <Pagina titulo={TITULO} migas={migas} descripcion="Así se atiende a un cliente, de la necesidad al seguimiento. Las etapas no se agregan, quitan ni reordenan.">
+    <Pagina titulo={TITULO} migas={migas} descripcion="Así se atiende a un cliente, de la necesidad al seguimiento. Las etapas no se agregan, quitan ni reordenan." acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_proceso" />}>
       <div className="grid grid-cols-1 gap-4">
         {r.estado === "cargando" && !datos && <CargandoTabla filas={9} />}
         {r.estado === "error" && <EstadoError mensaje={r.mensaje} reintentar={r.recargar} />}

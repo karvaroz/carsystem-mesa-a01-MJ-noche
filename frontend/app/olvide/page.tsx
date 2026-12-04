@@ -1,14 +1,20 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
 import Link from "next/link"
 import { useState } from "react"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { Pagina } from "@/components/pagina"
 import { mensajeDe } from "@/components/recurso"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { api } from "@/lib/api"
+
+const PASOS: DriveStep[] = [
+  { element: "#contenido form", popover: { title: "Recuperar la contraseña", description: "Escriba su usuario o su correo. El enlace llega al correo registrado en la cuenta; revise también el spam." } },
+]
 
 export default function Olvide() {
   const [valor, setValor] = useState("")
@@ -32,7 +38,7 @@ export default function Olvide() {
 
   return (
     <Pagina titulo="Recuperar contraseña" migas={[{ texto: "Ingreso del equipo", href: "/login/" }, { texto: "Recuperar contraseña" }]} ancho="estrecho"
-      descripcion="Le enviamos un enlace al correo registrado en su cuenta.">
+      descripcion="Le enviamos un enlace al correo registrado en su cuenta." acciones={<BotonGuia pasos={PASOS} clave="carsystem_guia_olvide" />}>
       {listo ? (
         <div role="status" className="grid gap-3 rounded-2xl border border-line bg-white p-6">
           <p className="font-bold text-navy">Revise su correo</p>

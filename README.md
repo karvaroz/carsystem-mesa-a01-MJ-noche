@@ -22,7 +22,7 @@ Publicación en AWS: [docs/despliegue.md](docs/despliegue.md) (resumen para el j
 2. **Rama sin existencias (H3):** pida 13 unidades de FR-101 (hay 12) o la batería EL-401 → entre como `asesor` → **Bandeja** → revise el borrador → "Confirmar y enviar precio" → "Cerrar solicitud".
 3. **Seguridad:** como `asesor`, intente `PUT /api/productos/FR-101/precio` → **403**; busque la marca `' OR 1=1 --` → no devuelve todo el catálogo.
 4. **Tablero (H4):** Power BI → Obtener datos → Web → `http://127.0.0.1:8000/api/kpi/solicitudes` → Actualizar tras una cotización nueva.
-5. **Guías:** cada pantalla tiene un botón **Guía** (el catálogo, "¿Cómo funciona?"); se abre sola la primera vez.
+5. **Guías:** cada pantalla tiene un botón **Guía** (en el catálogo, "¿Cómo funciona?") que hace un recorrido en vivo sobre la página. En el catálogo y la bandeja se abre solo la primera vez.
 6. **Cuentas del equipo:** no hay registro abierto. Gerencia crea usuarios en *Gerencia › Usuarios*, con invitación por correo o contraseña; cada usuario puede recuperar su contraseña desde "¿Olvidó su contraseña?".
 
 ## Qué decide la IA y qué no
@@ -177,3 +177,96 @@ python -m scripts.respaldo --probar     # respaldo + prueba de restauración (SE
 - [ ] Retiro del entorno de AWS después de la evaluación
 
 El análisis del caso y los datos de origen están en [bootcamp_carsystem](https://github.com/karvaroz/bootcamp_carsystem).
+
+
+### Funcionalidades
+
+El sistema tiene dos roles con cuenta, asesor y gerencia. Además hay visitantes sin cuenta y accesos automáticos. Gerencia puede hacer todo lo del asesor.
+
+1. Visitante (sin cuenta)
+Ver el catálogo, buscar por vehículo y abrir la ficha de un repuesto.
+Armar y enviar una solicitud de cotización, con límite de envíos por IP.
+Darse de baja del seguimiento con el enlace del correo.
+Escribir por el botón de WhatsApp, si hay un número configurado.
+Iniciar sesión, pedir recuperación de contraseña y restablecerla con el enlace.
+2. Asesor
+
+Cuenta
+
+Cerrar sesión y cambiar su contraseña.
+
+Bandeja
+
+Ver solicitudes pendientes, abiertas y cerradas, y buscar en las cerradas.
+Editar el borrador de respuesta, ver el precio y confirmar el envío al cliente.
+Marcar que ya envió el correo a mano.
+Cerrar una solicitud como ganada (con venta cruzada; descuenta existencias) o como perdida (con motivo).
+
+Pedidos y clientes
+
+Registrar pedidos que llegan por WhatsApp, teléfono o mostrador.
+Buscar clientes.
+
+Existencias
+
+Consultar saldos y movimientos, sin modificarlos.
+
+PQR
+
+Ver, registrar, editar y cerrar.
+
+Fotos
+
+Subir fotos a solicitudes abiertas. No puede borrarlas ni cambiar las de productos.
+3. Gerencia (además de lo anterior)
+
+Resultados
+
+Ver resultados, indicadores, marketing y publicaciones.
+Ver la cartera RFM y el historial de compras de cada cliente.
+
+Ventas
+
+Productos: crear, editar, cambiar precio y administrar sus fotos.
+Precios: ver el margen mínimo, y crear y editar reglas de precio.
+Clientes: crear y editar.
+Campañas: ver, crear y editar.
+Vendedores: activarlos o desactivarlos y reasignar una compra confirmada.
+Conversaciones: leer las de WhatsApp.
+
+Operación
+
+Registrar entradas o conteos de inventario.
+Reabrir una PQR cerrada.
+Borrar fotos.
+
+Empresa
+
+Equipo: empleados (crear y editar), áreas (editar) y herramientas (crear y editar).
+Proceso: ver y editar las etapas.
+Proveedores: ver, crear y editar.
+Festivos: ver, crear, editar y eliminar.
+
+Sistema
+
+Preguntas de la IA: crear y editar. Las instrucciones de la IA solo se consultan.
+Usuarios: crear, cambiar rol o correo, activar o desactivar y restablecer contraseñas. No puede desactivarse ni quitarse su propio rol.
+Auditoría: consultar quién hizo qué.
+Diagnóstico: ver y resolver problemas de calidad de datos y ver los testimonios.
+4. Accesos sin usuario
+
+Agente de WhatsApp (con clave propia)
+
+Recibir y responder mensajes.
+Consultar cotizaciones y alternativas, y modificar el carrito.
+Preparar y confirmar compras.
+
+Indicadores para Power BI (con token)
+
+Leer los indicadores y las solicitudes sin nombre, correo ni mensaje.
+
+Tareas automáticas
+
+Enviar hasta 2 recordatorios a quien lo autorizó.
+Reintentar correos pendientes.
+Borrar a las 25 horas las direcciones IP guardadas para limitar peticiones.

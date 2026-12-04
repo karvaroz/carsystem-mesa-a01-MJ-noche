@@ -1,7 +1,9 @@
 "use client"
 
+import type { DriveStep } from "driver.js"
 import { useCallback, useEffect, useState } from "react"
 
+import { BotonGuia } from "@/components/boton-guia"
 import { CargandoTabla, EstadoError, EstadoVacio, SinPermiso } from "@/components/estados"
 import { Insignia } from "@/components/insignia"
 import { BarraHerramientas, claseCampo } from "@/components/kpi"
@@ -15,6 +17,12 @@ import { cn } from "@/lib/utils"
 
 import { DetallePqr } from "./detalle"
 import { FormularioPqr } from "./formulario"
+
+const PASOS: DriveStep[] = [
+  { popover: { title: "PQR", description: "Con «Registrar PQR» anota una petición, queja, reclamo o garantía." } },
+  { element: "#contenido input[type=\"search\"]", popover: { title: "Encuentre un caso", description: "Busque por cliente, código, SKU o descripción, y filtre por estado y tipo." } },
+  { element: "#contenido table", popover: { title: "La lista", description: "Primero las abiertas, de la más antigua a la más reciente. «Ver» abre el detalle del caso." } },
+]
 
 const MAXIMO = 100 // el tope de la API
 const menor = "block text-[11px] text-[#6d7d8d]"
@@ -46,7 +54,7 @@ export default function PaginaPqr() {
   if (r.estado === "sin_permiso") return <Pagina titulo="PQR"><SinPermiso /></Pagina>
   return (
     <Pagina titulo="PQR" descripcion="Peticiones, quejas, reclamos y garantías. Primero las abiertas, de la más antigua a la más reciente."
-      acciones={<Button variant="acento" onClick={() => setRegistro({ historica: null })}>Registrar PQR</Button>}>
+      acciones={<><BotonGuia pasos={PASOS} clave="carsystem_guia_pqr" /><Button variant="acento" onClick={() => setRegistro({ historica: null })}>Registrar PQR</Button></>}>
       <BarraHerramientas resultado={r.estado === "listo" ? (filas.length === MAXIMO ? `Las ${MAXIMO} primeras; busque para ver otras` : `${filas.length} PQR`) : undefined}>
         <input type="search" value={texto} maxLength={80} onChange={(e) => setTexto(e.target.value)} aria-label="Buscar PQR"
           placeholder="Cliente, código, SKU, producto o descripción…" className={cn(claseCampo, "min-w-[190px] flex-1")} />
