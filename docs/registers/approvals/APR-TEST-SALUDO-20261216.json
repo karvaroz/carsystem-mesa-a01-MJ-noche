@@ -1,0 +1,10 @@
+{
+  "id": "APR-TEST-SALUDO-20261216",
+  "approver": "owner",
+  "scope": [
+    "TASK-TEST-SALUDO-BOTON-WHATSAPP"
+  ],
+  "granted_at": "2026-12-16T12:01:44-05:00",
+  "expires_at": "2026-12-16T23:59:59-05:00",
+  "conditions": "Transcribed by a Claude Code session (GOV-AUTH-014). granted_at is the system clock when the record was written; the message time was not available. Approving words: \"Approved, update the test\", answering the session's proposal: in tests/test_agente_api.py, test_saludo_general_del_boton_de_whatsapp, change the first assertion (line 1600) from expecting 'arma tu cotización' to expecting the keyword reply 'Manejamos:' that the approved product-questions design (docs/superpowers/specs/2026-12-03-preguntas-de-producto-design.md) and test_sin_cotizacion_responde_consultas_frecuentes define, and update the docstring to match. No application code changes. Proof: run both tests and the backend suite against the local test database."
+}

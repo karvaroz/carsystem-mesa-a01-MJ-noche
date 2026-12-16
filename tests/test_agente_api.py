@@ -1594,10 +1594,11 @@ def test_un_pedido_web_vencido_conserva_lo_aceptado_y_no_se_anuncia_otro_total(a
 
 
 def test_saludo_general_del_boton_de_whatsapp(api, cfg_agente):
-    """El botón flotante abre el chat sin código: sin cotización hay un texto fijo; con pedido web, el contexto lo dice."""
+    """El botón flotante abre el chat sin código: sin cotización responde el tema «qué vendemos» (preguntas._TEMAS);
+    con pedido web, el contexto lo dice."""
     saludo = "Hola, quiero cotizar un repuesto"  # frontend/lib/whatsapp.ts
     r = mensaje(api, saludo)
-    assert r["modo"] == "respuesta_fija" and "arma tu cotización" in r["texto_fijo"]
+    assert r["modo"] == "respuesta_fija" and "Manejamos:" in r["texto_fijo"]
     cot = cotizacion(api)
     mensaje(api, cot["codigo"])
     assert json.loads(mensaje(api, saludo)["contexto_json"])["pedido_web"] is False
