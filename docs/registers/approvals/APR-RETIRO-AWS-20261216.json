@@ -1,0 +1,15 @@
+{
+  "id": "APR-RETIRO-AWS-20261216",
+  "approver": "owner",
+  "scope": [
+    "TASK-RETIRO-1-RESPALDO-BASE",
+    "TASK-RETIRO-2-QUITAR-PROTECCION-RDS",
+    "TASK-RETIRO-3-TERRAFORM-DESTROY-PROD",
+    "TASK-RETIRO-4-BORRAR-SSM-CARSYSTEM-API-CLAVE",
+    "TASK-RETIRO-5-VERIFICAR",
+    "TASK-RETIRO-6-BORRAR-SNAPSHOTS-RDS"
+  ],
+  "granted_at": "2026-12-16T10:40:41-05:00",
+  "expires_at": "2026-12-16T23:59:59-05:00",
+  "conditions": "Transcribed by a Claude Code session (GOV-AUTH-014). granted_at is the system clock when the record was written; the message time was not available. Approving words: \"Approved, today\", answering the five steps stated in the session (local backup via scripts.respaldo; terraform apply with proteccion_borrado=false; terraform destroy of infra/prod in account 126326958680, us-east-2; aws ssm delete-parameter /carsystem/prod/admin/CARSYSTEM_API_CLAVE; verification). Each plan is shown before apply/destroy. The Terraform state bucket is kept. Stop if the backup fails or is empty. Added 2026-12-16T11:31:59-05:00 (system clock): TASK-RETIRO-6, approving words \"Delete both\", answering the session's question naming the manual RDS snapshots carsystem-antes-v6-20261202 and carsystem-antes-v7-20261202; same expiry."
+}
